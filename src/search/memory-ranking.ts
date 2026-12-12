@@ -21,6 +21,8 @@ export interface RecallInput {
   as_of_iso?: string;
   include_superseded?: boolean;
   include_history?: boolean;
+  /** Include source-bound memory_expand arguments for each displayed passage. */
+  pin_sources?: boolean;
   reinforce?: boolean;
   /** Preserve ranking scores in compact output for CLI displays. */
   include_compact_scores?: boolean;

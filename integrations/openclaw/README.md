@@ -52,3 +52,5 @@ For a Gateway on the same machine, use the loopback endpoint below. Make `KB_HTT
 ```
 
 Run `openclaw mcp doctor notion-agent-memory --probe` to verify discovery, then call `kb_status` in a session and confirm the data source and indexed page count. [OpenClaw MCP configuration](https://docs.openclaw.ai/tools/mcp)
+
+For a question about a past decision, use the [`answer-from-memory` prompt](../../docs/MEMORY.md#answer-from-memory) if your client exposes MCP prompts. Otherwise, call `memory_recall` with the project scope and `pin_sources: true`. Pass the chosen passage's complete `.expand` object to `memory_expand` and add `verify_quote` to check the original wording. Read the context before citing a match. Cite both sides of unresolved conflicts and flag unsupported parts.

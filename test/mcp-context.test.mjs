@@ -299,3 +299,52 @@ test('MCP errors carry the generated retry key when a mutation outcome is uncert
   assert.ok(explicit.isError);
   assert.equal(explicit.content[0].text, 'Unknown write outcome');
 });
+
+test('answer-from-memory preserves empty scope, uses pinned read-only evidence and never consumes reminders', async (t) => {
+  const calls = [];
+  const rpc = await connect(
+    t,
+    createMcpServer(
+      {},
+      false,
+      {
+        recall: (input) => {
+          calls.push(input);
+          return { hits: [], omitted_hits: 0 };
+        },
+      },
+      { toolset: 'minimal' },
+    ),
+  );
+  const ask = (args) => rpc('prompts/get', { name: 'answer-from-memory', arguments: args });
+  for (const args of [
+    { question: ' ' },
+    { question: 'show', as_of_iso: 'next week' },
+    { question: 'x', scope: 'too\nlong' },
+    { question: 'x', scope: 'a'.repeat(257) },
+  ])
+    assert.ok((await ask(args)).error);
+  assert.equal(calls.length, 0);
+  const q = {
+    question: 'Where is the exhibit?',
+    scope: '',
+    as_of_iso: '2026-04-01T00:00:00+08:00',
+  };
+  const { messages } = (await ask(q)).result;
+  const { question, ...filters } = q;
+  assert.deepEqual(calls, [
+    {
+      ...filters,
+      query: question,
+      reinforce: false,
+      pin_sources: true,
+      detail_level: 'auto_budget',
+      max_tokens: 8192,
+      limit: 10,
+    },
+  ]);
+  assert.deepEqual(JSON.parse(messages[1].content.text), q);
+  assert.deepEqual(JSON.parse(messages[2].content.text).evidence.hits, []);
+  for (const term of ['verify_quote', 'edited_after_as_of', 'unknown', 'conflict'])
+    assert.ok(messages[0].content.text.includes(term));
+});

@@ -192,10 +192,14 @@ notion-agent-memory doctor
 - **`--toolset minimal`**：仅暴露 **5 个只读与同步工具**。
 - **`--toolset full`**：开放全部 **23 个知识库与多模态工具**（块级富文本编辑、关系邻域查询、本地/S3 媒体防过期镜像、OCR/语音转写检索、向量建库、查重冲突检测、情景记忆提炼等）。
 
-**原生 MCP 资源与提示词（零工具调用开销）：**
+**原生 MCP 资源与提示词**
 
 - **Resources**：`memory://profile` · `memory://context` · `memory://context/{scope}` · `memory://status`
-- **Prompts**：`load-user-context` · `save-session-memory`
+- **Prompts**：`load-user-context` · `answer-from-memory` · `save-session-memory`
+
+在支持 MCP 提示词的客户端中，调用 [`answer-from-memory`](docs/MEMORY.md#answer-from-memory) 时传入问题 `question`，可用 `scope` 限定项目，用 `as_of_iso` 按历史时点筛选有效记录。同一页面后续改写的内容无法还原成当时的原文。服务端返回证据和提示词，客户端的智能体逐项核对原文后作答。有效来源仍有分歧时，双方都要引用。证据不全时，只回答有依据的部分，并说明还有哪些信息无法确认。
+
+`memory_recall` 可返回 L0 摘要、L1 概览（默认）或 L2 原文。`auto_budget` 在 UTF-8 字节预算内混合使用这三档。设置 `pin_sources: true` 后，每段证据都带有版本校验参数。将该段的 `.expand` 完整传给 `memory_expand` 即可核对原文。这些参数也占用预算，能返回的段落可能会减少。
 
 ---
 

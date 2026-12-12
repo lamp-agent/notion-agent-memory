@@ -9,6 +9,7 @@ import {
   NOTION_ID_PATTERN,
 } from '../domain/types.js';
 import { externalEmbedUrl } from '../service/media-ingestion.js';
+import { validQuote } from '../service/evidence.js';
 
 const id = z.string().regex(NOTION_ID_PATTERN);
 const operationId = z.uuid().describe('Reuse the same UUID and arguments for a retry.');
@@ -57,6 +58,12 @@ export const recallInput = z.strictObject({
   limit: z.number().int().min(1).max(100).exactOptional(),
   as_of_iso: instant.exactOptional(),
   include_superseded: z.boolean().exactOptional(),
+  pin_sources: z
+    .boolean()
+    .exactOptional()
+    .describe(
+      'Attach version-checked memory_expand arguments to each primary and supporting passage.',
+    ),
   include_history: z.boolean().exactOptional(),
   reinforce: z.boolean().exactOptional(),
   context_query: contextQuery,
@@ -77,6 +84,19 @@ const expandInput = z
     scope,
     as_of_iso: instant.exactOptional(),
     include_history: z.boolean().exactOptional(),
+    tiers: z.array(tier).min(1).exactOptional(),
+    expected_version: z
+      .string()
+      .regex(/^[A-Za-z0-9_-]{43}$/)
+      .exactOptional()
+      .describe('Copy the pinned version from recall or source_version from the previous window.'),
+    verify_quote: z
+      .string()
+      .min(1)
+      .max(4096)
+      .refine(validQuote)
+      .exactOptional()
+      .describe('Exact original text to locate within this page body or single chunk window.'),
     include_visual_base64: z.boolean().exactOptional(),
     offset,
     text_offset: offset,
@@ -85,6 +105,13 @@ const expandInput = z
   .refine(
     (input) => input.page_id !== undefined || input.chunk_ids !== undefined,
     'Provide a page ID or one or more chunk IDs',
+  )
+  .refine(
+    (input) =>
+      input.verify_quote === undefined ||
+      !input.chunk_ids ||
+      (input.chunk_ids.length === 1 && !input.offset),
+    'For a quote select one page or a single chunk. Use text_offset to choose a text window.',
   );
 
 const armInput = z
@@ -217,7 +244,7 @@ export function registerMemoryTools(
     'memory_recall',
     {
       description:
-        'Recall valid memories with citations and salience scores. L0 returns brief headers, L1 (default) returns overviews and can include supporting_passages with separate citations, L2 returns full detail, and auto_budget mixes levels within max_tokens. Request history to inspect lineage. Current context_query checks applicable reminders. Reinforcement updates local counters by default.',
+        'Recall valid memories with citations. L0 gives headers, L1 (default) overviews with possible supporting_passages, L2 full detail, auto_budget mixed levels within max_tokens. Use pin_sources for reusable expand arguments. Request history to inspect lineage. Current context_query checks reminders. Reinforcement updates local counters by default.',
       inputSchema: recallInput,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
     },
@@ -227,7 +254,7 @@ export function registerMemoryTools(
     'memory_expand',
     {
       description:
-        'Read full memory content by page or chunk ID. Pass include_visual_base64 to receive available vault images or video keyframes as native MCP image blocks. Optional offsets page through long results.',
+        'Read a page or chunks. Pass the complete expand object from recall. Keep expected_version when paging. Use verify_quote for exact text in this window. A match alone cannot establish a claim. include_visual_base64 can return vault images or video frames as native MCP image blocks.',
       inputSchema: expandInput,
       annotations: { readOnlyHint: true },
     },

@@ -190,10 +190,12 @@ Many memory MCP servers dump 20+ bloated schemas into every turn. `notion-agent-
 - **`--toolset minimal`** — **5 strictly read-only & sync tools**.
 - **`--toolset full`** — All **23 tools**, including full native block AST editing (`kb_update_page`, `kb_append_blocks`), graph traversal (`kb_get_neighbors`), multimodal vault/OCR/ASR (`kb_mirror_assets`, `kb_analyze_assets`, `kb_get_timeline_or_transcript`), vector indexing, dedup/conflict checks, and episodic consolidation (`memory_consolidate`).
 
-**Native MCP Resources & Prompts (zero tool-call overhead):**
+**Native MCP resources and prompts**
 
 - Resources: `memory://profile` · `memory://context` · `memory://context/{scope}` · `memory://status`
-- Prompts: `load-user-context` · `save-session-memory`
+- Prompts: `load-user-context` · `answer-from-memory` · `save-session-memory`
+
+In a client that supports MCP prompts, use [`answer-from-memory`](docs/MEMORY.md#answer-from-memory) with a `question` and optional `scope` and `as_of_iso`. The server returns evidence and instructions. Your agent checks each claim against the original passage, cites both sides of an unresolved conflict and flags any part it cannot answer.
 
 ---
 
@@ -201,7 +203,7 @@ Many memory MCP servers dump 20+ bloated schemas into every turn. `notion-agent-
 
 - **Four-Tier Cognitive Memory & Ebbinghaus Activation:** `core` (pinned, never decays), `episodic` (14-day half-life), `semantic` (180-day), `procedural` (365-day). Final score = `0.65 × relevance + 0.20 × importance + 0.15 × activation`, with logarithmic access reinforcement.
 - **Temporal Belief Supersession & Time-Travel:** Replacing an outdated belief (`memory_supersede`) creates explicit `supersedes` edges and bidirectional Notion links. Searching an obsolete term (`MySQL`) automatically resolves to the current belief (`PostgreSQL`), while `as_of_iso` reconstructs what was true on any earlier date.
-- **Progressive L0 / L1 / L2 Disclosure:** Scan one-line L0 abstracts, default L1 overviews, or `auto_budget` packing under a strict UTF-8 byte ceiling; drill down with `memory_expand` (including native MCP image blocks or FFmpeg-sampled video keyframes).
+- **Progressive L0 / L1 / L2 disclosure.** Read abstracts, overviews (default) or original passages. `auto_budget` mixes levels within a UTF-8 byte limit. With `pin_sources: true`, `memory_recall` includes version checks that leave less room for passages. Pass a passage's full `.expand` object to `memory_expand` to check the text or request images and video keyframes.
 - **Multi-Hop Associative Graph (Personalized PageRank):** 12-iteration PPR over Notion relations, inline `@page` mentions, supersession chains, and episode derivations surfaces evidence up to 3 hops away even with zero keyword overlap.
 - **Zero-Loss Bidirectional Notion AST:** Editing a single paragraph inside a 20-block page containing hosted images and videos emits **1 block PATCH** and preserves all **20 block IDs**, comments, and protected media markers.
 - **Provenance & Prompt-Injection Firewall:** Tracks `human_authored`, `human_verified` (protected from automated overwrite), `agent_inferred`, and `external_untrusted`. Clipped web pages and captures cannot enter `core` memory or arm triggers, and are wrapped in `<untrusted_external_memory source="...">` with injection diagnostics.

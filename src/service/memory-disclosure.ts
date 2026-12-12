@@ -9,6 +9,7 @@ import { recallQuery } from '../storage/recall-query.js';
 import { createFocusLocator, excerptAt, retrievalExcerptLength } from '../storage/segmenter.js';
 import type { ConsumeAlerts, TriggeredAlert } from './prospective-memory.js';
 import { renderMemoryMarkdown } from '../notion/markdown-codec.js';
+import { expansionFor, type EvidenceFilter } from './evidence.js';
 
 export type DetailLevel = 'l0' | 'l1' | 'l2' | 'auto_budget';
 type Level = Exclude<DetailLevel, 'auto_budget'>;
@@ -70,7 +71,8 @@ function focusSummaries(
 
 /** Only native text may supplement a primary hit. Quote each source separately,
  * including its own anchor, even when the primary also has a trust envelope. */
-function supportingView({ hit, via }: Support, row: DisclosureRow) {
+type Expansion = ReturnType<ReturnType<typeof expansionFor>>;
+function supportingView({ hit, via }: Support, row: DisclosureRow, expand?: Expansion) {
   if (!hit.block_id || row.external_media) return;
   const protectedText =
     row.trust_tier === 'external_untrusted'
@@ -85,6 +87,7 @@ function supportingView({ hit, via }: Support, row: DisclosureRow) {
     trust_tier: row.trust_tier,
     excerpt: protectedText.text,
     warnings: protectedText.warnings,
+    ...(expand ? { expand } : {}),
   };
 }
 type SupportingView = NonNullable<ReturnType<typeof supportingView>>;
@@ -97,6 +100,7 @@ function display(
   full?: { body: string; external: boolean },
   needsExpansion = false,
   includeCompactScores = false,
+  expand?: Expansion,
 ) {
   const row = rows.get(hit.chunk_id);
   if (!row || (level === 'l2' && !full)) return null;
@@ -122,9 +126,9 @@ function display(
       ? {
           requested_detail_level: 'l2' as const,
           has_more: true,
-          expand: hit.block_id === null ? { page_id: hit.page_id } : { chunk_ids: [hit.chunk_id] },
         }
       : {}),
+    ...(expand ? { expand } : {}),
   };
   if (compact || level === 'l0')
     return {
@@ -191,7 +195,9 @@ function wireSize(payload: number) {
 export function packRecall(
   ranked: Ranked,
   store: DisclosureStore,
-  input: {
+  input: EvidenceFilter & {
+    include_superseded?: boolean;
+    pin_sources?: boolean;
     query?: string;
     detail_level?: DetailLevel;
     max_tokens?: number;
@@ -258,6 +264,7 @@ export function packRecall(
     return true;
   }
   let remainingFull = budget ?? explicitFullLimit;
+  const expand = expansionFor(store, input);
   function viewOf(h: MemoryHit, detail: Level, needsExpansion = false) {
     if (detail !== 'l2')
       return display(
@@ -268,6 +275,7 @@ export function packRecall(
         undefined,
         needsExpansion,
         input.include_compact_scores,
+        needsExpansion || input.pin_sources ? expand(h) : undefined,
       );
     if (!rows.has(h.chunk_id)) return null;
     const body = store.full(h, remainingFull, renderMemoryMarkdown);
@@ -283,6 +291,7 @@ export function packRecall(
       },
       needsExpansion,
       input.include_compact_scores,
+      input.pin_sources ? expand(h) : undefined,
     );
   }
   const included: MemoryHit[] = [];
@@ -334,7 +343,11 @@ export function packRecall(
     const row = rows.get(candidate.hit.chunk_id);
     if (!row) return;
     if (locate) focusSummaries(store, candidate.hit, row, locate, 'l1');
-    const view = supportingView(candidate, row);
+    const view = supportingView(
+      candidate,
+      row,
+      input.pin_sources ? expand(candidate.hit) : undefined,
+    );
     if (!view) return;
     const cost = bytes(view) + (main.supporting_passages ? 1 : ',"supporting_passages":[]'.length);
     if (budget === undefined && supportBytes + cost > 8192) return;

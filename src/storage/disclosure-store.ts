@@ -1,7 +1,7 @@
 import type { DatabaseSync, StatementSync } from 'node:sqlite';
 import { fullChunkText, isCurrentChunk, isExternalMediaChunk } from './content-chunks.js';
 import type { TrustTier } from '../security/memory-trust.js';
-import type { Block } from '../domain/types.js';
+import { canonicalHash, type Block } from '../domain/types.js';
 
 // Snapshot summaries use native SQLite expressions. Independent connections can
 // import or repair chunks without registering JavaScript functions.
@@ -75,6 +75,39 @@ export class DisclosureStore {
       this.statements.set(sql, statement);
     }
     return statement;
+  }
+
+  /** Call only for already visible pages in the caller's read snapshot.
+   * A moved block can bump the local revision without changing the Notion
+   * edit time. Media processing can change text without a page sync. */
+  sourceEdition(id: string): string {
+    const page = this.stmt(
+      `SELECT s.page_id,s.data_source_id,s.scope,s.content_hash,s.last_edited_time,
+        s.sync_revision,s.trust_tier,s.memory_tier,s.epistemic_status,s.confidence,
+        s.valid_from,s.valid_until,s.superseded_by_page_id
+       FROM sources s JOIN active_data_sources d USING(data_source_id)
+       WHERE s.page_id=? AND s.status='active' AND d.enabled=1`,
+    ).get(id);
+    if (!page) throw new Error('Requested memory is unavailable in this scope');
+    const media = this.stmt(
+      `SELECT m.block_id,m.asset_id,m.modality,m.hosting_type,m.binding_version,
+        m.blob_sha256,m.ai_revision,e.revision
+       FROM media_assets m LEFT JOIN blob_ai_extractions e USING(blob_sha256)
+       WHERE m.page_id=? ORDER BY m.block_id`,
+    ).all(id);
+    return canonicalHash([page, media]);
+  }
+
+  /** For an already visible native page or block, exclude generated Markdown
+   * syntax and quotations assembled across different blocks. */
+  containsQuote(pageId: string, blockId: string | null, text: string) {
+    if (blockId)
+      return !!this.stmt(
+        'SELECT 1 FROM blocks WHERE block_id=? AND page_id=? AND instr(plain_text,?)>0',
+      ).get(blockId, pageId, text);
+    return !!this.stmt(
+      'SELECT 1 FROM blocks WHERE page_id=? AND instr(plain_text,?)>0 LIMIT 1',
+    ).get(pageId, text);
   }
 
   /** Page L1 samples only native author text. Extracted media always retains

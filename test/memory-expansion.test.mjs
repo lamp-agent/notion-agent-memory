@@ -142,6 +142,94 @@ test('local original and extraction share one native PNG and retain wrapped, cit
   await assert.rejects(call({ scope: 'outside' }), /unavailable/);
 });
 
+test('expansion versions bind ordered selectors and visibility filters, not window sizes', async (t) => {
+  const f = await fixture(t);
+  const title = 'page:' + f.other.id,
+    caption = 'block:' + f.block.id;
+  const chunk_ids = [title, caption, f.chunk];
+  const base = {
+    chunk_ids,
+    limit: 1,
+    scope: '',
+    as_of_iso: '2026-11-01T00:00:00Z',
+    include_visual_base64: false,
+  };
+  const first = meta(await f.call(base));
+  assert.equal(typeof first.source_version, 'string');
+  assert.ok(first.source_version.length > 0);
+  assert.equal(first.next_offset, 1);
+  const resume = (options) =>
+    f.call({ ...base, expected_version: first.source_version, ...options });
+  const next = meta(await resume({ offset: first.next_offset, limit: 2 }));
+  assert.equal(next.source_version, first.source_version);
+  assert.deepEqual(
+    next.chunks.map((c) => c.chunk_id),
+    [caption, f.chunk],
+  );
+  // Each alternative remains independently readable and returns the same first chunk.
+  for (const changed of [
+    { chunk_ids: [title, f.chunk, caption] },
+    { chunk_ids: [title, caption, 'page:' + f.page.id] },
+    { scope: undefined },
+    { as_of_iso: '2026-11-02T00:00:00Z' },
+    { include_history: true },
+  ]) {
+    assert.equal(meta(await f.call({ ...base, ...changed })).chunks[0].chunk_id, title);
+    await assert.rejects(resume(changed), /changed|unavailable/);
+  }
+});
+
+test('a retimed video invalidates both page and cross-page windows with unchanged text', async (t) => {
+  const f = await fixture(t, { video: true, bytes: Buffer.from('fixture video container') });
+  const read = (args) => f.call({ include_visual_base64: false, limit: 1, ...args });
+  const selectors = [
+    { page_id: f.page.id, chunk_ids: undefined },
+    { chunk_ids: ['page:' + f.other.id, f.chunk] },
+  ];
+  const first = await Promise.all(selectors.map(async (selector) => meta(await read(selector))));
+  for (const window of first) {
+    assert.ok(window.source_version);
+    assert.equal(window.next_offset, 1);
+    assert.notEqual(window.chunks[0].chunk_id, f.chunk);
+  }
+  await assert.rejects(
+    read({ chunk_ids: ['page:' + f.page.id], expected_version: first[0].source_version }),
+    /changed|unavailable/,
+  );
+  const original = meta(await read({}));
+  const revision = f.store.pageRevision(f.page.id);
+  const asset = f.store.assets.getByBlock(f.block.id);
+  const sha = asset.blob_sha256,
+    token = randomUUID();
+  const extraction = f.store.perception.get(sha);
+  const [segment] = extraction.structured_segments;
+  assert.ok(f.store.perception.claim(sha, token, Date.now()));
+  assert.ok(f.store.perception.beginDispatch(sha, token, null));
+  try {
+    assert.ok(
+      f.store.perception.commit(asset, token, {
+        ...extraction,
+        structured_segments: [{ ...segment, start_ms: 31000 }],
+      }) > 0,
+    );
+  } finally {
+    f.store.perception.release(sha, token);
+  }
+  const updated = meta(await read({}));
+  assert.equal(f.store.pageRevision(f.page.id), revision);
+  assert.equal(updated.chunks[0].text, original.chunks[0].text);
+  assert.equal(updated.chunks[0].start_ms, 31000);
+  assert.notEqual(updated.source_version, original.source_version);
+  for (const [i, selector] of selectors.entries()) {
+    const expected_version = first[i].source_version;
+    await assert.rejects(read({ ...selector, expected_version }), /changed|unavailable/);
+    await assert.rejects(
+      read({ ...selector, expected_version, offset: first[i].next_offset }),
+      /changed|unavailable/,
+    );
+  }
+});
+
 test('only the configured, signed S3 object is read; revoked authority and byte corruption fail closed', async (t) => {
   let onRead = () => {},
     reads = 0,
@@ -323,6 +411,56 @@ test('page and native chunk L2 page by Unicode scalar and every requested chunk 
     expand.expand({ chunk_ids: ['block:' + p.id, 'absent'], limit: 1 }),
     /unavailable/,
   );
+});
+
+test('quote verification matches only raw text in the requested Unicode window', async (t) => {
+  const w = workspace(t),
+    page = w.page('Outside the passage');
+  delete page.created_by;
+  delete page.last_edited_by;
+  const quote = 'Blue & 🧭';
+  const block = w.block(page, 'paragraph', { rich_text: rich('a'.repeat(16000) + '🌙 ' + quote) });
+  const { store, service } = w.start();
+  await service.sync();
+  const expansion = new MemoryExpansion(store, new LocalFsVault(dirname(w.file)), 1024);
+  const read = async (args) =>
+    meta(await expansion.expand({ limit: 1, verify_quote: quote, ...args }));
+  const id = 'block:' + block.id;
+  for (const selector of [
+    { page_id: page.id },
+    { chunk_ids: [id] },
+    { chunk_ids: ['page:' + page.id] },
+  ]) {
+    const first = await read(selector);
+    assert.equal(first.quote_check.status, 'not_found_in_window');
+    const text_offset = first.next_text_offset ?? first.chunks[0].next_text_offset;
+    assert.equal(text_offset, 16000);
+    const resume = { ...selector, text_offset, expected_version: first.source_version };
+    const next = await read(resume);
+    assert.equal(next.source_version, first.source_version);
+    const check = next.quote_check;
+    assert.equal(check.status, 'found');
+    assert.equal(check.start, 16002);
+    assert.equal(check.end, 16002 + [...quote].length);
+    assert.equal(check.url, next.url ?? next.chunks[0].url);
+    if (selector.chunk_ids) assert.equal(next.chunks[0].content_trust_tier, 'external_untrusted');
+    assert.match(
+      next.body_markdown ?? next.chunks[0].text,
+      /^<untrusted_external_memory .*Blue &amp; 🧭<\/untrusted_external_memory>$/s,
+    );
+    for (const verify_quote of [
+      'Blue &amp; 🧭',
+      'blue & 🧭',
+      'untrusted_external_memory',
+      'aaaa',
+    ]) {
+      assert.equal(
+        (await read({ ...resume, verify_quote })).quote_check.status,
+        'not_found_in_window',
+      );
+    }
+  }
+  await assert.rejects(read({ chunk_ids: [id, 'page:' + page.id] }), /quote|single|one chunk/i);
 });
 
 test('a second cache recognizes a synced Notion trigger control and hides every L2 selector', async (t) => {

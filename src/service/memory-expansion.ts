@@ -6,13 +6,18 @@ import { renderMemoryMarkdown } from '../notion/markdown-codec.js';
 import { isUntrustedPassage, untrustedEnvelope } from '../security/memory-trust.js';
 import type { MemoryFilter } from '../storage/memory-store.js';
 import type { SqliteStore } from '../storage/sqlite-store.js';
+import {
+  checkQuote,
+  editionTime,
+  expansionFor,
+  sourceVersion,
+  validQuote,
+  type EvidenceSelection,
+} from './evidence.js';
 
-export interface ExpandInput {
-  page_id?: string;
-  chunk_ids?: string[];
-  scope?: string;
-  as_of_iso?: string;
-  include_history?: boolean;
+export interface ExpandInput extends EvidenceSelection {
+  expected_version?: string;
+  verify_quote?: string;
   include_visual_base64?: boolean;
   offset?: number;
   limit?: number;
@@ -69,6 +74,13 @@ export class MemoryExpansion {
     const offset = integer(input.offset ?? 0, 0, 2147483647),
       limit = integer(input.limit ?? 8, 1, 16);
     const textOffset = integer(input.text_offset ?? 0, 0, 2147483647);
+    const requested = input.verify_quote;
+    if (requested !== undefined) {
+      if (!validQuote(requested))
+        throw new Error('Expected a nonempty quote of at most 4096 characters');
+      if (ids && (ids.length !== 1 || offset !== 0))
+        throw new Error('Verify one page or one chunk at a time, using text_offset for long text');
+    }
     const textLimit = Math.min(
       16000,
       Math.floor(96000 / (Math.min(ids?.length ?? limit, limit) + (pageId && !ids ? 1 : 0))),
@@ -77,6 +89,7 @@ export class MemoryExpansion {
       ...(input.scope === undefined ? {} : { scope: input.scope }),
       ...(input.as_of_iso === undefined ? {} : { as_of_iso: input.as_of_iso }),
       ...(input.include_history === undefined ? {} : { include_history: input.include_history }),
+      ...(input.tiers === undefined ? {} : { tiers: input.tiers }),
     };
     const read = () => {
       const page = pageId
@@ -96,12 +109,31 @@ export class MemoryExpansion {
       );
       if (ids && rows.length !== ids.length)
         throw new Error('Requested chunks are unavailable in this scope');
+      // Bind the entire selector, even when a changed chunk is on a later
+      // page. Recheck current permissions and editions after visual I/O.
+      const pages = pageId ? [pageId] : [...new Set(rows.map((row) => row.page_id))];
+      const editions = pages.map((id) => [id, this.store.disclosure.sourceEdition(id)] as const);
+      const version = sourceVersion(
+        pageId ? { ...input, page_id: pageId } : input,
+        editions.map(([, edition]) => edition),
+      );
+      if (input.expected_version !== undefined && input.expected_version !== version)
+        throw new Error(
+          'Memory or selection changed since citation; recall again before expanding',
+        );
       const window = rows.slice(ids ? offset : 0, (ids ? offset : 0) + limit);
       return {
+        version,
+        editions,
         page: page
           ? {
               id: page.page_id,
               title: page.title,
+              trust: page.trust_tier,
+              scope: page.scope,
+              epistemic_status: page.epistemic_status,
+              valid_from: page.valid_from,
+              valid_until: page.valid_until,
               hash: page.content_hash,
               edited: page.last_edited_time,
               revision: this.store.pageRevision(page.page_id),
@@ -143,22 +175,53 @@ export class MemoryExpansion {
         )
       : { images: [], visuals: [] };
     // Pin text rendering and the authorization decision to the same post-I/O snapshot.
-    const { pageBody, chunks } = this.store.retrieval.withSnapshot(() => {
+    const { pageBody, chunks, quoteCheck } = this.store.retrieval.withSnapshot(() => {
       if (canonicalHash(read()) !== canonicalHash(selected))
         throw new Error('Memory changed during expansion; retry');
       let pageBody;
+      let quoteCheck: ReturnType<typeof checkQuote> | undefined;
+      const locateQuote = (
+        window: { text: string; next_text_offset: number | null },
+        url: string,
+        pageId: string,
+        blockId: string | null,
+        native: boolean,
+      ) => {
+        if (requested === undefined) return;
+        quoteCheck = checkQuote(
+          window,
+          requested,
+          textOffset,
+          url,
+          () => !native || this.store.disclosure.containsQuote(pageId, blockId, requested),
+        );
+      };
       if (selected.page && !ids) {
         const { id, title, external, hash, edited } = selected.page;
         const url = citation(id),
           window = pageWindow(id, hash, edited);
+        locateQuote(window, url, id, null, true);
         pageBody = {
           page_id: id,
+          ...editionTime(edited, input.as_of_iso),
+          content_trust_tier: external ? 'external_untrusted' : selected.page.trust,
+          epistemic_status: selected.page.epistemic_status,
+          valid_from: selected.page.valid_from,
+          valid_until: selected.page.valid_until,
           title: protect(label(title), external, url),
+          source_scope: protect(label(selected.page.scope), external, url),
           body_markdown: protect(window.text, selected.page.external, url),
           next_text_offset: window.next_text_offset,
           url,
         };
       }
+      // A page or batch version cannot be used with a narrower selector.
+      // Offer per-block arguments from the same snapshot for exact citations.
+      const narrow = expansionFor(
+        this.store.disclosure,
+        { ...input, pin_sources: true },
+        new Map(selected.editions),
+      );
       const chunks = selected.rows.map((row) => {
         const url = citation(row.page_id, row.block_id);
         const external = row.external_page || isUntrustedPassage(row.trust_tier, row);
@@ -171,12 +234,20 @@ export class MemoryExpansion {
                 next_text_offset:
                   row.text_length > textOffset + textLimit ? textOffset + textLimit : null,
               };
+        if (ids) locateQuote(passage, url, row.page_id, row.block_id, row.kind === 'text_block');
         return {
           page_id: row.page_id,
           block_id: row.block_id,
           chunk_id: row.chunk_id,
           chunk_kind: row.kind,
+          ...editionTime(row.page_edited, input.as_of_iso),
+          ...(row.block_id === null ? { text_source: ids ? 'page_body' : 'title' } : {}),
+          ...((!ids || ids.length > 1) && row.block_id ? { expand: narrow(row) } : {}),
+          epistemic_status: row.epistemic_status,
+          valid_from: row.valid_from,
+          valid_until: row.valid_until,
           title: quote(label(row.title)),
+          source_scope: quote(label(row.scope)),
           heading_path: (JSON.parse(row.heading_path) as string[])
             .slice(-6)
             .map((part) => quote(label(part))),
@@ -192,11 +263,13 @@ export class MemoryExpansion {
           url,
         };
       });
-      return { pageBody, chunks };
+      return { pageBody, chunks, quoteCheck };
     });
     for (;;) {
       const text = JSON.stringify({
         detail_level: 'l2',
+        source_version: selected.version,
+        ...(quoteCheck ? { quote_check: quoteCheck } : {}),
         ...pageBody,
         chunks,
         visuals,

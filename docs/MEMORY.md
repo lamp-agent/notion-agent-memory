@@ -33,9 +33,9 @@ Recall keeps the identifiers needed to expand a hit and reopen its source. If a 
 | `l2`           | Read the original matched passage. Expand its page for surrounding material.                      |
 | `auto_budget`  | Prefer detail for leading hits and shorter versions for later hits while respecting `max_tokens`. |
 
-For example, recall with `{"query":"failover decision","scope":"platform","detail_level":"auto_budget","max_tokens":2000}`. A budgeted recall measures the entire serialized result in UTF-8 bytes, including citations, alerts and metadata. This gives a conservative token estimate without a model-specific tokenizer. An empty response envelope must fit before any reminder can be consumed. Automatic packing reserves space for abstracts first and can upgrade the three leading hits to full passages. Check `omitted_hits` for evidence outside the budget. Pass a returned chunk ID to `memory_expand` for its full edition.
+A budgeted recall measures the entire serialized result in UTF-8 bytes, including citations, alerts and metadata. This gives a conservative token estimate without a model-specific tokenizer. An empty response envelope must fit before any reminder can be consumed. Automatic packing reserves space for abstracts first and can upgrade the three leading hits to full passages. Check `omitted_hits` for evidence outside the budget. If an L2 request returns `has_more: true`, pass the entire `.expand` object to `memory_expand`.
 
-A default L1 or automatic recall can include up to two `supporting_passages` per page. Each carries its own block and chunk IDs, trust tier, quoted excerpt when external, and warnings. A `matched_via` of `retrieval` means the passage matched directly. An `adjacent` passage supplies context from an immediately neighboring question or possible reply under the same parent. Check the text before treating a neighbor as an answer. Call `memory_expand` with its `page_id` and an array `chunk_ids` containing its `chunk_id` to inspect the source.
+A default L1 or automatic recall can include up to two `supporting_passages` per page. Each carries its own block and chunk IDs, trust tier, quoted excerpt when external, and warnings. A `matched_via` of `retrieval` means the passage matched directly. An `adjacent` passage supplies context from an immediately neighboring question or possible reply under the same parent. Check the text before treating a neighbor as an answer.
 
 Supplements share the result budget and add at most 8,192 bytes in total when no budget is given. They do not consume page slots or increment access counts separately. Explicit L0, explicit L2, history and modality-filtered requests omit supplements. Automatic recall can defer a long full-text upgrade for a first-person question in English or Chinese so a short personal statement and a longer reply can fit together. This affects display priority only. Pronouns do not establish authorship. The task brief budgets primary results before additional passages. When a page overview must be shortened, its page link remains and inline sample anchors are removed to avoid citing the wrong block.
 
@@ -43,15 +43,27 @@ For first-person queries, local lexical recall can give a short statement from e
 
 A verbatim question in the archive can outrank its answer. If a single question matches the query exactly, a statement on the same page containing its key terms can become the displayed block. The page keeps its ranking and salience. In the detailed response, `page_match` records the original question's chunk ID and lexical score, while `retrieval` describes the displayed block. This selection applies to native lexical hits and leaves historical, media-filtered, hybrid and provider-reranked results in their original order. A lexical match can still be mistaken. Check the quotation and source before relying on a particular value.
 
-```json
-{
-  "chunk_ids": ["<chunk_id from recall>"],
-  "scope": "platform",
-  "include_visual_base64": true
-}
+### Answer from memory
+
+In an MCP client, invoke the `answer-from-memory` prompt with `question` and optional `scope` and `as_of_iso`. The server recalls up to ten hits within 8 KiB with reinforcement off. It returns evidence and instructions for the client agent to check sources and write the answer. Omitting the scope searches all projects. An explicit empty string selects the empty scope. Check the source scope on each expansion before interpreting two records as a conflict. The displayed scope is limited to 256 code points.
+
+An `as_of_iso` query checks the validity interval of each currently indexed record. An expansion includes `page_last_edited_time` and sets `edited_after_as_of` when the page was edited later. In that case, the current text cannot prove the wording that was present at the time.
+
+For the same workflow without prompt support, call `memory_recall` with `pin_sources: true`. Each hit and supporting passage gets its own `.expand` object. These arguments count toward the recall budget, so fewer passages may fit. Pass the chosen passage's entire `.expand` object to `memory_expand`, preserving its filters and `expected_version`.
+
+For example, to check when to fail over and who approved it, recall `{"query":"failover approval","scope":"platform","pin_sources":true,"reinforce":false}`. If the relevant passage says “Fail over after 15 minutes”, send these arguments to `memory_expand` to check the wording.
+
+```js
+const args = { ...passage.expand, verify_quote: 'Fail over after 15 minutes' };
 ```
 
-An MCP client receives citation text and, when available, an image content block with its MIME type and base64 bytes. The complete expansion result is bounded to 1 MiB, including base64 and citations. Static rasters are limited to 8,192 pixels on either side and 16 megapixels. Visual expansion reads the configured vault. For a video it needs FFmpeg and a sampled frame inside the cited time range. Text remains available when a visual cannot be returned. To read a long page in parts, use the expansion response's pagination information. Ordinary recall sends text.
+- **Check the wording.** `verify_quote` looks for the exact original text in the current window of one page body or one chunk. For a single chunk, leave `offset` at zero. When `quote_check.status` is `found`, `quote_check` gives the first match's URL and zero-based Unicode code point offsets `[start, end)` from the start of that body. Offsets refer to the displayed Markdown or extracted text before XML wrapping. For native content, the quote must also exist in the plain text of a single source block. Formatting can interrupt an otherwise continuous phrase. A page title alone is insufficient. `not_found_in_window` says nothing about other windows or sources. Follow `quote_check.next_text_offset` as `text_offset` if present. The overlap catches a phrase across a page break.
+- **Continue reading.** Keep the same selection and pass `source_version` back as `expected_version`. Use `next_offset` as `offset` for more chunks, or the relevant body's `next_text_offset` as `text_offset` for more text. To cite one block from a page or batch, switch to that block's `chunks[i].expand`, which has its own version. If a version check fails, repeat the pinned recall with the original filters. The version includes the ordered selection, normalized time, history, scope, tiers, local page revision, validity, trust and media bindings. A resync can conservatively invalidate a version. Reading a page never bypasses the current registry and visibility checks.
+- **Check the meaning.** Read the surrounding text before citing `quote_check.url`. An exact match alone cannot establish a claim. If only the delay is documented, cite it and say the approver is unknown. Cite both sides of unresolved conflicts and report read failures separately.
+
+### Expand visual evidence
+
+Add `include_visual_base64: true` to the expansion arguments. An MCP client receives citation text and, when available, an image content block with its MIME type and base64 bytes. The complete expansion result is bounded to 1 MiB, including base64 and citations. Static rasters are limited to 8,192 pixels on either side and 16 megapixels. Visual expansion reads the configured vault. For a video it needs FFmpeg and a sampled frame inside the cited time range. Text remains available when a visual cannot be returned. Ordinary recall sends text.
 
 ### Check for a reminder in context
 
