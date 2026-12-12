@@ -155,7 +155,7 @@ npm run --silent bench:auto -- --linked mobilemem /path/to/mobilemem_data.json >
 node -p 'require("./linked-locomo.json").locomo.summary.linkedVsAuto'
 ```
 
-`--linked` preserves all three original readings and adds a fourth, using the same first display and a separate 3,072-byte read. In each track, compare `linked` to `auto` using `allTurnsFull`. Inspect both `linkedVsAuto.wins` and `linkedVsAuto.losses`. Even with identical totals, the two strategies can miss different questions. The same applies to `addedTurns` and `lostTurns`. Per-question `positions.linked` contains the extra passages only. Add the first display once for total service bytes.
+`--linked` preserves all three original readings and adds a fourth, using the same first display and a separate 3,072-byte read. In each track, compare `linked` to `auto` using `allTurnsFull`. Inspect both `linkedVsAuto.wins` and `linkedVsAuto.losses`. Even with identical totals, the two strategies can miss different questions. The same applies to `addedTurns` and `lostTurns`. Per-question `positions.linked` contains the extra passages only. Add the first display once for total service bytes. The runner charges the original compact response. It reopens each linked passage with its own selector and checks that any shared metadata agrees with the reopened paragraph.
 
 ## Check answers and exact quotations
 

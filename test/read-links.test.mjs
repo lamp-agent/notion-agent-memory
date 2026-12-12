@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { turnLabel } from '../dist/search/speaker-label.js';
 import { canonicalHash } from '../dist/domain/types.js';
 import { MemoryExpansion } from '../dist/service/memory-expansion.js';
 import { ParagraphUnavailable } from '../dist/service/native-paragraph.js';
@@ -349,9 +350,9 @@ test('a name introduced in the answer leads beyond the pinned pages in at most t
     ['Marigold is now at the north warehouse.'],
     ['No other appointments today.'],
   );
-  const original = store.retrieval.lexical.bind(store.retrieval);
+  const original = store.retrieval.lexicalIds.bind(store.retrieval);
   const requests = [];
-  store.retrieval.lexical = (args, limit) => {
+  store.retrieval.lexicalIds = (args, limit) => {
     requests.push({ args, limit });
     return original(args, limit);
   };
@@ -382,4 +383,187 @@ test('a Markdown destination alone cannot link unrelated paragraphs', async (t) 
   });
   const next = await read([await pin([ids[0][0]])], { question: 'When is the exhibition?' });
   assert.deepEqual(keys(next), [ids[1][0]]);
+});
+
+test('a checked conversation keeps the next reply and preceding turn ahead of a matching name elsewhere', async (t) => {
+  const { ids, pin, read } = fixture(
+    t,
+    [
+      'Lu: I am at the old gate.',
+      'May: Did you find Oriel yet?',
+      'Lu: Yes, by the steps.',
+      'May: Which side?',
+      'Lu: On the left.',
+    ],
+    [
+      'Who opens the Oriel studio, where do we meet, and at what time?',
+      'Oriel studio opens today. Who opens the Oriel studio and where do we meet?',
+    ],
+  );
+  const [lead, other] = ids;
+  const sources = [await pin([lead[1]]), await pin([other[0]])];
+  const result = await read(sources, { max_bytes: 1200, share_page_metadata: true });
+  assert.deepEqual(keys(result), [lead[2], lead[0]]);
+  assert.equal(result.passages[1].same_page_as, 0);
+  assert.ok(result.limited);
+  const full = await read(sources, { max_bytes: 8192 });
+  assert.deepEqual(keys(full).slice(0, 3), [lead[2], lead[0], lead[3]]);
+  assert.ok(keys(full).includes(other[1]));
+});
+
+test('a fourth turn is only a neighbor across checked siblings, including those already seen', async (t) => {
+  const { ids, pin, read, edit } = fixture(t, [
+    'Kim: 开门的时间定了吗？',
+    '莫：还没。',
+    'Kim: 想定明早。',
+    '莫：我再问问。',
+    'Kim: 定了，六点吧。',
+    '莫：好。',
+  ]);
+  const [a] = ids;
+  const opts = { question: '几点？', max_bytes: 8192, share_page_metadata: true };
+  const result = await read([await pin(a.slice(0, 4))], { ...opts, skip_chunk_ids: [a[5]] });
+  assert.deepEqual(keys(result), [a[4]]);
+  const limited = await read([await pin([a[0]])], { ...opts, skip_chunk_ids: a.slice(1, 4) });
+  assert.deepEqual(keys(limited), [a[4]]);
+  edit(0, ({ blocks }) => {
+    blocks[2].block_type = 'heading_2';
+  });
+  const after = await read([await pin([a[0]])], { ...opts, skip_chunk_ids: a.slice(1, 4) });
+  assert.deepEqual(keys(after), []);
+});
+
+test('metadata sharing is opt-in and reuses only a prior complete entry with the same page and dates', async (t) => {
+  const { ids, pin, read, reader, edit } = fixture(
+    t,
+    ['Oriel decision', 'first note', 'second note', 'third note'],
+    ['Oriel decision', 'first reply', 'second reply', 'third reply'],
+  );
+  edit(1, ({ source }) => {
+    source.raw_properties = { 'Occurred At': { type: 'date', date: { start: '2024-02-03' } } };
+    source.occurred_at = '2024-02-03T00:00:00.000Z';
+    source.epistemic_status = 'hypothesis';
+  });
+  const sources = await Promise.all(ids.map(([a]) => pin([a], { scope: '' })));
+  const result = await read(sources, { share_page_metadata: true, max_bytes: 8192 });
+  const flat = await read(sources, { max_bytes: 8192 });
+  const plain = await read(sources, { max_bytes: 8192, share_page_metadata: false });
+  assert.deepEqual(flat.passages, plain.passages);
+  assert.deepEqual(keys(result), keys(flat));
+  const first = new Map();
+  for (const [i, item] of result.passages.entries()) {
+    const whole = flat.passages[i];
+    if (!first.has(whole.page_id)) {
+      first.set(whole.page_id, i);
+      assert.deepEqual(item, whole);
+    } else {
+      const j = first.get(whole.page_id);
+      assert.ok(j < i);
+      assert.deepEqual(item, { expand: whole.expand, text: whole.text, same_page_as: j });
+      assert.deepEqual({ ...result.passages[j], text: item.text, expand: item.expand }, whole);
+    }
+    const actual = decode(await reader.expand(item.expand)).chunks[0];
+    assert.equal(actual.text, item.text);
+    assert.equal(actual.page_id, whole.page_id);
+    assert.equal(item.expand.scope, '');
+    assert.equal(actual.source_occurred_at, whole.source_occurred_at);
+  }
+  assert.equal(first.size, 2);
+  assert.ok(
+    flat.passages.some(
+      (p) => p.source_occurred_at === '2024-02-03' && p.epistemic_status === 'hypothesis',
+    ),
+  );
+  assert.ok(result.passages.length >= 4);
+  assert.ok(bytes(result.passages) < bytes(flat.passages));
+});
+
+test('a rejected large candidate never becomes a metadata reference and exact escaped byte boundaries hold', async (t) => {
+  const { ids, pin, reader } = fixture(t, [
+    'Mina: Have we agreed?',
+    'Tess: ' + '超长'.repeat(850),
+    'Mina: 湘江 & "长风" 🌁',
+    'Tess: <next>\\',
+    'Mina: yes',
+  ]);
+  const opts = {
+    sources: [await pin([ids[0][0]])],
+    question: 'Have we agreed?',
+    share_page_metadata: true,
+  };
+  const get = (max_bytes) => reader.expand({ read_links: { ...opts, max_bytes } });
+  const full = await get(3072);
+  const body = decode(full);
+  assert.ok(body.limited);
+  assert.equal(body.passages.length, 3);
+  assert.equal(body.passages[0].same_page_as, undefined);
+  assert.ok(body.passages.slice(1).every((p) => p.same_page_as === 0));
+  const exact = bytes(full);
+  assert.equal(bytes(await get(exact)), exact);
+  const below = await get(exact - 1);
+  assert.ok(bytes(below) < exact);
+  assert.equal(decode(below).passages.length, 2);
+});
+
+test('ID-only full-text probes preserve order, filtering and tie breaks of ordinary search', async (t) => {
+  const { store, edit } = fixture(
+    t,
+    ['Oriel no. 10', 'Oriel no. 20'],
+    ['Oriel no. 20', 'Oriel no. 10'],
+    ['Oriel no. 10'],
+  );
+  edit(2, ({ source }) => {
+    source.scope = 'other';
+  });
+  for (const query of ['Oriel', 'Oriel 10', '10', 'Oriel-22', '   ']) {
+    for (const scope of ['', 'other']) {
+      const args = {
+        query,
+        scope,
+        clueTier: 'external_untrusted',
+        memory: { as_of_iso: '2025-03-01T00:00:00.000Z' },
+      };
+      const ranked = store.retrieval.lexical(args, 49).map((r) => r.chunk_id);
+      if (query === 'Oriel') assert.equal(ranked.length, scope ? 1 : 4);
+      for (const n of [1, 3, 49])
+        assert.deepEqual(store.retrieval.lexicalIds(args, n), ranked.slice(0, n));
+    }
+  }
+});
+
+test('conversation cues distinguish labels and roles from note properties and clock times', () => {
+  for (const note of ['Owner: Ada', '时间：下午', '10:30 at the office', 'Unlabelled text'])
+    assert.equal(turnLabel(note), undefined);
+  assert.equal(turnLabel('Ada: OK!'), 'ada');
+  assert.equal(turnLabel('莫：晚点到'), '莫');
+  assert.equal(turnLabel('Assistant: I can bring it.'), 'assistant');
+});
+
+test('an already displayed reply still locates the next unseen turn when another page competes', async (t) => {
+  const { ids, read, pin } = fixture(
+    t,
+    ['Noor: The Oriel studio is open.', 'Lee: At what time exactly?', 'Noor: At seven.'],
+    [
+      'Lee: What time can we meet at the Oriel studio?',
+      'Noor: We can meet at the Oriel studio whenever Jules opens the door.',
+    ],
+  );
+  const sources = await Promise.all(ids.map(([id]) => pin([id])));
+  const out = await read(sources, { max_bytes: 1024, skip_chunk_ids: [ids[0][1]] });
+  assert.deepEqual(keys(out), [ids[0][2]]);
+});
+
+test('a paragraph that cannot fit does not require another page edition lookup', async (t) => {
+  const { ids, page, store, read, pin } = fixture(
+    t,
+    ['The hall was booked under Marigold.'],
+    ['Marigold '.repeat(200)],
+  );
+  const remote = page(1).source.page_id;
+  const lead = await pin(ids[0]);
+  const editions = t.mock.method(store.disclosure, 'sourceEdition');
+  const out = await read([lead], { max_bytes: 1024, question: 'Where is the hall?' });
+  assert.equal(out.limited, true);
+  assert.deepEqual(keys(out), []);
+  assert.ok(!editions.mock.calls.some((c) => c.arguments[0] === remote));
 });

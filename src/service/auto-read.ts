@@ -292,6 +292,7 @@ export function planLinkedSupplement(question: string, result: unknown) {
     read_links: {
       sources,
       question,
+      share_page_metadata: true,
       max_bytes: 3072,
       ...(restore.length ? { restore_chunk_ids: restore } : {}),
       ...(skip.length ? { skip_chunk_ids: skip } : {}),

@@ -63,6 +63,24 @@ function comparePrimary(primary, auto) {
   if (extra !== undefined) assert.ok(Array.isArray(extra?.chunks) && extra.chunks.length);
 }
 
+// Resolve only the page fields. Keep the original wire intact so a reference
+// cannot become a full passage for a later item, even after it was audited.
+export function linkedPage(passages, index, share) {
+  const item = passages[index];
+  if (!Object.hasOwn(item, 'same_page_as')) return item;
+  assert.equal(share, true, 'Unrequested linked page reference');
+  assert.deepEqual(
+    Object.keys(item).sort(),
+    ['expand', 'same_page_as', 'text'],
+    'Invalid shared passage fields',
+  );
+  const ref = item.same_page_as;
+  assert.ok(Number.isInteger(ref) && ref >= 0 && ref < index, 'Invalid linked page index');
+  const page = passages[ref];
+  assert.ok(!Object.hasOwn(page, 'same_page_as'), 'Chained linked page reference');
+  return page;
+}
+
 // Primary and auto share the identical primary payload. A linked read is checked
 // independently. Only the positions of the original, reopened passages are scored.
 async function audit(reader, positions, plan, body) {
@@ -93,7 +111,7 @@ async function audit(reader, positions, plan, body) {
     assert.equal(opened.next_offset, null);
     assert.equal(opened.chunks.length, 1);
     const [chunk] = opened.chunks;
-    assert.equal(chunk.page_id, page);
+    assert.equal(chunk.page_id, page, 'Reopened passage page changed');
     assert.equal(chunk.chunk_id, id);
     assert.equal(chunk.block_id, id.slice(6));
     assert.equal(chunk.content_trust_tier, 'external_untrusted');
@@ -106,15 +124,16 @@ async function audit(reader, positions, plan, body) {
     assert.equal(body.selection, canonicalHash(linked), 'Linked request changed');
     assert.ok(Array.isArray(body.passages));
     const selected = new Set(linked.sources.flatMap((pin) => pin.chunk_ids));
-    for (const item of body.passages) {
+    for (const [index, item] of body.passages.entries()) {
+      const page = linkedPage(body.passages, index, linked.share_page_metadata);
       const [id] = item.expand.chunk_ids;
       assert.ok(!linked.skip_chunk_ids?.includes(id), 'Returned a skipped passage');
       assert.ok(
         !selected.has(id) || linked.restore_chunk_ids?.includes(id),
         'Repeated a selected passage',
       );
-      const chunk = await check('linked', item, item.page_id);
-      assert.equal(item.trust_tier, chunk.content_trust_tier);
+      const chunk = await check('linked', item, page.page_id);
+      assert.equal(page.trust_tier, chunk.content_trust_tier);
       for (const key of [
         'epistemic_status',
         'valid_from',
@@ -122,7 +141,7 @@ async function audit(reader, positions, plan, body) {
         'page_last_edited_time',
         'source_occurred_at',
       ]) {
-        assert.equal(item[key], chunk[key], 'Linked metadata changed: ' + key);
+        assert.equal(page[key], chunk[key], 'Linked metadata changed: ' + key);
       }
     }
     return result;

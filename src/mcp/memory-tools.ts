@@ -119,7 +119,7 @@ const expandInput = z
     read_links: linkOptions
       .exactOptional()
       .describe(
-        'Use alone to find missing evidence across current notes. Pass the question and up to ten complete pinned block selectors in sources. Keep their order and filters. Include clipped blocks in restore_chunk_ids and omit other displayed blocks with skip_chunk_ids. Check each returned passage with its own expand. A shared term does not prove identity.',
+        'Use alone to find missing evidence across current notes. Pass the question and up to ten complete pinned block selectors in sources. Keep their order and filters. Include clipped blocks in restore_chunk_ids and omit other displayed blocks with skip_chunk_ids. With share_page_metadata set to true, a passage can inherit page_id and all other metadata through same_page_as, the zero-based index of an earlier full passage in passages. Check each passage with its own text and expand. A shared term does not prove identity.',
       ),
     read_around: aroundOptions
       .exactOptional()

@@ -306,8 +306,10 @@ export class RetrievalStore {
     memory: MemoryFilter,
   ): ExpansionRow[] {
     const filter = memoryWhere(memory);
+    // Iterate the requested IDs first. With a page constraint SQLite can
+    // otherwise scan every chunk on the page for a handful of pinned IDs.
     const from = input.chunkIds
-      ? 'json_each(?) ids JOIN content_chunks u ON u.chunk_id=ids.value'
+      ? 'json_each(?) ids CROSS JOIN content_chunks u ON u.chunk_id=ids.value'
       : 'content_chunks u';
     return this.stmt(
       `SELECT u.page_id,s.data_source_id,s.trust_tier,s.sync_revision,s.content_hash AS page_hash,s.last_edited_time AS page_edited,
@@ -468,7 +470,22 @@ export class RetrievalStore {
     const terms = tokenize(input.query);
     return rows.map((row) => hit(row, terms));
   }
-  private lexicalRows(input: RetrievalInput, limit: number, closedAt?: string) {
+  /** Use the full ranking and visibility rules, without generating context
+   * for hits that still need a checked paragraph read. */
+  lexicalIds(input: RetrievalInput, limit: number) {
+    return this.lexicalRows(input, limit, { idsOnly: true }).map((row) => String(row.chunk_id));
+  }
+  private lexicalRows(
+    input: RetrievalInput,
+    limit: number,
+    projection?: { idsOnly: true } | { closedAt: string },
+  ) {
+    const closedAt = projection && 'closedAt' in projection ? projection.closedAt : undefined;
+    const columns = closedAt
+      ? 'u.page_id'
+      : projection && 'idsOnly' in projection
+        ? 'u.chunk_id'
+        : fields;
     const filter = filters(input);
     const expression = input.memory
       ? recallQuery(input.query).expression
@@ -484,7 +501,7 @@ export class RetrievalStore {
     // Do not hydrate its text, context or citations as current evidence.
     const closed = closedAt ? ' AND s.superseded_by_page_id IS NOT NULL AND s.valid_until<=?' : '';
     return this.stmt(
-      `SELECT ${closedAt ? 'u.page_id' : fields},bm25(chunks_fts,0,0,12,3,1,6)${weight} AS rank
+      `SELECT ${columns},bm25(chunks_fts,0,0,12,3,1,6)${weight} AS rank
       FROM chunks_fts JOIN search_chunks c ON c.rowid=chunks_fts.rowid JOIN content_chunks u ON u.chunk_id=c.chunk_id
       ${closedAt ? active : metadata} WHERE chunks_fts MATCH ? AND ${isCurrentChunk}${filter.sql}${closed}
       ORDER BY rank,u.page_id,u.block_id,u.chunk_kind,u.chunk_index LIMIT ?`,
@@ -511,11 +528,9 @@ export class RetrievalStore {
       return scores;
     // A multi-token identifier may have matched only a shared number.
     if (live && new Set(tokenize(input.query)).size === 1) return scores;
-    const past = this.lexicalRows(
-      { ...input, memory: { ...memory, include_history: true } },
-      100,
-      memory.as_of_iso,
-    ).filter((row) => -Number(row.rank) > live);
+    const past = this.lexicalRows({ ...input, memory: { ...memory, include_history: true } }, 100, {
+      closedAt: memory.as_of_iso,
+    }).filter((row) => -Number(row.rank) > live);
     if (!past.length) return scores;
     const seeds = [...new Set(past.map((row) => String(row.page_id)))];
     const next = new Map(

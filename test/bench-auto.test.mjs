@@ -3,7 +3,7 @@ import test from 'node:test';
 import { MemoryRanking } from '../dist/search/memory-ranking.js';
 import { planLinks, planRead } from '../dist/service/auto-read.js';
 import { MemoryExpansion } from '../dist/service/memory-expansion.js';
-import { checkSources, compareAuto } from '../scripts/bench-auto.mjs';
+import { checkSources, compareAuto, linkedPage } from '../scripts/bench-auto.mjs';
 import { options, sha } from '../scripts/evidence-utils.mjs';
 
 const question = 'Cobalt paper';
@@ -221,7 +221,7 @@ test('invalid primary preservation, altered evidence, stale pins and oversize re
 });
 
 test('linked runs once on the same recall, preserves the original arms and reopens every returned pin', async (t) => {
-  const world = fixture([[question, question + ' long'.repeat(150)]]);
+  const world = fixture([[question, question + ' long'.repeat(150), 'Delivery 🛶']]);
   const before = await compareAuto('locomo', [world]);
   const recall = t.mock.method(MemoryRanking.prototype, 'recall');
   const expand = t.mock.method(MemoryExpansion.prototype, 'expand');
@@ -232,26 +232,31 @@ test('linked runs once on the same recall, preserves the original arms and reope
   assert.equal(calls.length, 1);
   const [call] = calls;
   const plan = planLinks(question, JSON.parse(JSON.stringify(initial)));
+  assert.equal(plan.read_links.share_page_metadata, true);
   assert.deepEqual(call.arguments, [plan]);
   const response = await call.result;
   const body = JSON.parse(response.content[0].text);
+  assert.equal(body.passages[1].same_page_as, 0);
   const {
     summary,
     results: [row],
   } = after.locomo;
-  assert.deepEqual(row.positions.linked, [[0, 1]]);
-  assert.equal(row.linked.fullTurns, 2);
+  assert.deepEqual(row.positions.linked, [
+    [0, 1],
+    [0, 2],
+  ]);
+  assert.equal(row.linked.fullTurns, 3);
   assert.equal(row.linked.requestBytes, bytes(plan));
   assert.equal(row.linked.responseBytes, bytes(response));
   assert.equal(row.linked.requestSha256, hash(plan));
   assert.equal(row.linked.responseSha256, hash(response));
   assert.equal(summary.linked.limited, Number(body.limited));
-  assert.deepEqual(summary.delta.linked, { fullTurns: 1, fullAll: 1, allTurnsFull: 1 });
+  assert.deepEqual(summary.delta.linked, { fullTurns: 2, fullAll: 1, allTurnsFull: 1 });
   assert.deepEqual(
     expand.mock.calls.slice(-body.passages.length).map((c) => c.arguments[0]),
     body.passages.map((p) => p.expand),
   );
-  assert.doesNotMatch(JSON.stringify(after), /Cobalt|Keeper|private|long/u);
+  assert.doesNotMatch(JSON.stringify(after), /Cobalt|Keeper|private|long|Delivery|🛶/u);
   // Removing just the optional arm recovers the entire legacy report.
   assert.deepEqual(
     JSON.parse(
@@ -259,6 +264,51 @@ test('linked runs once on the same recall, preserves the original arms and reope
     ),
     before,
   );
+});
+
+test('linked page references require opt-in, exact fields and a prior full passage', () => {
+  const first = { page_id: 'a', text: 'one', expand: {} };
+  const next = { same_page_as: 0, text: 'two', expand: {} };
+  const passages = [first, next, { ...next, same_page_as: 1 }];
+  assert.equal(linkedPage(passages, 0), first);
+  assert.equal(linkedPage(passages, 1, true), first);
+  assert.throws(() => linkedPage(passages, 1), /Unrequested/);
+  assert.throws(() => linkedPage(passages, 1, false), /Unrequested/);
+  assert.throws(() => linkedPage(passages, 2, true), /Chained/);
+  for (const same_page_as of [-1, 0.5, 1, 2, null, '0', false]) {
+    const items = [first, { ...next, same_page_as }, first];
+    assert.throws(() => linkedPage(items, 1, true), /Invalid linked page index/);
+  }
+  for (const bad of [{ ...next, page_id: 'a' }, { ...next, extra: true }, { same_page_as: 0 }])
+    assert.throws(() => linkedPage([first, bad], 1, true), /Invalid shared passage fields/);
+});
+
+test('the linked audit checks a shared passage against its own reopened page, metadata and text', async (t) => {
+  const { mock } = t.mock.method(MemoryExpansion.prototype, 'expand');
+  const run = () => compareAuto('locomo', [fixture([page])], true);
+  await run();
+  const read = mock.calls.find((call) => call.arguments[0].read_links);
+  const repeated = JSON.parse((await read.result).content[0].text).passages.at(-1);
+  assert.equal(repeated.same_page_as, 0);
+  // The primary audit can open this pin too. Alter only its final, linked reopen.
+  const last = mock.callCount() - 1;
+  assert.deepEqual(mock.calls[last].arguments, [repeated.expand]);
+  const original = await mock.calls[last].result;
+  function rejectChange(change, error) {
+    const result = structuredClone(original);
+    const opened = JSON.parse(result.content[0].text);
+    Object.assign(opened.chunks[0], change);
+    result.content[0].text = JSON.stringify(opened);
+    mock.resetCalls();
+    mock.mockImplementationOnce(async () => result, last);
+    return assert.rejects(run, error);
+  }
+  await rejectChange({ page_id: 'another page' }, /Reopened passage page changed/);
+  await rejectChange(
+    { source_occurred_at: '2023-01-01' },
+    /Linked metadata changed: source_occurred_at/,
+  );
+  await rejectChange({ text: 'altered' }, /Supplement text changed/);
 });
 
 test('linked and auto score separate evidence even when annotation changes cancel in the total', async () => {

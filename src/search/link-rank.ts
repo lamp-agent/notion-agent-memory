@@ -1,3 +1,4 @@
+import { turnLabel } from './speaker-label.js';
 import { aliasCue } from './alias-cues.js';
 import { paragraphMatcher } from './paragraph-match.js';
 import { alternate } from '../storage/recall-query.js';
@@ -68,7 +69,7 @@ const promptWords = new Set(
 );
 
 // Compute note features once per request, including across both FTS passes.
-export function linkRanker(question: string, seeds: LinkNode[]) {
+export function linkRanker(question: string, seeds: LinkNode[], checked: Iterable<LinkNode>) {
   const query = new Set([...concepts(question)].map(key));
   const cache = new Map<string, string[]>();
   const topics = (n: LinkNode) => {
@@ -79,6 +80,16 @@ export function linkRanker(question: string, seeds: LinkNode[]) {
     return words;
   };
   const anchor = seeds[0]!;
+  // An already displayed sibling can establish turn-taking, without
+  // supplying terms to the probes or becoming a candidate.
+  const speaker = turnLabel(anchor.text);
+  const dialogue =
+    speaker &&
+    [...checked].some((n) => {
+      if (!n.neighbors.some((v) => v.id === anchor.id && Math.abs(v.offset) === 1)) return false;
+      const other = turnLabel(n.text);
+      return other && other !== speaker;
+    });
   const first = new Set(topics(anchor));
   const alias = aliasCue(
     question,
@@ -122,22 +133,33 @@ export function linkRanker(question: string, seeds: LinkNode[]) {
         related.set(word, links);
       }
     }
-    // Protect the closest exchange on the two preferred pages. A reply
-    // may have no lexical overlap with the question ("Yes, at noon.").
+    // Prefer a checked conversation over lexical overlap. A name on a
+    // search hit alone cannot make it a physical reply. For ordinary notes
+    // use the same soft proximity scores on both preferred pages.
+    const exchange = new Map<string, number>();
     const adjacent = new Map<string, number>();
     for (const start of [anchor, second]) {
       if (!start) continue;
       for (const sign of [1, -1]) {
-        for (const d of [1, 2]) {
+        for (let d = 1; d <= (start === anchor && dialogue ? 4 : 2); d++) {
           const item = candidates.find((n) =>
             n.neighbors.some((v) => v.id === start.id && v.offset === sign * d),
           );
           if (!item) continue;
+          if (start === anchor && dialogue) {
+            exchange.set(item.id, (d - 1) * 2 + (sign === 1 ? 0 : 1));
+            continue;
+          }
+          if (start === anchor && d === 1 && sign === 1 && /[?？]\s*$/u.test(anchor.text))
+            exchange.set(item.id, 0);
           adjacent.set(item.id, (sign === 1 ? 3 : 2.25) / (d === 1 ? 1 : 1.25));
           break;
         }
       }
     }
+    // A long thread should still leave room for independent leads.
+    const reserved = [...exchange.entries()].sort((a, b) => a[1] - b[1]).slice(0, 3);
+    const priority = new Map(reserved);
     const base = candidates
       .map((row) => {
         const support = new Map<string, number>();
@@ -185,7 +207,10 @@ export function linkRanker(question: string, seeds: LinkNode[]) {
         return { row, score: score + via };
       })
       .filter((x) => x.score > 0)
-      .sort((a, b) => b.score - a.score)
+      .sort(
+        (a, b) =>
+          (priority.get(a.row.id) ?? 8) - (priority.get(b.row.id) ?? 8) || b.score - a.score,
+      )
       .map((x) => x.row);
   };
 }

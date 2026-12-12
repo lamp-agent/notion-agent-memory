@@ -21,6 +21,12 @@ export const linkOptions = z
   .strictObject({
     sources: z.array(pinnedBlocks).min(1).max(10),
     question: mentionQuestion,
+    share_page_metadata: z
+      .boolean()
+      .exactOptional()
+      .describe(
+        'Allow a repeat passage to point to a prior full row by zero-based same_page_as. It keeps its own text and expand. Default false.',
+      ),
     restore_chunk_ids: z.array(nativeId).min(1).max(48).exactOptional(),
     skip_chunk_ids: skipBlocks,
     max_bytes: paragraphBudget,
@@ -125,7 +131,8 @@ export function readLinks(
       'checked',
     );
     for (const sign of [1, -1]) {
-      for (let d = 1; d <= 2; d++) {
+      const radius = seed.id === first.chunk_id ? 4 : 2;
+      for (let d = 1; d <= radius; d++) {
         const row = window.get(sign * d);
         if (!row || row.page_id !== seed.page) break;
         const node = add(row);
@@ -141,7 +148,7 @@ export function readLinks(
   function probe(from: LinkNode[]) {
     const words = linkTerms(question, from, used);
     if (!words.length) return;
-    const found = store.retrieval.lexical(
+    const found = store.retrieval.lexicalIds(
       {
         query: words.join(' '),
         scope: first.scope,
@@ -152,15 +159,12 @@ export function readLinks(
       49,
     );
     if (found.length > 48) limited = true;
-    const extra = found
-      .slice(0, 48)
-      .map((h) => h.chunk_id)
-      .filter((id) => !excluded.has(id) && !nodes.has(id));
+    const extra = found.slice(0, 48).filter((id) => !excluded.has(id) && !nodes.has(id));
     if (extra.length)
       for (const row of store.retrieval.paragraphRows(extra, filter, true)) add(row);
   }
+  const rank = linkRanker(question, seeds, nodes.values());
   probe(seeds);
-  const rank = linkRanker(question, seeds);
   const ranked = () => rank([...nodes.values()].filter((n) => !excluded.has(n.id)));
   probe(ranked().slice(0, 6));
   const dates = new Map(selections.flatMap((s) => s.occurrences));
@@ -171,31 +175,57 @@ export function readLinks(
     dates,
   );
   const selection = canonicalHash(args);
-  const passages: Mention[] = [];
+  type Shared = Pick<Mention, 'text' | 'expand'> & { same_page_as: number };
+  const passages: (Mention | Shared)[] = [];
+  const origins = new Map<string, number>();
   const result = () => ({
     content: [{ type: 'text' as const, text: JSON.stringify({ selection, limited, passages }) }],
   });
+  // All pins here describe a single native block with the same filters.
+  // Even an empty shared passage needs a pin. Avoid computing an edition
+  // for every remaining search hit once no response could possibly fit.
+  const size = () => Buffer.byteLength(JSON.stringify(result()));
+  const smallest = { text: '', expand: { ...pin(first), chunk_ids: ['block:'] }, same_page_as: 0 };
+  const minimum = Buffer.byteLength(JSON.stringify(JSON.stringify(smallest))) - 2;
+  let remaining = max_bytes - size();
   for (const id of [...restore, ...ranked().map((n) => n.id)]) {
-    const item = rows.get(id);
-    if (!item) {
+    if (remaining < minimum) {
       limited = true;
+      break;
+    }
+    const item = rows.get(id);
+    if (!item || minimum + Buffer.byteLength(item.text) > remaining) {
+      if (!limited) {
+        limited = true;
+        remaining = max_bytes - size();
+      }
       continue;
     }
     const { row, text } = item;
-    passages.push({
+    // pin() also records occurrence dates for newly found pages.
+    const expand = pin(row);
+    const metadata = {
       page_id: row.page_id,
-      text,
-      expand: pin(row),
       ...editionTime(row.page_edited, undefined, dates.get(row.page_id)),
       trust_tier: row.trust_tier,
       epistemic_status: row.epistemic_status,
       valid_from: row.valid_from,
       valid_until: row.valid_until,
-    });
-    if (Buffer.byteLength(JSON.stringify(result())) > max_bytes) {
+    };
+    const key = args.share_page_metadata ? JSON.stringify(metadata) : undefined;
+    const origin = key === undefined ? undefined : origins.get(key);
+    passages.push(
+      origin === undefined ? { ...metadata, text, expand } : { text, expand, same_page_as: origin },
+    );
+    const used = size();
+    if (used > max_bytes) {
       passages.pop();
       limited = true;
+      remaining = max_bytes - size();
+      continue;
     }
+    if (key !== undefined && origin === undefined) origins.set(key, passages.length - 1);
+    remaining = max_bytes - used;
   }
   return result();
 }
