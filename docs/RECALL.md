@@ -145,6 +145,8 @@ The runner shares one grouped recall with clue following across three readings. 
 
 When comparing builds, run the full benchmark separately for each build. Grouped clue recall may use spare space for a complete primary paragraph after choosing the same neighbors. This can change which paragraphs the next request asks for. Pair by source, question and initial request. Count each build's first response together with its own supplement and report both gains and losses in coverage of the annotated turns.
 
+A complete leading paragraph may replace several lower-ranked previews under the same limit. Check the change in pages and passages on each question. Count every newly visible or missing marked turn even if the question still lacks some other required evidence. A drop in total context can coincide with higher coverage of marked turns. Inspect multi-page and correction questions separately.
+
 For the strictest comparison, use `allTurnsFull`, which requires every marked turn in full. MobileMem's `fullAll` only requires one full marked turn per marked session. Keep the temporal and retrospective tracks separate because they overlap. These scores measure evidence coverage. The runner generates no answers.
 
 Request and response bytes for `primary` and `auto` count only their respective extra read. Add `first` once to get the total for either strategy. This excludes MCP transport framing and verification calls. `secondary.limited` counts requests with a second page and a limited result. `newlyLimited` counts only those where the primary read alone was unrestricted.

@@ -1,4 +1,5 @@
 import { planRecovery, eligibleParagraph, prioritizeMissing } from './compact-recovery.js';
+import { leaderFullBytes, longParagraph, recommendation } from './long-paragraph.js';
 import { personalLookup, personalStatement } from '../search/passage-selection.js';
 import { MemoryInputError } from '../domain/types.js';
 import type { PageSupport, Support } from '../search/supporting-passages.js';
@@ -293,6 +294,17 @@ function nativeParagraph(h: SearchHit) {
   return h.block_type === 'paragraph' && !h.modality && !h.external_media;
 }
 
+function directLexicalLead(lead: MemoryHit) {
+  return (
+    nativeParagraph(lead) &&
+    lead.retrieval?.lexical_rank === 1 &&
+    lead.retrieval.mode === 'lexical' &&
+    lead.retrieval.rerank_score === null &&
+    lead.matched_via === 'retrieval' &&
+    lead.excerpt.length >= retrievalExcerptLength
+  );
+}
+
 // Offer evidence in priority order. The caller checks the actual serialized
 // cost, keeps the original primary on every page and rejects duplicates.
 function prioritizePersonalEvidence(
@@ -449,23 +461,73 @@ export function packRecall(
     }
     if (!rows.has(h.chunk_id)) return null;
     const body = store.full(h, Math.min(fullLimit, remainingFull), renderMemoryMarkdown);
-    if (body === null) return null;
+    return body === null ? null : fullView(h, body);
+  }
+  function fullView(h: MemoryHit, body: string) {
     return display(
       h,
-      detail,
+      'l2',
       rows,
       compact || budget !== undefined,
       {
         body,
         external: h.block_id === null && store.untrustedBootstrap(h.page_id),
       },
-      needsExpansion,
+      false,
       input.include_compact_scores,
       input.pin_sources ? expand(h) : undefined,
       occurrence(h.page_id),
     );
   }
+  const personal = personalLookup(input.query ?? '');
   const included: MemoryHit[] = [];
+  // Wait until both the three leading previews and the selected page
+  // have been admitted. A later match must leave room for short earlier
+  // statements. Price the complete exchange before changing any view.
+  const allowance = Math.floor((budget ?? 0) * 0.7);
+  const priority =
+    compactBudget &&
+    ranked.hits.length > leadingPages &&
+    !personal &&
+    !ranked.dialogue &&
+    !input.as_of_iso &&
+    !input.include_history &&
+    !input.include_superseded
+      ? longParagraph(
+          store,
+          ranked.hits,
+          ranked.support,
+          input.query ?? '',
+          allowance,
+          !!ranked.readingPlan,
+        )
+      : undefined;
+  function reserveParagraph({ index, body }: NonNullable<typeof priority>) {
+    const main = included[index];
+    if (!main || main !== ranked.hits[index] || result.hits[index]!.warnings.length) return;
+    const view = fullView(main, body);
+    if (!view || hitBytes(view) > allowance) return;
+    const changes = new Map([[index, view]]);
+    for (let i = 0; i < Math.min(index, leadingPages); i++) {
+      const h = included[i]!;
+      if (
+        ranked.support.get(h.page_id)?.some((s) => s.paired || s.preferred || s.via === 'adjacent')
+      )
+        return;
+      if (!eligibleParagraph(h) || h.excerpt.length >= retrievalExcerptLength) continue;
+      if (store.full(h, 1200, renderMemoryMarkdown) !== h.excerpt) return;
+      const short = fullView(h, h.excerpt);
+      if (!short || short.warnings.length || result.hits[i]!.warnings.length) return;
+      changes.set(i, short);
+    }
+    let delta = 0;
+    for (const [i, v] of changes) delta += hitBytes(v) - hitBytes(result.hits[i]!);
+    if (!admit(delta)) return;
+    for (const [i, v] of changes) {
+      result.hits[i] = v;
+      remainingFull -= Buffer.byteLength(v.excerpt);
+    }
+  }
   for (const h of ranked.hits) {
     const choices: Level[] =
       level === 'auto_budget' ? ['l0'] : level === 'l2' ? ['l2', 'l1', 'l0'] : [level];
@@ -485,6 +547,12 @@ export function packRecall(
       result.hits.push(view);
       result.omitted_hits--;
       if (detail === 'l2') remainingFull -= Buffer.byteLength(view.excerpt);
+      if (
+        priority &&
+        !ranked.readingPlan &&
+        included.length === Math.max(leadingPages, priority.index + 1)
+      )
+        reserveParagraph(priority);
       break;
     }
   }
@@ -562,10 +630,10 @@ export function packRecall(
   // A first-person lookup may match both a short personal statement and
   // a much longer reply. In this case, give the pair a chance to fit before
   // expanding the reply. Never infer authorship or change a page score.
-  const personal = personalLookup(input.query ?? '');
   const deferred: number[] = [];
   function upgrade(i: number, detail: Level, fullLimit?: number) {
     const original = result.hits[i]!;
+    if (original.detail_level === 'l2') return true;
     const view = viewOf(included[i]!, detail, false, fullLimit);
     if (!view) return false;
     const updated = original.supporting_passages
@@ -578,8 +646,11 @@ export function packRecall(
   }
   if (compactBudget && ranked.readingPlan) {
     for (const [i, hit] of included.entries()) {
-      if (ranked.readingPlan.leaders.has(hit.chunk_id)) upgrade(i, 'l2', 2400);
+      if (ranked.readingPlan.leaders.has(hit.chunk_id)) upgrade(i, 'l2', leaderFullBytes);
     }
+    // Multi-part requests keep every admitted page and the existing
+    // leader upgrades before a long first paragraph can use the balance.
+    if (priority) reserveParagraph(priority);
     for (const id of ranked.readingPlan.order) {
       const i = included.findIndex((h) => h.chunk_id === id);
       if (i >= 0) {
@@ -602,14 +673,7 @@ export function packRecall(
   const longer: [number, Support][] = [];
   const prioritize = level === 'auto_budget' && supplements.some(([s]) => s?.preferred);
   const lead = included[0];
-  const directLead =
-    lead &&
-    nativeParagraph(lead) &&
-    lead.retrieval?.lexical_rank === 1 &&
-    lead.retrieval.mode === 'lexical' &&
-    lead.retrieval.rerank_score === null &&
-    lead.matched_via === 'retrieval' &&
-    lead.excerpt.length >= retrievalExcerptLength;
+  const directLead = lead && directLexicalLead(lead);
   if (
     compactBudget &&
     directLead &&
@@ -619,7 +683,7 @@ export function packRecall(
     !input.include_history &&
     !input.include_superseded &&
     /[?？]$/u.test(input.query?.trim() ?? '') &&
-    !/\b(?:suggest|recommend|recommendations?|suggestions?)\b|推荐|建议/iu.test(input.query ?? '')
+    !recommendation(input.query ?? '')
   )
     upgrade(0, 'l2');
   // Retain each primary while offering short statements on the leading pages.
