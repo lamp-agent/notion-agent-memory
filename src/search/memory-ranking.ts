@@ -197,14 +197,19 @@ export class MemoryRanking {
         !history && input.detail_level !== 'l0' && input.detail_level !== 'l2',
         format.pin_sources === 'compact' && input.detail_level === 'auto_budget',
       );
-      const editions = grouped ? new Map<string, string>() : undefined;
-      const result = packRecall(ranked, this.store.disclosure, format, fire, editions);
+      const grouping = grouped
+        ? {
+            editions: new Map<string, string>(),
+            focused: input.follow_clues ? new Map<string, string>() : undefined,
+          }
+        : undefined;
+      const result = packRecall(ranked, this.store.disclosure, format, fire, grouping);
       const delivered = new Set(result.hits.map((h) => h.page_id));
       // A derived lookup must not affect future activation or fire another alert.
       if (input.follow_clues && !standardReply(result) && !result.omitted_hits)
         appendClues(result, ranked, this.store, { ...search, memory: verified }, input, limit);
-      if (editions && !standardReply(result))
-        groupEvidence(result, ranked, this.store, { ...search, memory: verified }, input, editions);
+      if (grouping && !standardReply(result))
+        groupEvidence(result, ranked, this.store, { ...search, memory: verified }, input, grouping);
       return { result, access: ranked.hits.filter((h) => delivered.has(h.page_id)) };
     };
   }

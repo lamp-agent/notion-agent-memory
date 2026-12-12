@@ -11,6 +11,7 @@ import {
   type CompactHit,
   type CompactPassage,
   type GroupMember,
+  type Grouping,
   wireSize,
 } from './memory-disclosure.js';
 import { contextCandidates } from '../search/context-candidates.js';
@@ -34,6 +35,22 @@ function member(part: CompactPassage): GroupMember {
   };
 }
 
+function completedPreview(page: CompactHit, hit: MemoryHit, raw: string) {
+  if (
+    !eligibleParagraph(hit) ||
+    hit.page_match ||
+    hit.page_id !== page.page_id ||
+    hit.memory.trust_tier !== page.trust_tier
+  )
+    return;
+  const external = page.trust_tier === 'external_untrusted';
+  const preview = untrustedEnvelope(raw, hit.url);
+  // A date or participant header may have clipped the preview again.
+  if (preview.warnings.length || page.excerpt !== (external ? preview.text : raw)) return;
+  const full = untrustedEnvelope(hit.excerpt, hit.url);
+  if (!full.warnings.length) return external ? full.text : hit.excerpt;
+}
+
 // Membership, order, filters and the page edition all participate in the
 // version. The expansion service returns narrower pins for individual quotes.
 export function groupEvidence(
@@ -42,7 +59,7 @@ export function groupEvidence(
   store: Pick<SqliteStore, 'disclosure' | 'retrieval'>,
   search: RetrievalInput,
   input: RecallInput<SourcePins>,
-  editions: Map<string, string>,
+  { editions, focused }: Grouping,
 ) {
   const budget = input.max_tokens ?? 2000;
   let payload = output.tokens_used - String(output.tokens_used).length;
@@ -106,6 +123,26 @@ export function groupEvidence(
       anchors.set(page.page_id, hit);
   }
   const finish = () => {
+    // Spend only the final remainder. A completed preview must neither seed
+    // another lookup nor displace a reply, clue, date or versioned selector.
+    if (focused?.size) {
+      for (const page of output.hits) {
+        if (page.detail_level !== 'l0' || page.matched_via || page.warnings?.length) continue;
+        const id = 'chunk_ids' in page.expand && page.expand.chunk_ids[0];
+        if (!id) continue;
+        const raw = focused.get(id);
+        const hit = originals.get(id);
+        if (!hit || !raw) continue;
+        const excerpt = completedPreview(page, hit, raw);
+        if (!excerpt) continue;
+        const delta = bytes(excerpt) - bytes(page.excerpt);
+        if (wireSize(payload + delta) > budget) continue;
+        if (store.disclosure.full(hit, 1800, renderMemoryMarkdown) !== hit.excerpt) continue;
+        page.excerpt = excerpt;
+        page.detail_level = 'l2';
+        payload += delta;
+      }
+    }
     output.tokens_used = wireSize(payload);
     if (output.tokens_used > budget || output.tokens_used !== bytes(output))
       throw new Error('Invalid grouped evidence budget');

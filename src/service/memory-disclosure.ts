@@ -66,12 +66,23 @@ function focusSummaries(
   }
   if (level === 'l1') return;
   const anchor = locate(body, brief);
-  if (anchor >= 0 && (anchor > brief / 4 || body.startsWith('…')))
+  if (anchor >= 0 && (anchor > brief / 4 || body.startsWith('…'))) {
     row.l0_abstract =
       row.badge +
       excerptAt(body, anchor, brief)
         .replace(/[\r\n\t]/g, ' ')
         .trim();
+    // Remember the exact generated view only for a single cut of a whole
+    // paragraph. Never infer which ellipses were added from stored text.
+    if (
+      hit.excerpt.length < retrievalExcerptLength &&
+      body === hit.excerpt &&
+      row.badge === '[text] ' &&
+      !row.external_media &&
+      !/[\r\n\t]/u.test(text)
+    )
+      return row.l0_abstract;
+  }
 }
 
 // Reclaim some of a displayed date's cost from text already clipped
@@ -318,6 +329,11 @@ function prioritizePersonalEvidence(
   }
 }
 
+export type Grouping = {
+  editions: Map<string, string>;
+  focused: Map<string, string> | undefined;
+};
+
 /** Used inside the final ranking snapshot. A prospective one-shot is consumed only
  * after reserving enough of this response to carry the complete alert. */
 export function packRecall(
@@ -333,7 +349,7 @@ export function packRecall(
     include_compact_scores?: boolean;
   },
   consume?: ConsumeAlerts,
-  editions?: Map<string, string>,
+  grouping?: Grouping,
 ) {
   const compact = input.pin_sources === 'compact';
   const hitBytes = (hit: Passage) => bytes(compact ? compactHit(hit) : hit);
@@ -359,7 +375,9 @@ export function packRecall(
   if (locate) {
     for (const hit of ranked.hits) {
       const row = rows.get(hit.chunk_id);
-      if (row && hit.retrieval?.lexical_rank) focusSummaries(store, hit, row, locate, level);
+      if (!row || !hit.retrieval?.lexical_rank) continue;
+      const preview = focusSummaries(store, hit, row, locate, level);
+      if (preview) grouping?.focused?.set(hit.chunk_id, preview);
     }
   }
   const result = {
@@ -401,7 +419,7 @@ export function packRecall(
     if (!occurrences.has(id)) occurrences.set(id, store.sourceOccurrence(id));
     return occurrences.get(id);
   }
-  const expand = expansionFor(store, input, editions, occurrences);
+  const expand = expansionFor(store, input, grouping?.editions, occurrences);
   function viewOf(h: MemoryHit, detail: Level, needsExpansion = false, fullLimit = remainingFull) {
     if (detail !== 'l2') {
       const pin = needsExpansion || input.pin_sources ? expand(h) : undefined;
