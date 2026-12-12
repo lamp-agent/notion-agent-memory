@@ -211,6 +211,8 @@ Many memory MCP servers dump 20+ bloated schemas into every turn. `notion-agent-
 
 ## Measured Benchmarks
 
+[Run the offline recall benchmark](docs/RECALL.md) to measure how often the first five or ten pages contain every required session.
+
 All numbers measured on the real SQLite + compiled WebAssembly SIMD vector kernel and real test harnesses (excluding remote LLM/network latency):
 
 | Workload                                                    | Measured Result                     | Notes                                                              |

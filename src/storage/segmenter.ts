@@ -33,19 +33,74 @@ export function matchExpression(query: string): string | null {
   return clauses.join(' OR ');
 }
 
+// Prefer a cluster of distinct terms to the first occurrence of a question word.
+// A repeated term counts once, even in long transcripts. Bound the work for pasted queries.
+export function createFocusLocator(terms: readonly string[]) {
+  const distinct = [...new Set(terms.slice(0, 64))].filter((term) => term && term.length <= 256);
+  if (!distinct.length) return () => -1;
+  const pattern = distinct
+    .sort((a, b) => b.length - a.length)
+    .map((term) => {
+      const literal = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      return /^[a-z0-9]+$/.test(term) ? '(?<![a-z0-9])' + literal + '(?![a-z0-9])' : literal;
+    });
+  const matches = new RegExp(pattern.join('|'), 'gu');
+  return (text: string, width: number) => {
+    const normalized = text.normalize('NFKC').toLowerCase();
+    const recent = new Map<string, number>();
+    let score = 0,
+      best = 0,
+      index = -1;
+    const weight = (term: string) => Math.min(8, term.length);
+    for (const match of normalized.matchAll(matches)) {
+      const term = match[0];
+      for (const [word, offset] of recent) {
+        if (match.index - offset <= width / 2) break;
+        score -= weight(word);
+        recent.delete(word);
+      }
+      if (!recent.delete(term)) score += weight(term);
+      recent.set(term, match.index);
+      if (score > best) {
+        best = score;
+        index = recent.values().next().value!;
+        if (recent.size === distinct.length) break;
+      }
+    }
+    // Compatibility characters and case folding can change UTF-16 offsets.
+    if (index > 0 && normalized.length !== text.length) {
+      let offset = 0;
+      for (const part of words.segment(text)) {
+        offset += part.segment.normalize('NFKC').toLowerCase().length;
+        if (offset > index) return part.index;
+      }
+    }
+    return index;
+  };
+}
+
+export const retrievalExcerptLength = 400;
+
 /** Show original punctuation and case around a match even on a long OCR/PDF page. */
-export function matchedExcerpt(text: string, terms: readonly string[], maxLength = 400): string {
+export function matchedExcerpt(
+  text: string,
+  terms: readonly string[],
+  maxLength = retrievalExcerptLength,
+): string {
   if (text.length <= maxLength) return text;
   const lower = text.toLowerCase();
-  let index = -1;
   for (const term of terms) {
-    index = lower.indexOf(term);
-    if (index !== -1) break;
+    const index = lower.indexOf(term);
+    if (index !== -1) return excerptAt(text, index, maxLength);
   }
-  const start = Math.min(text.length - maxLength, Math.max(0, index - Math.floor(maxLength / 4)));
-  return (
-    (start ? '…' : '') +
-    text.slice(start, start + maxLength) +
-    (start + maxLength < text.length ? '…' : '')
-  );
+  return excerptAt(text, 0, maxLength);
+}
+
+export function excerptAt(text: string, index: number, maxLength: number) {
+  if (text.length <= maxLength) return text;
+  let start = Math.min(text.length - maxLength, Math.max(0, index - Math.floor(maxLength / 4)));
+  let end = start + maxLength;
+  if (/[\uDC00-\uDFFF]/.test(text.charAt(start))) start++;
+  if (/[\uD800-\uDBFF]/.test(text.charAt(end - 1))) end--;
+  return (start ? '…' : '') + text.slice(start, end) + (end < text.length ? '…' : '');
 }

@@ -82,7 +82,7 @@ function compare(a: RankedSearchHit, b: RankedSearchHit) {
   );
 }
 
-function groupDuplicates(ranked: RankedSearchHit[], limit: number) {
+function groupDuplicates(ranked: RankedSearchHit[], limit: number, pageResults: boolean) {
   const primary = new Map<string, RankedSearchHit>();
   for (const hit of ranked) {
     // Equal passages on one page share a result. Every observed source location
@@ -98,9 +98,26 @@ function groupDuplicates(ranked: RankedSearchHit[], limit: number) {
     ]);
     const previous = primary.get(key);
     if (previous) previous.additional_citations.push(citation(hit));
-    else if (primary.size < limit) primary.set(key, hit);
+    else primary.set(key, hit);
   }
-  return [...primary.values()];
+  const unique = [...primary.values()];
+  if (!pageResults || unique.length <= limit) return unique.slice(0, limit);
+  // Recall ranks pages. Reserve a slot per page before spending the remaining
+  // chunk budget on supporting passages, preserving the original reranker order.
+  const pages = new Set<string>();
+  const selected = new Set<RankedSearchHit>();
+  for (const hit of unique) {
+    if (!pages.has(hit.page_id)) {
+      pages.add(hit.page_id);
+      selected.add(hit);
+      if (selected.size === limit) break;
+    }
+  }
+  for (const hit of unique) {
+    if (selected.size === limit) break;
+    selected.add(hit);
+  }
+  return unique.filter((hit) => selected.has(hit));
 }
 
 export class HybridSearch {
@@ -258,6 +275,7 @@ export class HybridSearch {
         return groupDuplicates(
           this.rank(input, 'lexical', retrieval.lexical(input, depth), [], ['embedding']),
           limit,
+          !!input.memory,
         );
       }
       // Reranking can take seconds. Only release fresh, still-authorized passages
@@ -279,6 +297,6 @@ export class HybridSearch {
           : [];
       });
     }
-    return groupDuplicates(ranked, limit);
+    return groupDuplicates(ranked, limit, !!input.memory);
   }
 }

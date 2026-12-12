@@ -201,6 +201,8 @@ notion-agent-memory doctor
 
 ## 实测性能指标
 
+[离线记忆召回评测](docs/RECALL.md)可复现 LongMemEval_S 完整对话检索，分别统计前 5 条、前 10 条结果找齐全部证据会话的比例。
+
 以下均为真实 SQLite 与编译态 WASM SIMD 内核实测数据（不含远端大模型网络耗时）：
 
 | 测试场景                                    | 实测结果                            | 说明                                                       |

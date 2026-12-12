@@ -20,6 +20,7 @@
     "demo": "node scripts/demo.mjs",
     "prenotion:bootstrap": "npm run build",
     "notion:bootstrap": "node scripts/bootstrap-fresh-notion.ts",
+    "bench:recall": "node scripts/bench-recall.mjs",
     "bench:vector": "node scripts/bench-vector.mjs",
     "bench:ppr": "node scripts/bench-ppr.mjs",
     "test": "npm run build && node --test --test-timeout=30000 \"test/**/*.test.mjs\"",

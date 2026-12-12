@@ -2,6 +2,7 @@ import type { DatabaseSync, SQLInputValue, StatementSync, SQLOutputValue } from 
 import { formatTimeRange } from '../ai/segments.js';
 import { fullChunkText, isCurrentChunk, isExternalMediaChunk } from './content-chunks.js';
 import { memoryWhere, type MemoryFilter } from './memory-store.js';
+import { recallQuery } from './recall-query.js';
 import { PprGraph } from '../search/ppr-graph.js';
 import { transaction } from './transaction.js';
 import { normalizeId, type Kind, type Modality, type SearchInput } from '../domain/types.js';
@@ -272,8 +273,15 @@ export class RetrievalStore {
     ) as unknown as ExpansionRow[];
   }
   lexical(input: RetrievalInput, limit: number): SearchHit[] {
+    const rows = this.lexicalRows(input, limit);
+    const terms = tokenize(input.query);
+    return rows.map((row) => hit(row, terms));
+  }
+  private lexicalRows(input: RetrievalInput, limit: number, closedAt?: string) {
     const filter = filters(input);
-    const expression = matchExpression(input.query);
+    const expression = input.memory
+      ? recallQuery(input.query).expression
+      : matchExpression(input.query);
     if (!expression) return [];
     const query = input.query.trim();
     const identifier = literalIdentifier(query);
@@ -281,19 +289,57 @@ export class RetrievalStore {
       ? `*(1+kb_has_identifier(?,u.content_text||char(10)||u.heading_path||char(10)||
       CASE WHEN u.block_id IS NULL THEN s.tags_json ELSE '' END))`
       : '';
-    const rows = this.stmt(
-      `SELECT ${fields},bm25(chunks_fts,0,0,12,3,1,6)${weight} AS rank
+    // A historical match contributes only a page ID and a comparable lexical score.
+    // Do not hydrate its text, context or citations as current evidence.
+    const closed = closedAt ? ' AND s.superseded_by_page_id IS NOT NULL AND s.valid_until<=?' : '';
+    return this.stmt(
+      `SELECT ${closedAt ? 'u.page_id' : fields},bm25(chunks_fts,0,0,12,3,1,6)${weight} AS rank
       FROM chunks_fts JOIN search_chunks c ON c.rowid=chunks_fts.rowid JOIN content_chunks u ON u.chunk_id=c.chunk_id
-      ${metadata} WHERE chunks_fts MATCH ? AND ${isCurrentChunk}${filter.sql}
+      ${closedAt ? active : metadata} WHERE chunks_fts MATCH ? AND ${isCurrentChunk}${filter.sql}${closed}
       ORDER BY rank,u.page_id,u.block_id,u.chunk_kind,u.chunk_index LIMIT ?`,
     ).all(
       ...(identifier ? [query] : []),
       expression,
       ...filter.params,
+      ...(closedAt ? [closedAt] : []),
       Math.max(1, Math.min(250, limit)),
     );
-    const terms = tokenize(input.query);
-    return rows.map((row) => hit(row, terms));
+  }
+  /** Follow old wording only toward replacements, inside the final visibility snapshot. */
+  replacementScores(
+    input: RetrievalInput,
+    memory: MemoryFilter & { as_of_iso: string },
+    live: number,
+  ) {
+    const scores = new Map<string, number>();
+    if (
+      !this.stmt(
+        "SELECT 1 FROM knowledge_edges INDEXED BY memory_successor WHERE edge_type='supersedes' LIMIT 1",
+      ).get()
+    )
+      return scores;
+    // A multi-token identifier may have matched only a shared number.
+    if (live && new Set(tokenize(input.query)).size === 1) return scores;
+    const past = this.lexicalRows(
+      { ...input, memory: { ...memory, include_history: true } },
+      100,
+      memory.as_of_iso,
+    ).filter((row) => -Number(row.rank) > live);
+    if (!past.length) return scores;
+    const seeds = [...new Set(past.map((row) => String(row.page_id)))];
+    const next = new Map(
+      this.memoryLineage(seeds, memory).map((e) => [e.to_page_id, e.from_page_id]),
+    );
+    // Rows are strongest first. A visited successor already has its best score,
+    // including when two paths converge or imported relations contain a cycle.
+    for (const row of past) {
+      let id = next.get(String(row.page_id));
+      while (id && !scores.has(id)) {
+        scores.set(id, -Number(row.rank));
+        id = next.get(id);
+      }
+    }
+    return scores;
   }
   hydrate(
     chunkIds: readonly string[],

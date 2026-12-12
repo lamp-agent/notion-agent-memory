@@ -2,6 +2,8 @@ import { MemoryInputError } from '../domain/types.js';
 import type { MemoryHit } from '../search/memory-ranking.js';
 import { untrustedEnvelope } from '../security/memory-trust.js';
 import type { DisclosureRow, DisclosureStore } from '../storage/disclosure-store.js';
+import { recallQuery } from '../storage/recall-query.js';
+import { createFocusLocator, excerptAt, retrievalExcerptLength } from '../storage/segmenter.js';
 import type { ConsumeAlerts, TriggeredAlert } from './prospective-memory.js';
 import { renderMemoryMarkdown } from '../notion/markdown-codec.js';
 
@@ -16,6 +18,46 @@ function shorten(text: string, max: number) {
   if (text.length <= max) return text;
   const cut = text.slice(0, max - 1).replace(/[\uD800-\uDBFF]$/u, '');
   return cut + '…';
+}
+
+// Focus only selected lexical passages. Keep the cached summaries for page titles,
+// graph-only associations and short text. Display still quotes and budgets the result.
+function focusSummaries(
+  store: DisclosureStore,
+  hit: MemoryHit,
+  row: DisclosureRow,
+  locate: ReturnType<typeof createFocusLocator>,
+  level: DetailLevel,
+) {
+  if (!hit.block_id || !hit.retrieval?.lexical_rank || hit.excerpt.length <= 24) return;
+  const text =
+    hit.excerpt.length >= retrievalExcerptLength
+      ? (store.passage(hit.chunk_id) ?? hit.excerpt)
+      : hit.excerpt;
+  const wide = Buffer.byteLength(text) > text.length * 1.6;
+  const brief = wide ? 24 : 88,
+    overview = wide ? 158 : 620;
+  if (text.length <= brief || (level === 'l1' && text.length <= overview)) return;
+  const offset = locate(text, overview);
+  if (offset < 0) return;
+  const body = excerptAt(text, offset, overview);
+  if (text.length > overview && offset > overview / 4) {
+    const heading = hit.heading_path.at(-1);
+    row.l1_overview =
+      row.badge +
+      (heading ? shorten(heading, 64) + '\n' : '') +
+      body.replaceAll('\r', '').replaceAll('\t', ' ').trim() +
+      '\n#' +
+      hit.block_id;
+  }
+  if (level === 'l1') return;
+  const anchor = locate(body, brief);
+  if (anchor >= 0 && (anchor > brief / 4 || body.startsWith('…')))
+    row.l0_abstract =
+      row.badge +
+      excerptAt(body, anchor, brief)
+        .replace(/[\r\n\t]/g, ' ')
+        .trim();
 }
 
 function display(
@@ -119,7 +161,12 @@ function measure(result: { tokens_used: number }) {
 export function packRecall(
   ranked: Ranked,
   store: DisclosureStore,
-  input: { detail_level?: DetailLevel; max_tokens?: number; include_compact_scores?: boolean },
+  input: {
+    query?: string;
+    detail_level?: DetailLevel;
+    max_tokens?: number;
+    include_compact_scores?: boolean;
+  },
   consume?: ConsumeAlerts,
 ) {
   const level = input.detail_level ?? 'l1';
@@ -135,6 +182,13 @@ export function packRecall(
       : h.additional_citations.slice(0, 8).map((c) => c.chunk_id)),
   ]);
   const rows = store.rows([...new Set(ids)]);
+  if (input.query && ranked.hits.length) {
+    const locate = createFocusLocator(recallQuery(input.query).terms);
+    for (const hit of ranked.hits) {
+      const row = rows.get(hit.chunk_id);
+      if (row) focusSummaries(store, hit, row, locate, level);
+    }
+  }
   const result = {
     hits: [] as NonNullable<ReturnType<typeof display>>[],
     lineage: [] as Lineage[],

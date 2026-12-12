@@ -56,6 +56,7 @@ export interface DisclosureRow {
   chunk_id: string;
   trust_tier: TrustTier;
   external_media: number;
+  badge: string;
   l0_abstract: string;
   l1_overview: string;
 }
@@ -111,6 +112,7 @@ export class DisclosureStore {
     const rows = this.stmt(
       `SELECT u.chunk_id,s.trust_tier,
       ${isExternalMediaChunk} AS external_media,
+      ${badge} AS badge,
       CASE WHEN u.block_id IS NULL THEN s.l0_abstract ELSE u.l0_abstract END AS l0_abstract,
       CASE WHEN u.block_id IS NULL THEN s.l1_overview ELSE u.l1_overview END AS l1_overview
       FROM json_each(?) ids JOIN content_chunks u ON u.chunk_id=ids.value
@@ -119,6 +121,15 @@ export class DisclosureStore {
       WHERE s.status='active' AND d.enabled=1 AND ${isCurrentChunk}`,
     ).all(JSON.stringify(ids)) as unknown as DisclosureRow[];
     return new Map(rows.map((row) => [row.chunk_id, row]));
+  }
+
+  /** Read one already-authorized lexical hit at a time in the ranking snapshot.
+   * Keep oversized documents on the bounded retrieval excerpt. */
+  passage(id: string): string | null {
+    const value = this.stmt(
+      'SELECT content_text FROM content_chunks WHERE chunk_id=? AND length(CAST(content_text AS BLOB))<=1048576',
+    ).get(id)?.content_text;
+    return typeof value === 'string' ? value : null;
   }
 
   /** Called only for an already-authorized primary chunk in the same read snapshot. */

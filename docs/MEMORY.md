@@ -93,6 +93,12 @@ Use `include_history: true` (or `include_superseded: true`) for matching predece
 
 ### Ranking
 
+For multi-word recall, the local lexical search keeps the full phrase, drops common English and Chinese question words when a subject remains, and considers adjacent subject terms and regular English noun forms. Standalone identifiers keep their literal lookup. The separate `kb_search` tool and reminder matching retain their existing query expressions.
+
+Within the bounded candidate pool, recall reserves space for distinct pages before choosing extra passages for citations. For long lexical matches, L0 and L1 can move from the beginning of the block to a passage containing a cluster of query terms. The evidence anchor, source trust and output budget still apply. Use L2 or expansion to read more.
+
+A match on a superseded page can lead to its visible successor even if weaker live results exist. The predecessor's local BM25 score is discounted by 20% and must exceed the best live lexical score. A one-token query with a live lexical match keeps that direct result. With hybrid or reranked evidence, the live relevance retains at least half its weight. Historical text stays local and only the currently eligible replacement can be disclosed through this path. Use `include_history` to inspect earlier editions.
+
 Recall combines retrieval relevance, importance and activation. The score is `0.65 × relevance + 0.20 × importance + 0.15 × activation`. Relevance is relative to the best retrieval score, or rank-based when a reranker supplied an order. The strongest passage represents each page, with further matches attached as citations.
 
 Personalized PageRank uses the leading hybrid matches to look for related evidence up to three links away. It runs 12 iterations with a damping factor of 0.85 over a bounded neighborhood of eligible pages. Relation, mention, supersession and episode-derivation links have different weights. A page surfaced through this route is labeled `matched_via: "ppr"`. An ineligible intermediary cannot connect a result to a seed across a permission or validity boundary.

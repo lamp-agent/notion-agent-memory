@@ -180,7 +180,7 @@ export class MemoryRanking {
   private assemble(
     matches: RankedSearchHit[],
     search: RetrievalInput,
-    memory: MemoryFilter,
+    memory: MemoryFilter & { as_of_iso: string },
     at: number,
     limit: number,
     history: boolean,
@@ -315,6 +315,48 @@ export class MemoryRanking {
       h.relevance += gain;
       h.memory_score += 0.65 * gain;
     }
+    if (!history) {
+      // A weak match on a shared word (or any dense result) must not suppress a
+      // stronger match on an obsolete name. Prefer live evidence on close calls.
+      const live = verified.reduce(
+        (max, { prior }) => Math.max(max, prior.retrieval.lexical_score ?? 0),
+        0,
+      );
+      const discount = 0.8;
+      const scores = retrieval.replacementScores(search, memory, live / discount);
+      if (scores.size) {
+        const records = new Map(
+          this.store.memory
+            .list({ ...memory, page_ids: [...scores.keys()] })
+            .map((m) => [m.page_id, m]),
+        );
+        const current = retrieval.representativeHits([...records.keys()], search);
+        const peak = current.reduce((max, h) => Math.max(max, scores.get(h.page_id)!), 0);
+        if (peak > 0) {
+          // Normalize like-for-like BM25 scores. Preserve half of an independent
+          // dense or reranker signal, whose scale is unrelated to BM25.
+          const ratio = live / (discount * peak);
+          const scale =
+            reranked || verified.some(({ prior }) => prior.retrieval.mode === 'hybrid')
+              ? (1 + ratio) / 2
+              : ratio;
+          for (const h of hits.values()) {
+            h.memory_score -= 0.65 * h.relevance * (1 - scale);
+            h.relevance *= scale;
+          }
+          for (const h of current) {
+            const relevance = scores.get(h.page_id)! / peak;
+            const found = hits.get(h.page_id);
+            if (!found) hits.set(h.page_id, scored(h, records.get(h.page_id)!, relevance));
+            else if (relevance > found.relevance) {
+              found.memory_score += 0.65 * (relevance - found.relevance);
+              found.relevance = relevance;
+              found.matched_via = 'supersedes';
+            }
+          }
+        }
+      }
+    }
     const ordered = [...hits.values()].sort(
       (a, b) =>
         b.memory_score - a.memory_score ||
@@ -332,17 +374,12 @@ export class MemoryRanking {
       const hidden = ordered.slice(limit).find(bridge);
       if (hidden) ranked[limit - 1] = hidden;
     }
-    const seeds = ranked.map((h) => h.page_id);
-    // Only if ordinary recall has no hits, try old terminology locally. Historical
-    // passages are not supplied to a provider or presented as current memories.
-    if (!history && !seeds.length) {
-      const past = retrieval.lexical(
-        { ...search, memory: { ...memory, include_history: true } },
-        100,
-      );
-      seeds.push(...new Set(past.map((h) => h.page_id)));
-    }
-    const edges = history || !ranked.length ? retrieval.memoryLineage(seeds, memory) : [];
+    const edges = history
+      ? retrieval.memoryLineage(
+          ranked.map((h) => h.page_id),
+          memory,
+        )
+      : [];
     const lineage = edges.slice(0, 256);
     if (lineage.length && ranked.length < limit) {
       const seen = new Set(ranked.map((h) => h.page_id));
