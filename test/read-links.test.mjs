@@ -1003,3 +1003,141 @@ test('a checked reply precedes a complete reference join and an oversized join r
   assert.deepEqual(tight.passages, unjoined.passages);
   assert.equal(keys(tight)[0], ids[0][1]);
 });
+
+const titled = {
+  question: '展览海报和杂志封面用的是同一幅画吗？',
+  lead: '这次展览海报上印着「晚晴」。',
+  other: '杂志封面选的是《逐浪》。',
+  left: '登记簿里，“晚晴”来自原稿 Y7。',
+  right: '装帧表把『逐浪』记在 Y7 下面。',
+};
+
+test('independent Han titles can identify the two ends of a short reference', () => {
+  for (const update of [
+    {},
+    { left: '登记簿写着晚晴，来自原稿 Ｙ７。' },
+    { lead: '展览海报用的是晚晴。', right: '旧档案中，逐浪对应 Y7。' },
+    { left: '登记簿里，"晚晴"来自原稿 Y7。', right: "装帧表把'逐浪'记在 Y7 下面。" },
+  ])
+    assert.deepEqual(joinPlan({ ...titled, ...update }), ['left', 'right']);
+});
+
+test('a third page can contain both exact titles without any registration code', () => {
+  const link = {
+    ...titled,
+    left: '与编辑核对过，“晚晴”裁去左上角后改名为「逐浪」。',
+    right: '装订时注意书脊宽度。',
+  };
+  assert.deepEqual(joinPlan(link), ['left']);
+  for (const update of [
+    { left: '与编辑核对过，晚晴裁去左上角后改名为「逐浪」。' },
+    { left: '“晚晴”是 Y8，“逐浪”是 Y7。' },
+    { lead: titled.lead + ' Y8', left: link.left + ' Y7' },
+    { question: titled.question + ' Y8', left: link.left + ' Y7' },
+    { extra: ['店铺也有一份《晚晴》。'] },
+    { samePage: true },
+  ])
+    assert.deepEqual(joinPlan({ ...link, ...update }), [], JSON.stringify(update));
+});
+
+test('a name needs an exact, unambiguous and independently marked source', () => {
+  for (const update of [
+    { question: titled.question + ' 这和晚晴有关吗？' },
+    { left: '“晚晴集”归入 Y7。' },
+    { left: '《我的晚晴的故事》归入 Y7。' },
+    { left: '《我的晚晴的故事，完整版》归入 Y7。' },
+    { left: '登记簿写着晚晴新编，来自 Y7。' },
+    { left: '登记簿里，“晚晴」来自 Y7。' },
+    { left: '登记簿里，晚晴来自 Y7。', lead: '展览海报用的是晚晴。' },
+    { left: '登记簿写着「晚晴」作废，来自 Y7。' },
+    { lead: '展览海报不是「晚晴」。' },
+    { lead: '展览海报拟用「晚晴」。' },
+    { lead: '展览海报名为「待定」。', left: '校样“待定”对应 Y7。' },
+    { lead: '展览海报名为「蓝色天空」。', left: '校样“蓝色天空续”对应 Y7。' },
+    { left: '“晚晴”归入 Y8，另一项用 Y7。' },
+    { left: '登记簿里，“晚晴”来自 Y7B。' },
+    { left: 'Y7 ' + '空'.repeat(762) + '的晚晴新版' },
+    { extra: ['别处的晚晴是另一个画家的作品。'] },
+    { extra: [...Array(35).fill('这次展览海报和杂志封面'), '这也是“晚晴”。'] },
+    { other: '杂志封面选的是「晚晴」。', right: '这次“晚晴”归到 Y7。' },
+  ])
+    assert.deepEqual(joinPlan({ ...titled, ...update }), [], JSON.stringify(update));
+});
+
+test('support from an unranked occurrence still makes a quoted title ambiguous', () => {
+  const node = (page, text) => ({ id: page, page, text, neighbors: [] });
+  const seeds = [node('a', titled.lead), node('b', titled.other)];
+  const rows = [node('c', titled.left), node('d', titled.right)];
+  const terms = (row) => questionTopics(row.text);
+  const plan = (candidates) =>
+    referenceJoin(
+      seeds,
+      rows,
+      terms,
+      new Set(['展览', '杂志']),
+      new Map([['y7', 2]]),
+      titled.question,
+      candidates,
+    );
+  assert.deepEqual(plan(rows), rows);
+  assert.deepEqual(plan([...rows, node('e', '附件也提及「晚晴」。')]), []);
+});
+
+test('both alias records fit the real linked read and reopen under their own version', async (t) => {
+  const { ids, pin, reader, read } = fixture(
+    t,
+    [titled.lead, '这次展览海报贴在东门。', '展览下个月截止。'],
+    [titled.other, '这份杂志的封面不耐磨。'],
+    [titled.left],
+    [titled.right],
+  );
+  const sources = [await pin([ids[0][0]]), await pin([ids[1][0]])];
+  const result = await read(sources, { question: titled.question, share_page_metadata: true });
+  assert.deepEqual(keys(result).slice(0, 2), [ids[2][0], ids[3][0]]);
+  for (const [i, quote] of [titled.left, titled.right].entries()) {
+    const checked = decode(
+      await reader.expand({ ...result.passages[i].expand, verify_quote: quote }),
+    );
+    assert.equal(checked.quote_check.status, 'found');
+  }
+  const skipped = await read(sources, { question: titled.question, skip_chunk_ids: ids[2] });
+  assert.ok(!keys(skipped).includes(ids[2][0]));
+});
+
+test('each probe can use a term from a late title without displacing a new code', () => {
+  const nodes = [{ text: 'Paint paper candle 「森林」' }, { text: 'Coffee ink 「海洋」' }];
+  assert.deepEqual(linkTerms('Where?', nodes, new Set()).slice(0, 2), ['森林', '海洋']);
+  assert.deepEqual(linkTerms('Where?', nodes, new Set(), true).slice(0, 2), ['森林', '海洋']);
+  assert.deepEqual(linkTerms('Where?', nodes, new Set(['森林'])).slice(0, 2), ['paint', '海洋']);
+  assert.ok(!linkTerms('森林', nodes, new Set()).includes('森林'));
+});
+
+test('a code on an already selected page still needs independent support for its title', () => {
+  const node = (page, text) => ({ id: page, page, text, neighbors: [] });
+  const lead = node('first', '杂志封面题为「逐浪」。');
+  const other = node('second', '展览海报的标题是《晚晴》。');
+  const candidate = node('unseen', '装帧栏，“逐浪”来自 Y7。');
+  function plan(name, extra = []) {
+    const pins = [
+      lead,
+      other,
+      node('register', '展览底稿上「' + name + '」的编号为 Y7。'),
+      ...extra,
+    ];
+    const rows = [candidate];
+    return linkRanker(titled.question, pins, [...pins, ...rows])(rows).follow([]);
+  }
+  assert.deepEqual(plan('晚晴'), [candidate]);
+  assert.deepEqual(plan('晚晴集'), []);
+  assert.deepEqual(plan('晚晴', [node('z', '另一张画写的是《晚晴》。')]), []);
+});
+
+test('both passes retain a title beyond the normal list of topic words', () => {
+  const late =
+    'Alder paper drawer towel kitchen travel flower delivery gallery garden building parcel honey filter orange apple mountain island 「海洋」';
+  assert.equal(linkTerms('Where?', [{ text: late }], new Set())[0], '海洋');
+  assert.deepEqual(
+    linkTerms('Where?', [{ text: 'Blue M9 ' + late }], new Set(), true).slice(0, 2),
+    ['m9', '海洋'],
+  );
+});

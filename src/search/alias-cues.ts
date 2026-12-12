@@ -20,7 +20,7 @@ const outdated =
   /以前|过去|当年|曾经|原先|原来|原本|一度|旧|从前|曾|原名|\b(?:old|former(?:ly)?|previous(?:ly)?|originally|once|used to)\b/iu;
 const revoked =
   /^(?:已|现已|正式|后来)?(?:废弃|失效|作废|撤销|不用了|取消|停用|弃用|被否决|不再使用|暂未确定)|^(?:(?:is|was|has been|got)\s+)?(?:retired|rejected|obsolete|withdrawn|cancelled|no longer|a proposal)\b/iu;
-const delimiters: Record<string, string> = {
+export const delimiters: Readonly<Record<string, string>> = {
   '"': '"',
   "'": "'",
   '“': '”',
@@ -84,6 +84,20 @@ function suggestion(text: string, index: number, before: string) {
   // A condition can precede the clause introducing the tentative name.
   return /(?:如果|假如|备选方案|建议|\b(?:if|proposed|suggested)\b)[^。；.!?;！？]{0,40}[，,]\s*[^，,。；.!?;！？]*$/iu.test(
     text.slice(0, index),
+  );
+}
+
+// An ambiguous or withdrawn label is still useful to read, but should
+// not by itself move a cross-page association ahead of other evidence.
+export function uncertainName(text: string, index: number, length: number) {
+  const before = prefix(text, index).replace(/[ “‘"『「《']+$/u, '');
+  const after = text.slice(index + length).replace(/^[ ”’"』」》',，]*/u, '');
+  return (
+    suggestion(text, index, before) ||
+    /(?:并非|别用|误写|曾用名|旧名|旧代号)$/u.test(before) ||
+    conditional(after) ||
+    revoked.test(after) ||
+    /^(?:并非|不是|不对应|不属于)/u.test(after)
   );
 }
 

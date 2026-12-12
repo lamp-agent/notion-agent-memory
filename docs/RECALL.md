@@ -163,6 +163,8 @@ When comparing two versions of linked reading, check which evidence disappeared 
 
 For a short reference inside a sentence, include cases where two catalogues reuse a number, where a hyphenated identifier shares a prefix, and where the two supporting paragraphs cannot both fit. Check for loss of a direct reply. Compare identical initial responses, ordinary automatic reads and linked request hashes if only the linked reader changed. Keep cases used to develop the ranking separate from fresh questions.
 
+For a Chinese title, vary the quote marks, include a longer title containing the same words, add an unrelated page with the same name and change one registration code at a time. Check both a single paragraph mentioning two titles and two separate entries sharing a code. Score a read with both starting pages supplied separately from a question-only run. A changed record may still appear in ordinary search results. Track the paragraphs promoted by the join separately from the final passages and from answer correctness.
+
 ## Check answers and exact quotations
 
 The answer diagnostic uses 25 synthetic pages and 15 questions with 28 fields. The cases include changed decisions, different projects, insufficient evidence, external material and contradictory records. This is a small functional check. It does not estimate general question-answering accuracy.

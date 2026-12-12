@@ -1,3 +1,4 @@
+import { nameLinks } from './link-names.js';
 import { linkBody } from './context-terms.js';
 import type { LinkNode } from './link-rank.js';
 
@@ -17,10 +18,10 @@ export function references(text: string) {
   return result;
 }
 
-type End = { row: LinkNode; clues: Set<string> };
+type End = { row: LinkNode; clues: Set<string>; named: boolean };
 
 // An index entry can be the only place connecting two descriptions.
-// Connect two independently relevant pins through a single rare reference.
+// Connect separately grounded pins through a shared reference or two titles.
 // Each intervening paragraph needs corroboration on its own side of the
 // join. Use distinct word tokens, never the overlapping bigrams used for rank.
 export function referenceJoin(
@@ -30,6 +31,7 @@ export function referenceJoin(
   query: ReadonlySet<string>,
   frequency: ReadonlyMap<string, number>,
   question: string,
+  candidates: LinkNode[] = ranked,
 ): LinkNode[] {
   if (seeds.length < 2 || !ranked.length) return [];
   const lead = seeds[0]!;
@@ -43,12 +45,29 @@ export function referenceJoin(
   });
   if (!anchors.length) return [];
 
+  const shortlist = ranked.slice(0, 32);
+  const names = nameLinks(question, [lead, ...anchors], shortlist, [...seeds, ...candidates]);
   const codes = new Map<LinkNode, string[]>();
   const explicit = references(question);
+  const seen = new Map<LinkNode, Set<string>>();
+  function identifiers(row: LinkNode) {
+    const known = seen.get(row);
+    if (known) return known;
+    const ids = references(linkBody(row.text));
+    seen.set(row, ids);
+    return ids;
+  }
+  // Do not assign a name to a different record in a list or silently
+  // substitute a different identifier for the one in the question.
+  function consistent(rows: LinkNode[]) {
+    const ids = new Set(explicit);
+    for (const row of rows) for (const id of identifiers(row)) ids.add(id);
+    return ids.size <= 1;
+  }
   const checked = new Map<string, number>();
-  for (const row of [...seeds, ...ranked.slice(0, 32)]) {
+  for (const row of [...seeds, ...shortlist]) {
     if (!terms(row).some(reference)) continue;
-    const whole = references(linkBody(row.text));
+    const whole = identifiers(row);
     const keys = terms(row).filter((t) => {
       const count = frequency.get(t) ?? 0;
       return count >= 2 && count <= 3 && !query.has(t) && !explicit.has(t) && whole.has(t);
@@ -56,7 +75,17 @@ export function referenceJoin(
     if (keys.length) codes.set(row, keys);
     for (const key of keys) checked.set(key, (checked.get(key) ?? 0) + 1);
   }
-  if (codes.size < 2) return [];
+  // A single note can supply both names without a separate catalogue.
+  // Require explicit delimiters on all four mentions in that case.
+  let choice: LinkNode[] = [];
+  for (const row of shortlist) {
+    if (names.match(lead, row) !== 'both') continue;
+    if (!anchors.some((pin) => names.match(pin, row) === 'both' && consistent([lead, pin, row])))
+      continue;
+    if (choice.length) return [];
+    choice = [row];
+  }
+  if (codes.size < 2) return choice;
   const pinned = new Set(seeds);
   function ends(pin: LinkNode) {
     const topics = new Set(
@@ -65,14 +94,19 @@ export function referenceJoin(
     const result = new Map<string, End[]>();
     for (const [row, keys] of codes) {
       if (row !== pin && (pinned.has(row) || row.page === pin.page)) continue;
-      const clues = new Set(terms(row).filter((t) => topics.has(t)));
-      if (row !== pin && clues.size < 2) continue;
+      const clues = new Set(
+        terms(row).filter(
+          (t) => topics.has(t) && !names.fragment(pin, t) && !names.fragment(row, t),
+        ),
+      );
+      const named = names.match(pin, row) !== undefined;
+      if (row !== pin && !named && clues.size < 2) continue;
       for (const key of keys) {
         // A third hit outside the shortlist or an incomplete token could
         // hide another candidate for this end of the join.
         if (checked.get(key) !== frequency.get(key)) continue;
         const group = result.get(key) ?? [];
-        group.push({ row, clues });
+        group.push({ row, clues, named });
         result.set(key, group);
       }
     }
@@ -80,8 +114,7 @@ export function referenceJoin(
   }
 
   const left = ends(lead);
-  if (!left.size) return [];
-  let choice: LinkNode[] = [];
+  if (!left.size) return choice;
   for (const anchor of anchors) {
     const right = ends(anchor);
     for (const [key, start] of left) {
@@ -95,10 +128,15 @@ export function referenceJoin(
         new Set([lead, ...path, anchor].map((n) => n.page)).size !== path.length + 2
       )
         continue;
+      if (a.named || b.named) {
+        if (!consistent([lead, ...path, anchor])) continue;
+        if (a.row === lead && !names.grounded(lead)) continue;
+        if (b.row === anchor && !names.grounded(anchor)) continue;
+      }
       // A shared template is not two independent pieces of evidence.
       if (
-        (a.row !== lead && ![...a.clues].some((t) => !b.clues.has(t))) ||
-        (b.row !== anchor && ![...b.clues].some((t) => !a.clues.has(t)))
+        (a.row !== lead && !a.named && ![...a.clues].some((t) => !b.clues.has(t))) ||
+        (b.row !== anchor && !b.named && ![...b.clues].some((t) => !a.clues.has(t)))
       )
         continue;
       // Competing joins should leave the ordinary ranking intact.

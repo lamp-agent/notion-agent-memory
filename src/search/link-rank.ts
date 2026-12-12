@@ -1,3 +1,4 @@
+import { eligibleTitle, quotedNames } from './link-names.js';
 import { references, referenceJoin } from './reference-join.js';
 import { linkedPath } from './link-paths.js';
 import { turnLabel } from './speaker-label.js';
@@ -37,9 +38,23 @@ function concepts(text: string) {
 // crowding out clues supplied by the other pinned pages.
 export function linkTerms(question: string, nodes: LinkNode[], used: Set<string>, follow = false) {
   const excluded = concepts(question).words;
-  const lists = nodes.map((n) =>
-    questionTopics(content(n.text)).filter((t) => !excluded.has(t) && !used.has(t)),
-  );
+  const asked = question.normalize('NFKC');
+  const lists = nodes.map((n) => {
+    const body = content(n.text);
+    const words = questionTopics(body).filter((t) => !excluded.has(t) && !used.has(t));
+    // A title at the end of a long note may be beyond the normal topic
+    // limit. Use one term from the title itself, within the same probe cap.
+    for (const name of quotedNames(body)) {
+      if (!eligibleTitle(name, asked)) continue;
+      const term = questionTopics(name).find((t) => !used.has(t) && !excluded.has(t));
+      if (!term) continue;
+      const i = words.indexOf(term);
+      if (i >= 0) words.splice(i, 1);
+      words.unshift(term);
+      break;
+    }
+    return words;
+  });
   // Give a code introduced by a newly found paragraph a chance in the
   // second round, even when it comes after the first few words.
   if (follow)
@@ -301,6 +316,7 @@ export function linkRanker(question: string, seeds: LinkNode[], checked: Iterabl
         query,
         frequency,
         question,
+        candidates,
       );
     }
     return { ranked, reserved: priority.size, follow };
