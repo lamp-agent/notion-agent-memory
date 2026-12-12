@@ -1,4 +1,6 @@
 import type { BootstrapEntry, MemoryRanking, RecallInput } from '../search/memory-ranking.js';
+import { recallQuery } from '../storage/recall-query.js';
+import { createFocusLocator } from '../storage/segmenter.js';
 import type { TrustTier } from '../security/memory-trust.js';
 import type { ProspectiveMemory, TriggeredAlert } from './prospective-memory.js';
 
@@ -35,22 +37,34 @@ interface ContextCitation {
   block_id: string | null;
   url: string;
 }
-export interface ContextRecallHit {
+interface ContextPassage {
   page_id: string;
   chunk_id: string;
   block_id?: string | null;
   url?: string;
-  additional_citations?: ContextCitation[];
-  memory_score?: number;
   excerpt: string;
   trust_tier: TrustTier;
   warnings: string[];
 }
-interface RecalledEntry {
+export interface ContextRecallHit extends ContextPassage {
+  additional_citations?: ContextCitation[];
+  supporting_passages?: readonly ContextPassage[];
+  memory_score?: number;
+  relevance?: number;
+  matched_via?: string;
+  graph_activation?: number;
+  retrieval?: { mode: string; lexical_score: number | null; rerank_score: number | null } | null;
+}
+interface RecalledPassage {
   page_id: string;
   summary: string;
   trust_tier: TrustTier;
   citations: ContextCitation[];
+  warnings?: string[];
+}
+
+interface RecalledEntry extends RecalledPassage {
+  supporting_passages?: RecalledPassage[];
 }
 
 export interface ContextBrief {
@@ -81,8 +95,48 @@ export function contextReminderBudget(maxTokens: number): number {
   return Math.max(0, maxTokens - Buffer.byteLength(title + '\n\n' + reminderHeading + '\n'));
 }
 
+type Locate = ReturnType<typeof createFocusLocator>;
+
+// A long L1 excerpt may already be centered on a match. A second prefix cut can
+// still discard that match. Keep the badge and original block anchor intact.
+function fitPassage(body: string, budget: number, locate: Locate, blockId?: string | null) {
+  const badge = /^\[[^\]]{1,100}\] /u.exec(body)?.[0] ?? '';
+  // A page overview has several "- sample #block" pairs. Never move a sample's
+  // anchor to a different passage. A shortened overview cites the page alone.
+  if (!blockId) {
+    body = body.replace(/ #[a-f0-9-]{36}(?= - |$)/giu, '');
+    if (Buffer.byteLength(body) <= budget) return body;
+  }
+  const anchor = blockId && body.endsWith(' #' + blockId) ? ' #' + blockId : '';
+  const content = body.slice(badge.length, body.length - anchor.length);
+  let left = budget - Buffer.byteLength(badge + anchor + '……');
+  if (left < 1 || !content) return;
+  const offset = Math.max(0, locate(content, left));
+  // Keep XML escapes and inline page-sample citations atomic, even at the left cut.
+  const parts = [...content.matchAll(/&(?:amp|lt|gt|quot|apos);|#[a-f0-9-]{36}|./giu)];
+  const at = parts.findLastIndex((part) => part.index <= offset);
+  let first = at,
+    end = at;
+  const reserve = left * 0.75;
+  while (first > 0 && left - Buffer.byteLength(parts[first - 1]![0]) >= reserve)
+    left -= Buffer.byteLength(parts[--first]![0]);
+  while (end < parts.length && Buffer.byteLength(parts[end]![0]) <= left)
+    left -= Buffer.byteLength(parts[end++]![0]);
+  if (end === at) return;
+  while (first > 0 && Buffer.byteLength(parts[first - 1]![0]) <= left)
+    left -= Buffer.byteLength(parts[--first]![0]);
+  const text = content.slice(parts[first]!.index, parts[end]?.index);
+  return badge + (first ? '…' : '') + text + (end < parts.length ? '…' : '') + anchor;
+}
+
 /** Keep the provenance tag, escaped XML entities and Unicode scalars whole at a byte boundary. */
-function fitSummary(value: string, capacity: number, share: number): string | undefined {
+function fitSummary(
+  value: string,
+  capacity: number,
+  share: number,
+  locate?: Locate,
+  blockId?: string | null,
+): string | undefined {
   if (capacity <= 0) return;
   const bytes = Buffer.byteLength(value);
   if (bytes <= Math.min(capacity, share)) return value;
@@ -93,9 +147,14 @@ function fitSummary(value: string, capacity: number, share: number): string | un
   const open = envelope?.[1] ?? '',
     close = envelope?.[3] ?? '';
   // Give protected core entries the same excerpt allowance as plain entries.
-  const budget = Math.min(capacity, share + Buffer.byteLength(open + close));
+  const overhead = Buffer.byteLength(open + close);
+  const budget = Math.min(capacity, locate ? Math.max(share, overhead + 128) : share + overhead);
   if (bytes <= budget) return value;
   const body = envelope?.[2] ?? value;
+  if (locate) {
+    const passage = fitPassage(body, budget - overhead, locate, blockId);
+    return passage === undefined ? undefined : open + passage + close;
+  }
   let remaining = budget - Buffer.byteLength(open + close + '…');
   let end = 0;
   for (const point of body) {
@@ -109,7 +168,7 @@ function fitSummary(value: string, capacity: number, share: number): string | un
 }
 
 /** Reserve complete headings, anchors and reminder payloads; only memory excerpts may be shortened. */
-function layout(brief: ContextBrief, rankedCore?: BootstrapEntry[]) {
+function layout(brief: ContextBrief, rankedCore?: BootstrapEntry[], locate?: Locate) {
   const budget = brief.stats.max_tokens;
   const heading = Buffer.byteLength(title) <= budget ? title : '';
   let remaining = budget - Buffer.byteLength(heading);
@@ -125,13 +184,28 @@ function layout(brief: ContextBrief, rankedCore?: BootstrapEntry[]) {
   const sections = new Map<Section, string[]>();
   const overhead = (section: Section, prefix: string) =>
     Buffer.byteLength(prefix) + (sections.has(section) ? 1 : 3 + Buffer.byteLength(names[section]));
-  function add(section: Section, prefix: string, body: string, share = Infinity, whole = false) {
+  function add(
+    section: Section,
+    prefix: string,
+    body: string,
+    share = Infinity,
+    mode?: 'whole' | ContextCitation,
+  ) {
     if (!heading) return;
     const lines = sections.get(section);
     const cost = overhead(section, prefix);
     const capacity = remaining - cost;
-    if (whole && Buffer.byteLength(body) > capacity) return;
-    const fitted = whole ? body : fitSummary(body, capacity, share);
+    if (mode === 'whole' && Buffer.byteLength(body) > capacity) return;
+    const fitted =
+      mode === 'whole'
+        ? body
+        : fitSummary(
+            body,
+            capacity,
+            share,
+            section === 'recalled_hits' ? locate : undefined,
+            mode?.block_id,
+          );
     if (fitted === undefined) return;
     const line = prefix + fitted;
     if (lines) lines.push(line);
@@ -146,6 +220,7 @@ function layout(brief: ContextBrief, rankedCore?: BootstrapEntry[]) {
     recalled_hits: [],
     recent_context: [],
     triggered_prospective_memories: [],
+    warnings: [...brief.warnings],
     stats: { ...brief.stats },
   };
   const anchor = (id: string) => '- [' + id + '] ';
@@ -156,12 +231,12 @@ function layout(brief: ContextBrief, rankedCore?: BootstrapEntry[]) {
         anchor(alert.page_id),
         JSON.stringify(alert.action_payload),
         Infinity,
-        true,
+        'whole',
       ) !== undefined
     )
       selected.triggered_prospective_memories.push(alert);
   }
-  for (const warning of brief.warnings) add('warnings', '- ', oneLine(warning), Infinity, true);
+  for (const warning of brief.warnings) add('warnings', '- ', oneLine(warning), Infinity, 'whole');
 
   const cores = rankedCore ?? [...brief.global_core, ...brief.project_core];
   // Leave some room for a task-specific match when both profile and search have long excerpts.
@@ -178,9 +253,41 @@ function layout(brief: ContextBrief, rankedCore?: BootstrapEntry[]) {
     const summary = add(section, prefix, entry.summary, share);
     if (summary !== undefined) selected[section].push({ ...entry, summary });
   }
-  for (const hit of brief.recalled_hits) {
-    const summary = add('recalled_hits', anchor(hit.page_id), oneLine(hit.summary));
-    if (summary !== undefined) selected.recalled_hits.push({ ...hit, summary });
+  // Divide the remaining Markdown budget across ranked pages before adding
+  // supporting evidence. Formatting an already compiled brief is lossless.
+  const extra: { parent: RecalledEntry; passage: RecalledPassage }[] = [];
+  for (const [i, hit] of brief.recalled_hits.entries()) {
+    const { supporting_passages, ...primary } = hit;
+    const prefix = anchor(hit.page_id);
+    const share = locate
+      ? Math.floor(remaining / (brief.recalled_hits.length - i)) - overhead('recalled_hits', prefix)
+      : Infinity;
+    const summary = add('recalled_hits', prefix, oneLine(hit.summary), share, hit.citations[0]);
+    if (summary === undefined) continue;
+    const parent = { ...primary, summary };
+    selected.recalled_hits.push(parent);
+    for (const passage of supporting_passages ?? []) extra.push({ parent, passage });
+  }
+  for (const { parent, passage } of extra) {
+    // Charge new warnings and their section heading only if the supplement fits.
+    const warnings = [...new Set(passage.warnings)].filter((w) => !selected.warnings.includes(w));
+    const labels = warnings.map(oneLine).join('\n- ');
+    const reserve = warnings.length ? overhead('warnings', '- ') + Buffer.byteLength(labels) : 0;
+    remaining -= reserve;
+    const summary = add(
+      'recalled_hits',
+      anchor(passage.page_id),
+      oneLine(passage.summary),
+      Infinity,
+      passage.citations[0],
+    );
+    remaining += reserve;
+    if (summary === undefined) continue;
+    if (warnings.length) {
+      add('warnings', '- ', labels, Infinity, 'whole');
+      selected.warnings.push(...warnings);
+    }
+    (parent.supporting_passages ??= []).push({ ...passage, summary });
   }
   const recalledPages = new Set(selected.recalled_hits.map((hit) => hit.page_id));
   for (const entry of brief.recent_context) {
@@ -223,6 +330,35 @@ function cite(hit: ContextRecallHit): ContextCitation[] {
       url,
     })),
   ];
+}
+
+function contextPassage(hit: ContextRecallHit): RecalledPassage {
+  return {
+    page_id: hit.page_id,
+    summary: hit.excerpt,
+    trust_tier: hit.trust_tier,
+    citations: cite(hit),
+  };
+}
+
+// The two global aliases share one FTS index, but each recall normalized its
+// strongest lexical hit to 1. Rescale only this component, leaving salience
+// unchanged. Hybrid ranks, reranker scores and graph paths are not comparable.
+function mergeGlobalHits(hits: ContextRecallHit[]) {
+  const lexical = hits.every(
+    (h) =>
+      h.matched_via === 'retrieval' &&
+      h.graph_activation === undefined &&
+      h.retrieval?.mode === 'lexical' &&
+      h.retrieval.rerank_score === null &&
+      h.retrieval.lexical_score !== null &&
+      h.relevance !== undefined,
+  );
+  const peak = lexical ? Math.max(0, ...hits.map((h) => h.retrieval!.lexical_score!)) : 0;
+  const score = (hit: ContextRecallHit) =>
+    (hit.memory_score ?? 0) +
+    (peak ? 0.65 * (hit.retrieval!.lexical_score! / peak - hit.relevance!) : 0);
+  return hits.sort((a, b) => score(b) - score(a) || a.page_id.localeCompare(b.page_id)).slice(0, 5);
 }
 
 export async function compileContextBrief(
@@ -281,12 +417,11 @@ export async function compileContextBrief(
     for (const hit of result.hits) accessScopes.set(hit.page_id, queries[index]!.scope);
     return result.hits;
   });
-  if (results.length > 1) {
-    hits.sort(
-      (a, b) => (b.memory_score ?? 0) - (a.memory_score ?? 0) || a.page_id.localeCompare(b.page_id),
+  if (results.length > 1) hits = mergeGlobalHits(hits);
+  const supporting = (h: ContextRecallHit) =>
+    (h.supporting_passages ?? []).filter(
+      (p) => p.page_id === h.page_id && p.chunk_id !== h.chunk_id,
     );
-    hits = hits.slice(0, 5);
-  }
   const core = bootstrap.entries.filter((e) => e.memory_tier === 'core');
   const compiled = layout(
     {
@@ -295,10 +430,11 @@ export async function compileContextBrief(
       project_core: [],
       recent_context: bootstrap.entries.filter((e) => e.memory_tier !== 'core'),
       recalled_hits: hits.map((h) => ({
-        page_id: h.page_id,
-        summary: h.excerpt,
-        trust_tier: h.trust_tier,
-        citations: cite(h),
+        ...contextPassage(h),
+        supporting_passages: supporting(h).map((p) => ({
+          ...contextPassage(p),
+          warnings: p.warnings,
+        })),
       })),
       triggered_prospective_memories: bootstrap.triggered_prospective_memories,
       warnings: [
@@ -318,6 +454,7 @@ export async function compileContextBrief(
       },
     },
     core,
+    query && hits.length ? createFocusLocator(recallQuery(query).terms) : undefined,
   ).brief;
   if (input.reinforce && compiled.recalled_hits.length) {
     source.reinforce?.(

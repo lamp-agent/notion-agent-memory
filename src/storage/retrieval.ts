@@ -380,6 +380,28 @@ export class RetrievalStore {
     ).iterate(...filter.params);
     return new Set(Array.from(rows, (r) => String(r.chunk_id)));
   }
+  /** Check real paragraph endings. A matched search excerpt may stop mid-sentence. */
+  pairedParagraphs(blocks: string[], input: RetrievalInput) {
+    if (!blocks.length) return [];
+    const question = (alias: string) =>
+      `substr(rtrim(${alias}.plain_text, ' ' || char(9,10,13,12288)),-1) IN ('?', '？')`;
+    const neighbor = (after: boolean) => `(SELECT n.block_id FROM blocks n WHERE n.page_id=b.page_id
+      AND n.parent_block_id IS b.parent_block_id AND n.position${after ? '>' : '<'}b.position
+      ORDER BY n.position ${after ? 'ASC' : 'DESC'},n.block_id LIMIT 1)`;
+    // Choose the immediate sibling before filtering by type. A heading or
+    // media item in between breaks the pair, as do two consecutive questions.
+    const rows = this.stmt(
+      `SELECT r.block_id AS id FROM json_each(?) p JOIN blocks b ON b.block_id=p.value
+       JOIN blocks r ON r.block_id=CASE WHEN ${question('b')} THEN ${neighbor(true)} ELSE ${neighbor(false)} END
+       WHERE b.block_type='paragraph' AND r.block_type='paragraph'
+         AND (${question('b')}) != (${question('r')})`,
+    ).all(JSON.stringify(blocks));
+    return this.hydrate(
+      rows.map((r) => 'block:' + r.id),
+      input,
+    );
+  }
+
   /** Reopen a representative citation when a query reaches a page through a belief lineage. */
   representativeHits(pageIds: readonly string[], input: RetrievalInput): SearchHit[] {
     if (!pageIds.length) return [];

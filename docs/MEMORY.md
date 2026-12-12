@@ -35,6 +35,10 @@ Recall keeps the identifiers needed to expand a hit and reopen its source. If a 
 
 For example, recall with `{"query":"failover decision","scope":"platform","detail_level":"auto_budget","max_tokens":2000}`. A budgeted recall measures the entire serialized result in UTF-8 bytes, including citations, alerts and metadata. This gives a conservative token estimate without a model-specific tokenizer. An empty response envelope must fit before any reminder can be consumed. Automatic packing reserves space for abstracts first and can upgrade the three leading hits to full passages. Check `omitted_hits` for evidence outside the budget. Pass a returned chunk ID to `memory_expand` for its full edition.
 
+A default L1 or automatic recall can include up to two `supporting_passages` per page. Each carries its own block and chunk IDs, trust tier, quoted excerpt when external, and warnings. A `matched_via` of `retrieval` means the passage matched directly. An `adjacent` passage supplies context from an immediately neighboring question or possible reply under the same parent. Check the text before treating a neighbor as an answer. Call `memory_expand` with its `page_id` and an array `chunk_ids` containing its `chunk_id` to inspect the source.
+
+Supplements share the result budget and add at most 8,192 bytes in total when no budget is given. They do not consume page slots or increment access counts separately. Explicit L0, explicit L2, history and modality-filtered requests omit supplements. Automatic recall can defer a long full-text upgrade for a first-person question in English or Chinese so a short personal statement and a longer reply can fit together. This affects display priority only. Pronouns do not establish authorship. The task brief budgets primary results before additional passages. When a page overview must be shortened, its page link remains and inline sample anchors are removed to avoid citing the wrong block.
+
 ```json
 {
   "chunk_ids": ["<chunk_id from recall>"],

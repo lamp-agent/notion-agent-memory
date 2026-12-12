@@ -24,3 +24,29 @@ To compare an older revision, copy the same `scripts/bench-recall.mjs` into a se
 - This is a full-history snapshot and a known-data development comparison. The [reference retrieval script](https://github.com/xiaowu0162/LongMemEval/blob/9e0b455f4ef0e2ab8f2e582289761153549043fc/src/retrieval/run_retrieval.py#L188-L214) uses a different turn selection. These scores cannot be compared directly with its leaderboard or with end-to-end answer accuracy. They do not establish time-travel behavior, evidence visibility inside an excerpt, or performance on unseen workloads.
 
 Use the synthetic tests in `test/focused-excerpt.test.mjs`, `test/superseded-recall.test.mjs` and `test/recall-quality.test.mjs` to check passage visibility, trust labels, byte budgets, replacement timing, page diversity and isolation of evaluation labels.
+
+## Measure visible evidence within 8 KiB
+
+A page-level hit can hide the answer hundreds of lines below the displayed excerpt. The two passage runners check the bytes an agent actually receives. These are local retrieval diagnostics on public data. They do not run a reader, grade generated answers or test abstention.
+
+Run from a source checkout after the build above. Supply [LoCoMo10](https://github.com/snap-research/locomo/blob/3eb6f2c585f5e1699204e3c3bdf7adc5c28cb376/data/locomo10.json) and its [CC BY-NC 4.0 license](https://github.com/snap-research/locomo/blob/3eb6f2c585f5e1699204e3c3bdf7adc5c28cb376/LICENSE.txt) separately for the second command. Respect the dataset license, including its noncommercial restriction. Both files must match their pinned SHA-256 digests. No dataset or model weights are included.
+
+```sh
+npm run --silent bench:evidence -- /path/to/longmemeval_s_cleaned.json > turns.json
+npm run --silent bench:locomo -- /path/to/locomo10.json /path/to/LICENSE.txt > conversations.json
+node -p 'require("./turns.json").summary'
+node -p 'require("./conversations.json").groupMacro'
+```
+
+Each session is an untitled page with one paragraph per turn. The harness uses position-based IDs, a fixed timestamp, no model providers, no reinforcement and the production `auto_budget` recall path with a ten-page limit. A trace records the ordered primary and supporting block positions, excerpt hashes, detail levels, completeness, serialized bytes and local recall time. The scorer checks the page, block, source URL, trust envelope and actual text for every passage. It refuses duplicate blocks, malformed bindings, unexpected text and responses over 8,192 UTF-8 bytes. It never expands a citation. A complete turn must match the original after decoding the envelope, removing the display badge and anchor, and normalizing whitespace.
+
+| Metric       | LongMemEval_S                                                                        | LoCoMo10                                                        |
+| ------------ | ------------------------------------------------------------------------------------ | --------------------------------------------------------------- |
+| `sessionAll` | Every required session appears                                                       | Every session containing referenced dialogue appears            |
+| `locatedAll` | At least one marked turn from each required session appears, including clipped turns | Every referenced dialogue turn appears, including clipped turns |
+| `fullAll`    | At least one complete marked turn from each required session appears                 | Every referenced dialogue turn appears in full                  |
+
+- **LongMemEval_S** uses a fresh store for each of 470 non-abstention questions. Only text and the question enter retrieval. In 32 questions, at least one required session lacks a turn marked `has_answer`. Their `locatedAll` and `fullAll` are null. Session counts still cover 470 questions, complete-session turn metrics cover 438, and micro counts use all 886 marked turns.
+- **LoCoMo10** uses one store per conversation and preserves the speaker prefix. Images, captions, dates and annotations stay outside the engine. Following the [source evaluation categories](https://github.com/snap-research/locomo/blob/3eb6f2c585f5e1699204e3c3bdf7adc5c28cb376/task_eval/evaluation.py#L208-L217), report the 446 adversarial questions separately as excluded from this retrieval diagnostic. Four questions have no evidence and nine have unresolved references. The remaining 1,527 questions contain 2,329 references after deduplicating within each question. Use `groupMacro.fullAll` to give each of the ten conversations equal weight. Questions sharing a conversation are dependent.
+
+For paired comparisons, use the same copies of `scripts/evidence-utils.mjs` and each runner on both builds. Check the runner, dataset, runtime, options, input hashes and reference positions before comparing aligned questions. Inspect both improvements and regressions, serialized byte counts and latency. Report session-level and turn-level results separately because the index granularity and output budget differ.

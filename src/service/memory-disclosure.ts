@@ -1,4 +1,6 @@
 import { MemoryInputError } from '../domain/types.js';
+import type { PageSupport, Support } from '../search/supporting-passages.js';
+import type { SearchHit } from '../storage/retrieval.js';
 import type { MemoryHit } from '../search/memory-ranking.js';
 import { untrustedEnvelope } from '../security/memory-trust.js';
 import type { DisclosureRow, DisclosureStore } from '../storage/disclosure-store.js';
@@ -10,7 +12,12 @@ import { renderMemoryMarkdown } from '../notion/markdown-codec.js';
 export type DetailLevel = 'l0' | 'l1' | 'l2' | 'auto_budget';
 type Level = Exclude<DetailLevel, 'auto_budget'>;
 type Lineage = { from_page_id: string; to_page_id: string; edge_type: 'supersedes' };
-type Ranked = { hits: MemoryHit[]; lineage: Lineage[]; lineage_truncated: boolean };
+type Ranked = {
+  hits: MemoryHit[];
+  support: PageSupport;
+  lineage: Lineage[];
+  lineage_truncated: boolean;
+};
 const explicitFullLimit = 1024 * 1024;
 const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
 
@@ -24,12 +31,12 @@ function shorten(text: string, max: number) {
 // graph-only associations and short text. Display still quotes and budgets the result.
 function focusSummaries(
   store: DisclosureStore,
-  hit: MemoryHit,
+  hit: SearchHit,
   row: DisclosureRow,
   locate: ReturnType<typeof createFocusLocator>,
   level: DetailLevel,
 ) {
-  if (!hit.block_id || !hit.retrieval?.lexical_rank || hit.excerpt.length <= 24) return;
+  if (!hit.block_id || hit.excerpt.length <= 24) return;
   const text =
     hit.excerpt.length >= retrievalExcerptLength
       ? (store.passage(hit.chunk_id) ?? hit.excerpt)
@@ -59,6 +66,27 @@ function focusSummaries(
         .replace(/[\r\n\t]/g, ' ')
         .trim();
 }
+
+/** Only native text may supplement a primary hit. Quote each source separately,
+ * including its own anchor, even when the primary also has a trust envelope. */
+function supportingView({ hit, via }: Support, row: DisclosureRow) {
+  if (!hit.block_id || row.external_media) return;
+  const protectedText =
+    row.trust_tier === 'external_untrusted'
+      ? untrustedEnvelope(row.l1_overview, hit.url)
+      : { text: row.l1_overview, warnings: [] };
+  return {
+    page_id: hit.page_id,
+    chunk_id: hit.chunk_id,
+    block_id: hit.block_id,
+    detail_level: 'l1' as const,
+    matched_via: via,
+    trust_tier: row.trust_tier,
+    excerpt: protectedText.text,
+    warnings: protectedText.warnings,
+  };
+}
+type SupportingView = NonNullable<ReturnType<typeof supportingView>>;
 
 function display(
   hit: MemoryHit,
@@ -146,13 +174,14 @@ function display(
   };
 }
 
-/** Charge the complete serialized result, including expanding counters at decimal boundaries. */
-function measure(result: { tokens_used: number }) {
-  result.tokens_used = 0;
+// Charge the decimal width of tokens_used itself, including transitions
+// across powers of ten. The payload passed here excludes those digits.
+function wireSize(payload: number) {
+  let total = payload;
   for (;;) {
-    const size = bytes(result);
-    if (size === result.tokens_used) return size;
-    result.tokens_used = size;
+    const size = payload + String(total).length;
+    if (size === total) return size;
+    total = size;
   }
 }
 
@@ -177,20 +206,26 @@ export function packRecall(
     throw new Error('max_tokens must be from 1 to 32768');
   const ids = ranked.hits.flatMap((h) => [
     h.chunk_id,
+    ...(ranked.support.get(h.page_id) ?? []).map((s) => s.hit.chunk_id),
     ...(budget !== undefined || level === 'l0'
       ? []
       : h.additional_citations.slice(0, 8).map((c) => c.chunk_id)),
   ]);
   const rows = store.rows([...new Set(ids)]);
-  if (input.query && ranked.hits.length) {
-    const locate = createFocusLocator(recallQuery(input.query).terms);
+  const locate =
+    input.query && ranked.hits.length
+      ? createFocusLocator(recallQuery(input.query).terms)
+      : undefined;
+  if (locate) {
     for (const hit of ranked.hits) {
       const row = rows.get(hit.chunk_id);
-      if (row) focusSummaries(store, hit, row, locate, level);
+      if (row && hit.retrieval?.lexical_rank) focusSummaries(store, hit, row, locate, level);
     }
   }
   const result = {
-    hits: [] as NonNullable<ReturnType<typeof display>>[],
+    hits: [] as (NonNullable<ReturnType<typeof display>> & {
+      supporting_passages?: SupportingView[];
+    })[],
     lineage: [] as Lineage[],
     lineage_truncated: ranked.lineage_truncated,
     triggered_prospective_memories: [] as TriggeredAlert[],
@@ -198,10 +233,10 @@ export function packRecall(
     tokens_used: 0,
     token_accounting: 'utf8_bytes_upper_bound' as const,
   };
-  const fits = () => budget === undefined || measure(result) <= budget;
-  if (!fits())
+  const minimum = wireSize(bytes(result) - 1);
+  if (budget !== undefined && minimum > budget)
     throw new MemoryInputError(
-      `max_tokens is too small for the empty recall response. Provide at least ${result.tokens_used}.`,
+      `max_tokens is too small for the empty recall response. Provide at least ${minimum}.`,
     );
   // Alerts take priority over excerpts. Counts/false flags reserve their longest
   // possible encoding, so a one-shot will still fit after adding or omitting hits.
@@ -211,6 +246,15 @@ export function packRecall(
         ? undefined
         : Math.max(0, budget - bytes({ ...result, tokens_used: budget }) + 2);
     result.triggered_prospective_memories = consume(allowance);
+  }
+  // Track exact JSON byte deltas while trying candidates. Serializing the
+  // entire response per tentative upgrade is quadratic in the hit limit.
+  let payload = budget === undefined ? 0 : bytes(result) - 1;
+  function admit(delta: number) {
+    if (budget === undefined) return true;
+    if (wireSize(payload + delta) > budget) return false;
+    payload += delta;
+    return true;
   }
   let remainingFull = budget ?? explicitFullLimit;
   function viewOf(h: MemoryHit, detail: Level, needsExpansion = false) {
@@ -247,33 +291,92 @@ export function packRecall(
     for (const detail of choices) {
       const view = viewOf(h, detail, level === 'l2' && detail !== 'l2');
       if (!view) continue;
+      if (budget !== undefined) {
+        const count = result.omitted_hits;
+        const delta =
+          bytes(view) +
+          Number(result.hits.length > 0) +
+          String(count - 1).length -
+          String(count).length;
+        if (!admit(delta)) continue;
+      }
+      included.push(h);
       result.hits.push(view);
       result.omitted_hits--;
-      if (fits()) {
-        included.push(h);
-        if (detail === 'l2') remainingFull -= Buffer.byteLength(view.excerpt);
-        break;
-      }
-      result.hits.pop();
-      result.omitted_hits++;
+      if (detail === 'l2') remainingFull -= Buffer.byteLength(view.excerpt);
+      break;
     }
   }
-  // Preserve coverage before spending surplus bytes on detail. Only the three
-  // highest ranked results may consume full text in automatic mode.
-  if (level === 'auto_budget') {
-    for (const [i, h] of included.entries()) {
-      const original = result.hits[i]!;
-      for (const detail of (i < 3 ? ['l2', 'l1'] : ['l1']) as Level[]) {
-        const upgraded = viewOf(h, detail);
-        if (!upgraded) continue;
-        result.hits[i] = upgraded;
-        if (fits()) {
-          if (detail === 'l2') remainingFull -= Buffer.byteLength(upgraded.excerpt);
-          break;
-        }
-        result.hits[i] = original;
-      }
+  // Unbudgeted recall still caps the total growth from supplementary passages.
+  let supportBytes = 0;
+  const supplements = included.map((h) => {
+    const candidates = ranked.support.get(h.page_id) ?? [];
+    if (h.block_id || !candidates.length) return candidates;
+    const page = rows.get(h.chunk_id)?.l1_overview;
+    return candidates
+      .filter(({ hit }) => {
+        const text = hit.excerpt.replace(/[\r\n\t]/g, ' ').trim();
+        return (
+          text.length >= retrievalExcerptLength ||
+          !page?.includes('\n- ' + text + ' #' + hit.block_id)
+        );
+      })
+      .slice(0, 2);
+  });
+  function addSupport(index: number, candidate: Support) {
+    const main = result.hits[index]!;
+    if (main.detail_level === 'l0' || (main.detail_level === 'l2' && !included[index]!.block_id))
+      return;
+    const row = rows.get(candidate.hit.chunk_id);
+    if (!row) return;
+    if (locate) focusSummaries(store, candidate.hit, row, locate, 'l1');
+    const view = supportingView(candidate, row);
+    if (!view) return;
+    const cost = bytes(view) + (main.supporting_passages ? 1 : ',"supporting_passages":[]'.length);
+    if (budget === undefined && supportBytes + cost > 8192) return;
+    if (!admit(cost)) return;
+    (main.supporting_passages ??= []).push(view);
+    supportBytes += cost;
+  }
+  // A first-person lookup may match both a short personal statement and
+  // a much longer reply. In this case, give the pair a chance to fit before
+  // expanding the reply. Never infer authorship or change a page score.
+  const personal =
+    /\b(?:i|me|my|mine)\b|我/iu.test(input.query ?? '') &&
+    !/\b(?:you|your|yours)\b|[你您]/iu.test(input.query ?? '');
+  const deferred: number[] = [];
+  function upgrade(i: number, detail: Level) {
+    const original = result.hits[i]!;
+    const view = viewOf(included[i]!, detail);
+    if (!view) return false;
+    const updated = original.supporting_passages
+      ? { ...view, supporting_passages: original.supporting_passages }
+      : view;
+    if (!admit(bytes(updated) - bytes(original))) return false;
+    result.hits[i] = updated;
+    if (detail === 'l2') remainingFull -= Buffer.byteLength(view.excerpt);
+    return true;
+  }
+  // Preserve coverage first. Offer brief supporting text alongside the
+  // corresponding hit and defer longer excerpts until primaries have had room.
+  const longer: [number, Support][] = [];
+  for (const [i, h] of included.entries()) {
+    const first = supplements[i]![0];
+    if (level === 'auto_budget') {
+      const pair =
+        i < 3 && personal && first && h.block_id && h.excerpt.length >= retrievalExcerptLength;
+      if (pair) deferred.push(i);
+      if (i >= 3 || pair || !upgrade(i, 'l2')) upgrade(i, 'l1');
     }
+    if (!first) continue;
+    if (level === 'auto_budget' && first.hit.excerpt.length >= retrievalExcerptLength)
+      longer.push([i, first]);
+    else addSupport(i, first);
+  }
+  for (const i of deferred) upgrade(i, 'l2');
+  for (const [i, item] of longer) addSupport(i, item);
+  for (const [i, candidates] of supplements.entries()) {
+    if (candidates[1]) addSupport(i, candidates[1]);
   }
   const shown = new Set(result.hits.map((h) => h.page_id));
   for (const edge of ranked.lineage) {
@@ -281,13 +384,16 @@ export function packRecall(
       result.lineage_truncated = true;
       continue;
     }
-    result.lineage.push(edge);
-    if (!fits()) {
-      result.lineage.pop();
+    if (budget !== undefined && !admit(bytes(edge) + Number(result.lineage.length > 0))) {
       result.lineage_truncated = true;
       break;
     }
+    result.lineage.push(edge);
   }
-  if (measure(result) > (budget ?? Infinity)) throw new Error('Recall response exceeds max_tokens');
+  // Independently verify the final serialization, including any shortened
+  // lineage_truncated flag. The placeholder tokens_used is still zero.
+  result.tokens_used = wireSize(bytes(result) - 1);
+  if (result.tokens_used > (budget ?? Infinity))
+    throw new Error('Recall response exceeds max_tokens');
   return result;
 }

@@ -426,6 +426,14 @@ export async function runCommand(
         `${index + 1}. ${'title' in hit ? hit.title : hit.page_id} · score ${hit.memory_score!.toFixed(3)} · ${hit.matched_via}`,
         hit.excerpt,
         url,
+        ...(hit.supporting_passages ?? []).flatMap((p) => [
+          p.excerpt,
+          'https://www.notion.so/' +
+            p.page_id.replaceAll('-', '') +
+            '#' +
+            p.block_id.replaceAll('-', ''),
+          ...p.warnings,
+        ]),
         ...('additional_citations' in hit ? hit.additional_citations.map((c) => c.url) : []),
         ...hit.warnings,
       ].join('\n');

@@ -260,3 +260,36 @@ test('disabled writes and invalid options fail cleanly before any remote mutatio
   }
   assert.equal(f.calls.writes.length, 0);
 });
+
+test('supplementary answers keep the same block anchor through the CLI, MCP and expansion', async (t) => {
+  const f = await fixture(t, false);
+  const page = f.page('Schedule');
+  const add = (content) =>
+    f.append(page, { type: 'paragraph', paragraph: { rich_text: rich(content) } });
+  add('Where is the Bleuet workshop?');
+  const answer = add('Room 704 in the west wing.');
+  const anchor = '#' + answer.id.replaceAll('-', '');
+  await f.json('sync', '--mode', 'full');
+  const args = ['recall', 'Bleuet', '--detail', 'auto_budget', '--max-tokens', '2500'];
+  const { stdout } = await f.run(...args);
+  assert.match(stdout, /Room 704/);
+  assert.ok(stdout.includes(anchor));
+  const json = await f.json(...args);
+  const app = await f.launch({ models: false, writes: false, toolset: 'memory' });
+  const result = await app.call('memory_recall', {
+    query: 'Bleuet',
+    detail_level: 'auto_budget',
+    max_tokens: 2500,
+    reinforce: false,
+  });
+  const [item] = result.hits[0].supporting_passages;
+  assert.deepEqual(item, json.hits[0].supporting_passages[0]);
+  assert.equal(item.block_id, answer.id);
+  assert.equal(result.tokens_used, Buffer.byteLength(JSON.stringify(result)));
+  assert.ok(result.tokens_used <= 2500);
+  const full = await app.call('memory_expand', {
+    page_id: item.page_id,
+    chunk_ids: [item.chunk_id],
+  });
+  assert.match(JSON.stringify(full), /Room 704/);
+});

@@ -4,6 +4,7 @@ import type { BootstrapRow, MemoryFilter, MemoryRecord } from '../storage/memory
 import type { RetrievalInput, SearchHit } from '../storage/retrieval.js';
 import type { SqliteStore } from '../storage/sqlite-store.js';
 import { citation, type HybridSearch, type RankedSearchHit } from './hybrid-search.js';
+import { supportingPassages, type PageSupport } from './supporting-passages.js';
 import { packRecall, type DetailLevel } from '../service/memory-disclosure.js';
 import type { ConsumeAlerts } from '../service/prospective-memory.js';
 import { isUntrustedPassage, untrustedEnvelope } from '../security/memory-trust.js';
@@ -153,6 +154,7 @@ export class MemoryRanking {
         limit,
         history,
         input.as_of_iso !== undefined,
+        !history && input.detail_level !== 'l0' && input.detail_level !== 'l2',
       );
       const result = packRecall(ranked, this.store.disclosure, input, fire);
       const delivered = new Set(result.hits.map((h) => h.page_id));
@@ -185,6 +187,7 @@ export class MemoryRanking {
     limit: number,
     history: boolean,
     historical: boolean,
+    includeSupport: boolean,
   ) {
     const { retrieval } = this.store;
     const pages = new Map(
@@ -399,8 +402,17 @@ export class MemoryRanking {
         if (ranked.length >= limit) break;
       }
     }
+    const support: PageSupport = includeSupport
+      ? supportingPassages(
+          ranked,
+          verified.map((v) => v.h),
+          retrieval,
+          search,
+        )
+      : new Map();
     return {
       hits: ranked,
+      support,
       lineage: history ? lineage : [],
       lineage_truncated: history && edges.length > 256,
     };

@@ -217,7 +217,7 @@ export function registerMemoryTools(
     'memory_recall',
     {
       description:
-        'Recall valid memories with citations and salience scores. L0 returns brief headers, L1 (default) returns overviews, L2 returns full detail, and auto_budget mixes levels within max_tokens. Request history to inspect lineage. Current context_query checks applicable reminders. Reinforcement updates local counters by default.',
+        'Recall valid memories with citations and salience scores. L0 returns brief headers, L1 (default) returns overviews and can include supporting_passages with separate citations, L2 returns full detail, and auto_budget mixes levels within max_tokens. Request history to inspect lineage. Current context_query checks applicable reminders. Reinforcement updates local counters by default.',
       inputSchema: recallInput,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
     },
