@@ -2,6 +2,7 @@ import type { SourcePins } from '../service/evidence.js';
 import { appendClues } from '../service/clue-disclosure.js';
 import { selectPassages } from './passage-selection.js';
 import { orderSupport } from './support-order.js';
+import { dialogueEvidence } from './dialogue-evidence.js';
 import { compoundEvidence, type ReadingPlan } from './compound-evidence.js';
 import { MEMORY_TIERS, MemoryInputError, type MemoryTier, type Modality } from '../domain/types.js';
 import { memoryActivation } from './memory-activation.js';
@@ -453,12 +454,14 @@ export class MemoryRanking {
         : undefined;
     let support: PageSupport = new Map();
     let readingPlan: ReadingPlan | undefined;
+    let dialogue: ReturnType<typeof dialogueEvidence>;
     if (includeSupport) {
       const texts = verified.map((v) => v.h);
       support = supportingPassages(ranked, texts, retrieval, search, alternatives);
       if (compactBudget && !reranked) support = orderSupport(search.query, ranked, texts, support);
       if (compactBudget && !reranked && !history && !historical && !search.modality) {
         readingPlan = compoundEvidence(search.query, ranked, texts, support, retrieval, search);
+        if (!readingPlan) dialogue = dialogueEvidence(ranked, texts, support, retrieval, search);
         if (readingPlan) support = readingPlan.support;
       }
     }
@@ -466,6 +469,7 @@ export class MemoryRanking {
       hits: ranked,
       support,
       ...(readingPlan ? { readingPlan } : {}),
+      ...(dialogue ? { dialogue } : {}),
       lineage: history ? lineage : [],
       lineage_truncated: history && edges.length > 256,
     };

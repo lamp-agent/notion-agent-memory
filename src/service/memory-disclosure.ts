@@ -4,6 +4,7 @@ import { MemoryInputError } from '../domain/types.js';
 import type { PageSupport, Support } from '../search/supporting-passages.js';
 import type { SearchHit } from '../storage/retrieval.js';
 import type { MemoryHit } from '../search/memory-ranking.js';
+import type { DialoguePlan } from '../search/dialogue-evidence.js';
 import type { ReadingPlan } from '../search/compound-evidence.js';
 import { untrustedEnvelope } from '../security/memory-trust.js';
 import type { DisclosureRow, DisclosureStore } from '../storage/disclosure-store.js';
@@ -20,6 +21,7 @@ type Ranked = {
   hits: MemoryHit[];
   support: PageSupport;
   readingPlan?: ReadingPlan;
+  dialogue?: DialoguePlan;
   lineage: Lineage[];
   lineage_truncated: boolean;
 };
@@ -681,6 +683,62 @@ export function packRecall(
       for (const { index, source } of prioritizeMissing(pending, input.query ?? ''))
         addSupport(index, source, true);
       if (!plan.commit(admit, supportBytes > priorSupport)) payload = before;
+    }
+  }
+  if (compactBudget && ranked.dialogue) {
+    const { offers, replaceable } = ranked.dialogue;
+    const extra = store.rows(offers.map((s) => s.hit.chunk_id).filter((id) => !rows.has(id)));
+    for (const source of offers) {
+      const h = source.hit;
+      const index = included.findIndex((page) => page.page_id === h.page_id);
+      if (index < 0 || hasSupport(index, source)) continue;
+      const row = rows.get(h.chunk_id) ?? extra.get(h.chunk_id);
+      if (!row) continue;
+      const body = store.full(h, 1800, renderMemoryMarkdown);
+      if (!body || body !== h.excerpt) continue;
+      const view = supportingView(source, row, expand(h), body);
+      if (!view || view.warnings.length) continue;
+      const main = result.hits[index]!;
+      if (main.trust_tier !== view.trust_tier) continue;
+      const prior = main.supporting_passages ?? [];
+      const cost =
+        bytes(compactPassage(view)) + (prior.length ? 1 : ',"supporting_passages":[]'.length);
+      if (prior.length >= 2 || !admit(cost)) {
+        // Replace at most one movable supplement. Keep all primary text,
+        // already paired replies, warning labels and citation locators.
+        const candidates = result.hits
+          .flatMap((page, position) => {
+            const origin = included[position]!;
+            if (
+              page !== main &&
+              (position < index ||
+                prior.length >= 2 ||
+                h.scope !== origin.scope ||
+                h.data_source_id !== origin.data_source_id ||
+                view.trust_tier !== page.trust_tier)
+            )
+              return [];
+            return (page.supporting_passages ?? []).flatMap((part) => {
+              const priority = replaceable.get(part.chunk_id);
+              if (priority === undefined || part.warnings.length) return [];
+              const saving =
+                bytes(compactPassage(part)) +
+                (page !== main && page.supporting_passages?.length === 1
+                  ? ',"supporting_passages":[]'.length
+                  : 1);
+              return [{ page, part, priority, saving }];
+            });
+          })
+          .sort((a, b) => b.priority - a.priority);
+        const swap = candidates.find((c) => admit(cost - c.saving));
+        if (!swap) continue;
+        const list = swap.page.supporting_passages!;
+        list.splice(list.indexOf(swap.part), 1);
+        if (!list.length) delete swap.page.supporting_passages;
+      }
+      (main.supporting_passages ??= []).push(view);
+      if (!ranked.support.get(h.page_id)?.includes(source))
+        ranked.support.set(h.page_id, [...(ranked.support.get(h.page_id) ?? []), source]);
     }
   }
   // Independently verify the final serialization, including any shortened
