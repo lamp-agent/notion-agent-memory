@@ -155,13 +155,45 @@ const args = {
 };
 ```
 
-Copy the complete versioned selector, including filters and the original ID order. A compact hit or a separately cited passage can supply its own selector. The anchor defaults to the first ID. All selected chunks must be native paragraphs from one page. For mixed groups, expand the whole selection first and use the relevant paragraph’s own selector. Use ordinary expansion for a clipped excerpt, page, heading or media item.
+Copy the complete versioned selector, including filters and the original ID order. A compact hit or a separately cited passage can supply its own selector. The anchor defaults to the first ID. All selected chunks must be native paragraphs from one page. For mixed groups, expand the whole selection first and use the relevant paragraph’s own selector. Use ordinary expansion for a page, heading or media item, or to page through a long excerpt.
 
 The default direction is `both`. You can also request `before` or `after`. Without a search phrase the reader looks at up to four sibling positions per side under the same parent. It skips selected paragraphs while counting their positions. A heading, empty or unavailable block, flagged text or oversized passage stops that side. The closest paragraphs get space first, with the following reply first on ties. The reader never cuts a new paragraph to fit. The limit of 1,024 to 8,192 UTF-8 bytes (default 3,072) covers the serialized tool result including JSON escaping. The request, JSON-RPC envelope and any further verification calls have separate costs.
 
-Read `chunks` in document order. Negative offsets precede the anchor and positive offsets follow it. Each chunk has protected text and an independent `expand` for [checking quotations](#verify-multiple-quotes). The top-level `source_version` belongs to the original selection. A changed version requires a fresh recall. Page dates and validity apply to all returned paragraphs. A historical filter still reads the indexed edition.
+Read `chunks` in document order. Negative offsets precede the anchor and positive offsets follow it. Each chunk has protected text and an independent `expand` for [checking quotations](#verify-multiple-quotes). The top-level `source_version` belongs to the original selection. A changed version requires a fresh recall. Page dates and validity apply to the local paragraphs. Each independent mention carries its own metadata. A historical filter still reads the indexed edition.
 
 `limited: true` indicates a size limit. An empty result or `limited: false` cannot establish that you have read the entire page. If the decision remains unclear, report the missing evidence. The prompt suggests this extra read when `follow_clues` is enabled. Recall itself never issues the extra call.
+
+#### Restore a preview and follow a name
+
+A clipped note names a delivery, the next line gives the gate code without repeating the name, and a different page confirms the time. You can request all three in one `memory_expand` call. For example, suppose the first paragraph of the hit has a clipped preview and names “Cedar Market”.
+
+```js
+const [anchor] = hit.expand.chunk_ids;
+const args = {
+  read_around: {
+    expand: hit.expand,
+    anchor_chunk_id: anchor,
+    restore_chunk_ids: [anchor],
+    trace: {
+      find: 'Cedar Market',
+      context_query: 'When does the Cedar Market delivery arrive and what is the gate code?',
+    },
+    max_bytes: 3072,
+  },
+};
+```
+
+Use either option independently. Omit `restore_chunk_ids` for complete excerpts. Omit `trace` to stay on the current page. For a search restricted to exact matches across pages, use [find_mentions](#trace-a-name-across-pages) instead.
+
+| Field      | Meaning                                                                                                                                                                                                                           |
+| ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `restored` | Present only when `restore_chunk_ids` is supplied. Whole selected paragraphs that fit, in request order. Supply 1–16 distinct IDs from the original selector. A missing, flagged or oversized requested paragraph fails the call. |
+| `chunks`   | Immediate context in document order. The signed offset counts physical siblings, including selected paragraphs.                                                                                                                   |
+| `mentions` | Present only with `trace`. Separate literal matches on this or another page, each with its own page, version, trust tier, dates and validity. Their order does not imply adjacency or chronology.                                 |
+
+The three lists share one result budget. Restorations get first use of it, followed by the immediate sibling on each side. The reader then tries up to two whole mentions with additional question words, the remaining neighboring paragraphs, and finally other mentions. Each block appears at most once. A mention may come from a separate section. Use the returned paragraph’s own `expand` to check its quote. If a restoration does not fit, use the original pinned selector with ordinary pagination.
+
+Use `trace` with direction `both` or omit direction. The phrase must occur in the chosen anchor in both the original and rendered text. The question is required and only affects ranking. Project, data source, trust and visibility checks match `find_mentions`. Neither option combines with the separate `read_around.find` filter.
 
 #### Find a repeated name or phrase
 
@@ -201,7 +233,7 @@ Copy the entire versioned selector for native paragraphs on one page. The phrase
 
 The search stays within the source paragraph’s **scope, data source and trust tier**, even when recall searched all projects. It applies the original validity and tier filters. It can return independent paragraphs in another section or on another page. Selected blocks, media, flagged text, incomplete blocks and paragraphs over 8,192 code points are excluded. To stay within one section or read a reply that omits the name, use `read_around`.
 
-If a name occurs in multiple projects or notes, add the original question as `context_query` inside `find_mentions`. This optional field accepts 1 to 2,048 UTF-16 units after trimming. Only exact matches to `find` qualify. The reader uses up to 16 other subject words from the question to rank them. A word in a hidden link target, page title or tag cannot promote a paragraph. A question about a workshop cannot expand the search into another scope.
+If a name occurs in multiple projects or notes, add the original question as `context_query` inside `find_mentions`. This optional field accepts 1 to 2,048 UTF-16 units after trimming. Only exact matches to `find` qualify. The reader uses up to 16 other subject words from the question to rank them. When Chinese compounds split into single characters, up to four short fragments from adjacent characters can fill unused slots. They cannot join across punctuation, whitespace or the search phrase. A word in a hidden link target, page title or tag cannot promote a paragraph. A question about a workshop cannot expand the search into another scope.
 
 The first eligible selected paragraph containing the phrase anchors the local search. The reader checks 32 sibling positions per side, with the same barriers as `read_around`. Ties favor the following paragraph. Up to 32 nearby matches receive priority within the 64-candidate limit. Other pages get a turn in order of their best match to the question. The reader first tries to fit a whole nearby match, then a whole match from another page, then fills the remaining budget by topic overlap. Ties favor nearby passages before cycling through pages. It may return evidence from only one page if the other matches cannot fit. Position and rank do not establish chronology.
 

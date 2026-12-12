@@ -118,7 +118,7 @@ const expandInput = z
     read_around: aroundOptions
       .exactOptional()
       .describe(
-        'Use alone with pinned native paragraphs from one page to read up to four neighboring paragraphs per side, or search up to 32 positions per side with find. Skips blocks in expand. Signed offsets are relative to the anchor. Each new chunk has its own expand selector.',
+        'Use alone with pinned native paragraphs from one page. Read four positions per side in chunks. To complete clipped previews, list selected IDs in restore_chunk_ids. To also check matching notes within the project, add trace with find and context_query. Read restored and mentions separately. Alternatively use find alone to match up to 32 positions per side. Each returned passage has its own expand.',
       ),
     verify_quotes: quoteGroups
       .exactOptional()

@@ -394,6 +394,12 @@ test('answer-from-memory follows clues only on explicit current requests and pre
   assert.ok((await ask({ follow_clues: 'true', as_of_iso })).error);
   assert.equal(calls.length, 0);
 
+  const schema = (await rpc('tools/list')).result.tools.find(
+    (tool) => tool.name === 'memory_expand',
+  ).inputSchema.properties.read_around;
+  assert.match(schema.description, /restore_chunk_ids/);
+  assert.match(schema.properties.trace.description, /mentions/);
+  assert.deepEqual(schema.properties.trace.required.toSorted(), ['context_query', 'find']);
   const plain = (await ask()).result;
   assert.deepEqual((await ask({ follow_clues: 'false' })).result, plain);
   assert.deepEqual(calls[1], calls[0]);
@@ -405,6 +411,7 @@ test('answer-from-memory follows clues only on explicit current requests and pre
     assert.match(messages[0].content.text, /related and nearby passages as leads/);
     assert.match(messages[0].content.text, /read_around.*anchor_chunk_id/);
     assert.match(messages[0].content.text, /add find inside read_around/);
+    assert.match(messages[0].content.text, /restore_chunk_ids.*trace.*context_query.*mentions/);
     assert.match(messages[0].content.text, /find_mentions.*expand, find/);
     assert.match(messages[0].content.text, /context_query inside find_mentions/);
     assert.match(messages[0].content.text, /Omit incidental details/);

@@ -335,7 +335,7 @@ export class RetrievalStore {
     blockId: string,
     direction: 'before' | 'after' | 'both',
     memory: MemoryFilter,
-    mode: 'nearby' | 'literal' = 'nearby',
+    mode: 'nearby' | 'checked' | 'literal' = 'nearby',
   ) {
     const radius = mode === 'literal' ? 32 : 4;
     const near = (after: boolean) => {
@@ -358,7 +358,7 @@ export class RetrievalStore {
     if (direction !== 'before') add(near(true), 1);
     if (direction !== 'after') add(near(false), -1);
     return new Map(
-      this.paragraphRows([...ids.keys()], memory, mode === 'literal', pageId).map(
+      this.paragraphRows([...ids.keys()], memory, mode !== 'nearby', pageId).map(
         (row) => [ids.get(row.chunk_id)!, row] as const,
       ),
     );
@@ -434,7 +434,7 @@ export class RetrievalStore {
          SELECT *,row_number() OVER (ORDER BY page_id=?,relevance DESC,occurrence,page_id) AS remote_rank
          FROM ranked
        )
-       SELECT chunk_id FROM prioritized
+       SELECT chunk_id,relevance FROM prioritized
        ORDER BY CASE WHEN proximity=0 THEN 0 WHEN remote_rank=1 AND page_id<>? THEN 1 ELSE 2 END,
          relevance DESC,proximity NULLS LAST,occurrence,page_id=?,page_id LIMIT 65`,
     ).all(
@@ -449,8 +449,16 @@ export class RetrievalStore {
       page,
       page,
     );
-    const ids = hits.slice(0, 64).map((r) => String(r.chunk_id));
-    return { limited: hits.length > 64, rows: this.paragraphRows(ids, memory, true) };
+    const relevance = new Map(
+      hits.slice(0, 64).map((r) => [String(r.chunk_id), Number(r.relevance)]),
+    );
+    return {
+      limited: hits.length > 64,
+      rows: this.paragraphRows([...relevance.keys()], memory, true).map((row) => ({
+        ...row,
+        relevance: relevance.get(row.chunk_id)!,
+      })),
+    };
   }
 
   lexical(input: RetrievalInput, limit: number): SearchHit[] {

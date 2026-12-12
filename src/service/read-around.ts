@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { mentionPool, mentionQuestion, type Mention } from './find-mentions.js';
 import { paragraphMatcher } from '../search/paragraph-match.js';
 import {
   findPhrase,
@@ -26,12 +27,45 @@ export const aroundOptions = z
       .describe(
         'Optional name, code or phrase. Return literal matches within 32 sibling positions per side. Ignore case and outer spaces, normalize Unicode (NFKC), and require whole Latin and numeric edges.',
       ),
+    restore_chunk_ids: z
+      .array(chunkId)
+      .min(1)
+      .max(16)
+      .refine((ids) => new Set(ids).size === ids.length, 'Use distinct chunk IDs.')
+      .exactOptional()
+      .describe(
+        'List selected block IDs whose previews were clipped. Try these whole paragraphs first, in order, in restored. Cannot combine with find.',
+      ),
+    trace: z
+      .strictObject({
+        find: findPhrase.describe('Copy a literal name or phrase from the chosen anchor.'),
+        context_query: mentionQuestion.describe(
+          'The original question, used only to rank matching paragraphs.',
+        ),
+      })
+      .exactOptional()
+      .describe(
+        'Optional project lookup in the same byte budget. Use only with both directions and without the separate find option. Read mentions separately from the neighboring chunks.',
+      ),
     direction: z.enum(['before', 'after', 'both']).exactOptional(),
     max_bytes: paragraphBudget,
   })
   .refine(
     (x) => x.anchor_chunk_id === undefined || x.expand.chunk_ids.includes(x.anchor_chunk_id),
     'Choose an anchor from the original selection.',
+  )
+  .refine(
+    (x) =>
+      !x.restore_chunk_ids || x.restore_chunk_ids.every((id) => x.expand.chunk_ids.includes(id)),
+    'Only restore members of the original selection.',
+  )
+  .refine(
+    (x) => x.find === undefined || (!x.restore_chunk_ids && !x.trace),
+    'Use find separately from restoration and tracing.',
+  )
+  .refine(
+    (x) => !x.trace || (x.direction ?? 'both') === 'both',
+    'Tracing requires both directions.',
   );
 export const aroundRequest = z.strictObject({ read_around: aroundOptions });
 export type AroundRequest = z.infer<typeof aroundRequest>;
@@ -47,6 +81,8 @@ export function readAround(
   const {
     expand,
     find,
+    restore_chunk_ids,
+    trace,
     direction = 'both',
     anchor_chunk_id = expand.chunk_ids[0],
     max_bytes = 3072,
@@ -56,13 +92,19 @@ export function readAround(
     throw new Error('Choose pinned native paragraphs from one page');
   const page = anchor.page_id;
   const matches = find === undefined ? undefined : paragraphMatcher(find);
-  const rows = store.retrieval.paragraphWindow(
-    page,
-    anchor.block_id,
-    direction,
-    filter,
-    matches ? 'literal' : 'nearby',
-  );
+  const pool = trace
+    ? mentionPool(store, { expand, ...trace }, selected, filter, anchor_chunk_id)
+    : undefined;
+  const originalRequired = !!(matches || trace || restore_chunk_ids);
+  const rows =
+    pool?.neighborhood ??
+    store.retrieval.paragraphWindow(
+      page,
+      anchor.block_id,
+      direction,
+      filter,
+      matches ? 'literal' : originalRequired ? 'checked' : 'nearby',
+    );
   const narrow = expansionFor(
     store.disclosure,
     { ...expand, pin_sources: true },
@@ -73,11 +115,13 @@ export function readAround(
     !original ||
     oversized(original) ||
     original.page_id !== page ||
-    !protectParagraph(original, !!matches)
+    !protectParagraph(original, originalRequired)
   )
     throw new Error('Choose a complete, unflagged paragraph as the anchor');
   const chunks: { offset: number; text: string; expand: ReturnType<typeof narrow> }[] = [];
-  let limited = false;
+  const restored: { text: string; expand: ReturnType<typeof narrow> }[] = [];
+  const mentions: Mention[] = [];
+  let limited = pool?.limited ?? false;
   const metadata = {
     page_id: page,
     anchor_chunk_id,
@@ -89,14 +133,66 @@ export function readAround(
     valid_until: anchor.valid_until,
   };
   const result = () => ({
-    content: [{ type: 'text' as const, text: JSON.stringify({ ...metadata, limited, chunks }) }],
+    content: [
+      {
+        type: 'text' as const,
+        text: JSON.stringify({
+          ...metadata,
+          limited,
+          chunks,
+          ...(restore_chunk_ids ? { restored } : {}),
+          ...(pool ? { mentions } : {}),
+        }),
+      },
+    ],
   });
   const fits = () => Buffer.byteLength(JSON.stringify(result())) <= max_bytes;
   if (!fits()) throw new Error('Source metadata exceeds read_around budget');
+  function fit<T>(items: T[], item: T) {
+    items.push(item);
+    if (fits()) return true;
+    items.pop();
+    limited = true;
+    return false;
+  }
+
+  // Validate every restoration, even after a previous member exhausted the budget.
+  if (restore_chunk_ids) {
+    const requested = store.retrieval.paragraphRows(restore_chunk_ids, filter, true, page);
+    if (requested.length !== restore_chunk_ids.length)
+      throw new Error('Missing selected paragraph');
+    for (const row of requested) {
+      const text = !oversized(row) && protectParagraph(row, true);
+      if (!text) throw new Error('Choose complete, unflagged paragraphs to restore');
+      fit(restored, { text, expand: narrow(row) });
+    }
+  }
+
+  // Exact hits can be noncontiguous, even on this page. Keep them in
+  // mentions so an offset never suggests a continuous exchange across a gap.
+  const pending = new Map(pool?.rows.map((row) => [row.chunk_id, row]));
+  const sent = new Set(expand.chunk_ids);
+  function offerMentions(priorityOnly: boolean) {
+    if (!pool) return;
+    const ranked = [...pending.values()];
+    if (priorityOnly) ranked.sort((a, b) => b.relevance - a.relevance);
+    for (const row of ranked) {
+      if (priorityOnly && (!row.relevance || mentions.length >= 2)) break;
+      pending.delete(row.chunk_id);
+      const item = pool.present(row);
+      if (item && fit(mentions, item)) sent.add(row.chunk_id);
+    }
+  }
+
   // At equal distance prefer the following reply. If one side cannot fit a
   // whole paragraph, keep the opposite side eligible but stop along that path.
   const sides = new Set([1, -1]);
-  for (let distance = 1; sides.size; distance++) {
+  const radius = matches ? 32 : 4;
+  for (let distance = 1; distance <= radius; distance++) {
+    // Preserve the immediate exchange. Only a relevant independent match
+    // can take space before more distant neighbors.
+    if (distance === 2) offerMentions(true);
+    if (!sides.size) break;
     for (const sign of sides) {
       const offset = distance * sign;
       const row = rows.get(offset);
@@ -105,12 +201,12 @@ export function readAround(
         sides.delete(sign);
         continue;
       }
-      const text = row.page_id === page ? protectParagraph(row, !!matches) : undefined;
+      const text = row.page_id === page ? protectParagraph(row, originalRequired) : undefined;
       if (!text) {
         sides.delete(sign);
         continue;
       }
-      if (expand.chunk_ids.includes(row.chunk_id)) continue;
+      if (sent.has(row.chunk_id)) continue;
       // Check the original strings, never the escaped wrapper or link target.
       if (
         matches &&
@@ -119,14 +215,11 @@ export function readAround(
           (row.original !== row.text && !matches(row.original)))
       )
         continue;
-      chunks.push({ offset, text, expand: narrow(row) });
-      if (!fits()) {
-        chunks.pop();
-        limited = true;
-        sides.delete(sign);
-      }
+      pending.delete(row.chunk_id);
+      if (!fit(chunks, { offset, text, expand: narrow(row) })) sides.delete(sign);
     }
   }
+  offerMentions(false);
   chunks.sort((a, b) => a.offset - b.offset);
   return result();
 }

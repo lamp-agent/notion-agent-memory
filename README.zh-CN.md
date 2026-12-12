@@ -208,6 +208,8 @@ notion-agent-memory doctor
 
 如果已经找到讨论方案的段落，却缺少最后拍板的那句话，可让智能体调用一次 `memory_expand` [补读上下文](docs/MEMORY.md#read-around-a-paragraph)。传入 `read_around: { expand: hit.expand, direction: "after" }`，保留完整版本和筛选条件。它只读同一层级相邻的原文，最多向后四段，默认返回上限为 3,072 字节。每段都有可单独核对的引用。页面有改动时需重新召回，找不到决定时仍应明确说明。
 
+如果首轮摘要被截断，可以在 `read_around` 里用 `restore_chunk_ids` 指定要补全的已选段落。若下一句省略了主语、另一页又记录了时间，可同时加上 `trace: { find: "青松集市", context_query: "青松集市的货几点到，用哪个门禁码？" }`。名称须来自起始段落。工具在[一次补读](docs/MEMORY.md#restore-a-preview-and-follow-a-name)里分别返回补全原文、相邻段落和同名记录，三者共用字节上限。请核对每条记录的来源和日期。
+
 讨论隔了很多段才回到同一件事时，可以[按原词查找](docs/MEMORY.md#find-a-repeated-name-or-phrase)。例如前文给一只木模起名叫“月牙”，后文只提别称。传入 `read_around: { expand: hit.expand, find: "月牙" }`，就会在同一小节内向前、向后各查最多 32 个位置，只返回包含该词且未选中的完整段落。若下一句可能只写“就这么定了”，省略 `find` 直接读相邻段落更合适。
 
 如果收件人的姓名和包装要求分在两页，可传入 `find_mentions: { expand: hit.expand, find: "Etta Mills" }` [跨页查找](docs/MEMORY.md#trace-a-name-across-pages)。姓名必须出现在选中段落的原文中。工具只检查同一项目、数据源和信任级别下符合原筛选的段落，先保留本页附近能放下的一条原文，再尝试返回另一页的匹配。若同名较多，可在 `find_mentions` 内加入 `context_query`，传入原问题来排序。每条结果都有独立的日期、版本和引文入口，仍要核对上下文。只有问题里出现过的词，或需要查同义说法时，请带原筛选条件重新调用 `memory_recall`。

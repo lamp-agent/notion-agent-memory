@@ -14,6 +14,16 @@ import {
   type ParagraphSelection,
 } from './native-paragraph.js';
 
+export const mentionQuestion = z
+  .string()
+  .trim()
+  .min(1)
+  .max(2048)
+  .refine(
+    (s) => s.length <= 2048 && !/[\u0000\p{Cs}]/u.test(s),
+    'Use a valid question of at most 2048 UTF-16 units.',
+  );
+
 export const mentionOptions = z.strictObject({
   expand: pinnedBlocks.describe(
     'Copy the complete pinned selector for native paragraphs on one page.',
@@ -21,15 +31,7 @@ export const mentionOptions = z.strictObject({
   find: findPhrase.describe(
     'Copy a distinctive name, code or phrase from a selected paragraph. Use at least two letters or digits. Case and NFKC differences are ignored. Punctuation is literal.',
   ),
-  context_query: z
-    .string()
-    .trim()
-    .min(1)
-    .max(2048)
-    .refine(
-      (s) => s.length <= 2048 && !/[\u0000\p{Cs}]/u.test(s),
-      'Use a valid question of at most 2048 UTF-16 units.',
-    )
+  context_query: mentionQuestion
     .exactOptional()
     .describe(
       'Optional original question. Use its other subject words to rank exact matches within the same project. At most 2048 UTF-16 units after trimming. It cannot broaden the search.',
@@ -41,11 +43,12 @@ export type MentionRequest = z.infer<typeof mentionRequest>;
 
 // This is a new search, not an extension of the physical paragraph window.
 // Each match carries its own provenance, validity, date and versioned selector.
-export function findMentions(
+export function mentionPool(
   store: SqliteStore,
-  { expand, find, context_query, max_bytes = 3072 }: MentionRequest['find_mentions'],
+  { expand, find, context_query }: MentionRequest['find_mentions'],
   selected: ParagraphSelection,
   filter: MemoryFilter,
+  anchorId?: string,
 ) {
   const page = selected.rows[0]?.page_id;
   if (!page || selected.editions.length !== 1 || !selected.rows.every(native))
@@ -53,7 +56,12 @@ export function findMentions(
   const matches = paragraphMatcher(find);
   const mentions = (row: ExpansionRow & { original?: string }) =>
     row.original && matches(row.original) && matches(row.text);
-  const seeds = store.retrieval.paragraphRows(expand.chunk_ids, filter, true, page);
+  const seeds = store.retrieval.paragraphRows(
+    anchorId ? [anchorId] : expand.chunk_ids,
+    filter,
+    true,
+    page,
+  );
   const anchor = seeds.find(
     (row) => !oversized(row) && mentions(row) && protectParagraph(row, true),
   );
@@ -89,7 +97,6 @@ export function findMentions(
     nearby,
     context_query,
   );
-  let limited = candidates.limited;
   const dates = new Map(selected.occurrences);
   const narrow = expansionFor(
     store.disclosure,
@@ -97,17 +104,41 @@ export function findMentions(
     new Map(selected.editions),
     dates,
   );
-  const present = (row: ExpansionRow, text: string) => ({
-    page_id: row.page_id,
-    text,
-    expand: narrow(row),
-    ...editionTime(row.page_edited, expand.as_of_iso, dates.get(row.page_id)),
-    trust_tier: row.trust_tier,
-    epistemic_status: row.epistemic_status,
-    valid_from: row.valid_from,
-    valid_until: row.valid_until,
-  });
-  const chunks: ReturnType<typeof present>[] = [];
+  const present = (row: ExpansionRow & { original?: string }) => {
+    if (oversized(row) || !mentions(row)) return;
+    const text = protectParagraph(row, true);
+    if (!text) return;
+    return {
+      page_id: row.page_id,
+      text,
+      expand: narrow(row),
+      ...editionTime(row.page_edited, expand.as_of_iso, dates.get(row.page_id)),
+      trust_tier: row.trust_tier,
+      epistemic_status: row.epistemic_status,
+      valid_from: row.valid_from,
+      valid_until: row.valid_until,
+    };
+  };
+  return { page, nearby, neighborhood, present, ...candidates };
+}
+export type Mention = NonNullable<ReturnType<ReturnType<typeof mentionPool>['present']>>;
+
+export function findMentions(
+  store: SqliteStore,
+  request: MentionRequest['find_mentions'],
+  selected: ParagraphSelection,
+  filter: MemoryFilter,
+) {
+  const { max_bytes = 3072 } = request;
+  const {
+    page,
+    nearby,
+    present,
+    rows,
+    limited: capped,
+  } = mentionPool(store, request, selected, filter);
+  let limited = capped;
+  const chunks: Mention[] = [];
   const result = () => ({
     content: [
       {
@@ -118,13 +149,12 @@ export function findMentions(
   });
   // Try one nearby repeat and one other page before filling the rest
   // in relevance order. A skipped whole paragraph cannot fit later.
-  const remaining = new Map(candidates.rows.map((row) => [row.chunk_id, row]));
-  const offer = (row: ExpansionRow) => {
+  const remaining = new Map(rows.map((row) => [row.chunk_id, row]));
+  const offer = (row: (typeof rows)[number]) => {
     remaining.delete(row.chunk_id);
-    if (oversized(row) || !mentions(row)) return false;
-    const text = protectParagraph(row, true);
-    if (!text) return false;
-    chunks.push(present(row, text));
+    const chunk = present(row);
+    if (!chunk) return false;
+    chunks.push(chunk);
     if (Buffer.byteLength(JSON.stringify(result())) <= max_bytes) return true;
     chunks.pop();
     limited = true;
