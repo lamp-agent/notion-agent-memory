@@ -1,3 +1,4 @@
+import { aroundRequest, readAround, type AroundRequest } from './read-around.js';
 import { quoteBatch, type QuoteBatch } from './quote-batch.js';
 import type { MediaToolOptions } from '../ai/media-tools.js';
 import type { AssetVault } from '../assets/vault.js';
@@ -9,6 +10,7 @@ import type { MemoryFilter } from '../storage/memory-store.js';
 import type { SqliteStore } from '../storage/sqlite-store.js';
 import {
   checkQuote,
+  citation,
   editionTime,
   expansionFor,
   sourceVersion,
@@ -28,20 +30,14 @@ export interface ExpandInput extends EvidenceSelection {
 // Preserve the existing single-read interface for callers that extend it.
 // A batch carries all filters and offsets inside its own selectors and quotes.
 export type ExpandRequest =
-  (ExpandInput & { verify_quotes?: never }) | (QuoteBatch & { [K in keyof ExpandInput]?: never });
+  | (ExpandInput & { verify_quotes?: never; read_around?: never })
+  | (QuoteBatch & { read_around?: never } & { [K in keyof ExpandInput]?: never })
+  | (AroundRequest & { verify_quotes?: never } & { [K in keyof ExpandInput]?: never });
 
 function integer(value: number, min: number, max: number) {
   if (!Number.isSafeInteger(value) || value < min || value > max)
     throw new Error('Invalid expansion pagination');
   return value;
-}
-
-function citation(page: string, block?: string | null) {
-  return (
-    'https://www.notion.so/' +
-    page.replaceAll('-', '') +
-    (block ? '#' + block.replaceAll('-', '') : '')
-  );
 }
 
 // SQLite substr indexes Unicode code points. Share that unit with page-body cursors.
@@ -266,7 +262,7 @@ export class MemoryExpansion {
       });
       return { pageBody, chunks, quoteCheck, warnings };
     };
-    return { read, render, offset, limit, textOffset };
+    return { read, render, offset, limit, textOffset, filter };
   }
 
   private verifyBatch(input: QuoteBatch) {
@@ -310,6 +306,18 @@ export class MemoryExpansion {
   }
 
   async expand(input: ExpandRequest) {
+    if (input.read_around !== undefined) {
+      const { read_around: request } = aroundRequest.parse(input);
+      return this.store.retrieval.withSnapshot(() => {
+        const { read, filter } = this.prepare(
+          { ...request.expand, limit: 16 },
+          new Date().toISOString(),
+          true,
+        );
+        // Check the full ordered selector before selecting a single anchor.
+        return readAround(this.store, request, read(), filter);
+      });
+    }
     if (input.verify_quotes !== undefined) return this.verifyBatch(quoteBatch.parse(input));
     const { read, render, offset, limit, textOffset } = this.prepare(input);
     const selected = this.store.retrieval.withSnapshot(read);

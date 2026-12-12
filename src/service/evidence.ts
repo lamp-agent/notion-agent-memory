@@ -1,6 +1,14 @@
 import { canonicalHash, type MemoryTier } from '../domain/types.js';
 import type { DisclosureStore } from '../storage/disclosure-store.js';
 
+export function citation(page: string, block?: string | null) {
+  return (
+    'https://www.notion.so/' +
+    page.replaceAll('-', '') +
+    (block ? '#' + block.replaceAll('-', '') : '')
+  );
+}
+
 export type SourcePins = boolean | 'compact' | 'grouped';
 
 export interface EvidenceFilter {

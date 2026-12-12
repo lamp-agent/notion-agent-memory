@@ -1,20 +1,7 @@
 import { z } from 'zod';
-import { MEMORY_TIERS } from '../domain/types.js';
+import { chunkId, pinnedBlocks } from './pinned-selector.js';
 import { validQuote } from './evidence.js';
 
-const chunkId = z.string().min(1).max(512);
-const selector = z.strictObject({
-  chunk_ids: z
-    .array(chunkId)
-    .min(1)
-    .max(16)
-    .refine((ids) => ids.length === new Set(ids).size, 'Use distinct chunk IDs'),
-  expected_version: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
-  scope: z.string().exactOptional(),
-  as_of_iso: z.iso.datetime({ offset: true }).exactOptional(),
-  include_history: z.boolean().exactOptional(),
-  tiers: z.array(z.enum(MEMORY_TIERS)).min(1).exactOptional(),
-});
 const check = z.strictObject({
   chunk_id: chunkId,
   quote: z.string().min(1).max(4096).refine(validQuote),
@@ -22,7 +9,7 @@ const check = z.strictObject({
 });
 const group = z
   .strictObject({
-    expand: selector.describe(
+    expand: pinnedBlocks.describe(
       'Copy the full versioned chunk selector from recall, preserving order and filters.',
     ),
     quotes: z.array(check).min(1).max(16),

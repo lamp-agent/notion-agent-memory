@@ -194,6 +194,7 @@ function hit(row: Row, terms: readonly string[]) {
 export type SearchHit = ReturnType<typeof hit>;
 
 export interface ExpansionRow {
+  block_type: string | null;
   scope: string;
   trust_tier: import('../security/memory-trust.js').TrustTier;
   epistemic_status: string;
@@ -271,7 +272,7 @@ export class RetrievalStore {
     return this.stmt(
       `SELECT u.page_id,s.trust_tier,s.sync_revision,s.content_hash AS page_hash,s.last_edited_time AS page_edited,
       s.scope,s.epistemic_status,s.valid_from,s.valid_until,
-      u.chunk_id,u.block_id,u.chunk_kind AS kind,u.content_hash AS chunk_hash,s.title,u.heading_path,u.speaker,
+      u.chunk_id,u.block_id,b.block_type,u.chunk_kind AS kind,u.content_hash AS chunk_hash,s.title,u.heading_path,u.speaker,
       substr(${fullChunkText},?,?) AS text,length(${fullChunkText}) AS text_length,m.asset_id,m.modality,m.hosting_type,
       m.blob_sha256,m.binding_version,m.ai_revision,u.start_ms,u.end_ms,u.page_number FROM ${from} ${metadata}
       WHERE ${isCurrentChunk} AND (u.asset_id IS NULL OR u.asset_id=m.asset_id)
@@ -287,6 +288,55 @@ export class RetrievalStore {
       input.offset,
     ) as unknown as ExpansionRow[];
   }
+  /** Read the physical neighborhood before applying eligibility. Keep distances
+   * even if a block has no chunk, so readers cannot bridge a missing paragraph.
+   * Call in the snapshot where the complete source selector was validated. */
+  paragraphWindow(
+    pageId: string,
+    blockId: string,
+    direction: 'before' | 'after' | 'both',
+    memory: MemoryFilter,
+  ) {
+    const near = (after: boolean) => {
+      const order = after ? 'ASC' : 'DESC';
+      return this.stmt(
+        `SELECT n.block_id, n.block_type FROM blocks b JOIN blocks n
+         ON n.page_id=b.page_id AND n.parent_block_id IS b.parent_block_id
+         WHERE b.page_id=? AND b.block_id=? AND b.block_type='paragraph'
+         AND (n.position,n.block_id)${after ? '>' : '<'}(b.position,b.block_id)
+         ORDER BY n.position ${order},n.block_id ${order} LIMIT 4`,
+      ).all(pageId, blockId);
+    };
+    const ids = new Map([['block:' + blockId, 0]]);
+    const add = (rows: Row[], sign: number) => {
+      for (const [i, row] of rows.entries()) {
+        if (row.block_type !== 'paragraph') break;
+        ids.set('block:' + row.block_id, (i + 1) * sign);
+      }
+    };
+    if (direction !== 'before') add(near(true), 1);
+    if (direction !== 'after') add(near(false), -1);
+    const rows = this.expansionRows(
+      {
+        pageId,
+        chunkIds: [...ids.keys()],
+        offset: 0,
+        limit: ids.size,
+        textOffset: 0,
+        textLimit: 8192,
+      },
+      memory,
+    );
+    // SQLite length/substr stop at U+0000. A prefix must never be
+    // represented as a complete paragraph or open a path past it.
+    const incomplete = this.stmt(
+      `SELECT block_id FROM blocks WHERE page_id=? AND block_id IN (SELECT value FROM json_each(?))
+       AND (instr(plain_text,char(0)) OR instr(markdown_fragment,char(0)))`,
+    ).all(pageId, JSON.stringify(rows.map((r) => r.block_id)));
+    for (const { block_id } of incomplete) ids.delete('block:' + block_id);
+    return new Map(rows.filter((r) => ids.has(r.chunk_id)).map((r) => [ids.get(r.chunk_id)!, r]));
+  }
+
   lexical(input: RetrievalInput, limit: number): SearchHit[] {
     const rows = this.lexicalRows(input, limit);
     const terms = tokenize(input.query);

@@ -206,6 +206,8 @@ notion-agent-memory doctor
 
 查会议记录或多人对话时，可在 `answer-from-memory` 提示词里传 `pin_sources: "grouped"`，或运行 `notion-agent-memory recall "下雨后把壁画搬到哪儿了？" --grouped --max-tokens 8192 --json`。[同页合并引用](docs/MEMORY.md#group-passages-by-page)可以给上下文留出更多空间。需要追查代号或昵称时，再加 `--follow-clues`，或在 MCP 提示词中传 `follow_clues: "true"`。例如，一条发言敲定开场用 Q72，上一条才解释 Q72 是玻璃琴。即使提问只说“开场用什么乐器”，也有机会同时找到这两句话。要核对多处原话，可将各组完整的 `.expand` 和对应段落的 ID、原文放入 [`verify_quotes`](docs/MEMORY.md#verify-multiple-quotes)，一次调用 `memory_expand` 即可逐条核验。
 
+如果已经找到讨论方案的段落，却缺少最后拍板的那句话，可让智能体调用一次 `memory_expand` [补读上下文](docs/MEMORY.md#read-around-a-paragraph)。传入 `read_around: { expand: hit.expand, direction: "after" }`，保留完整版本和筛选条件。它只读同一层级相邻的原文，最多向后四段，默认返回上限为 3,072 字节。每段都有可单独核对的引用。页面有改动时需重新召回，找不到决定时仍应明确说明。
+
 当答案分散在多篇笔记中时，可在当前时点的 `memory_recall` 请求中同时设置 `follow_clues: true`、`pin_sources: "compact"` 和 `detail_level: "auto_budget"`。[跨页查找线索](docs/MEMORY.md#follow-clues-across-notes)默认关闭。它只在本地利用剩余预算补充原文，保留原有结果。标有 `related` 的段落可能只是同名，引用前请核实上下文。
 
 `memory_recall` 可返回 L0 摘要、L1 概览（默认）或 L2 原文。`auto_budget` 在 UTF-8 字节预算内混合使用这三档。`pin_sources` 默认为 `false`，不固定版本。设为 `true` 会保留原有字段，并为每段证据附上版本校验参数。`"compact"` 同样校验版本，精简了元数据，给正文留出更多空间。

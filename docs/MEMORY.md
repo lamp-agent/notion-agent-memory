@@ -140,6 +140,29 @@ For a hit with `grouped_passages`, you can [verify multiple quotes](#verify-mult
 
 Hits without `grouped_passages` retain the compact format, including individual selectors for any `supporting_passages`. This can happen for a page summary, a media hit or a single paragraph. Default and legacy callers keep their original response format. See the [offline comparison](RECALL.md#compare-grouped-and-compact-citations).
 
+### Read around a paragraph
+
+A discussion can mention a problem and a proposed solution before recording the actual decision. If a key detail is missing, choose the most relevant native paragraph and call `memory_expand` once with `read_around` alone. For example, to look for replies to the first supporting paragraph in a grouped hit, build the tool arguments as follows.
+
+```js
+const args = {
+  read_around: {
+    expand: hit.expand,
+    anchor_chunk_id: hit.expand.chunk_ids[1],
+    direction: 'after',
+    max_bytes: 3072,
+  },
+};
+```
+
+Copy the complete versioned selector, including filters and the original ID order. A compact hit or a separately cited passage can supply its own selector. The anchor defaults to the first ID. All selected chunks must be native paragraphs from one page. For mixed groups, expand the whole selection first and use the relevant paragraph’s own selector. Use ordinary expansion for a clipped excerpt, page, heading or media item.
+
+The default direction is `both`. You can also request `before` or `after`. The reader looks at up to four sibling positions per side under the same parent. It skips selected paragraphs while counting their positions. A heading, empty or unavailable block, flagged text or oversized passage stops that side. The closest paragraphs get space first, with the following reply first on ties. The reader never cuts a new paragraph to fit. The limit of 1,024 to 8,192 UTF-8 bytes (default 3,072) covers the serialized tool result including JSON escaping. The request, JSON-RPC envelope and any further verification calls have separate costs.
+
+Read `chunks` in document order. Negative offsets precede the anchor and positive offsets follow it. Each chunk has protected text and an independent `expand` for [checking quotations](#verify-multiple-quotes). The top-level `source_version` belongs to the original selection. A changed version requires a fresh recall. Page dates and validity apply to all returned paragraphs. A historical filter still reads the indexed edition.
+
+`limited: true` indicates a size limit. An empty result or `limited: false` cannot establish that you have read the entire page. If the decision remains unclear, report the missing evidence. The prompt suggests this extra read when `follow_clues` is enabled. Recall itself never issues the extra call.
+
 ### Follow clues across notes
 
 A question can mention the courier and the artwork without naming the depot. Two notes might mention a carrier and a workshop. A third note giving directions to the depot could use only the carrier and workshop names. Ask for `follow_clues` to check for that connection.
