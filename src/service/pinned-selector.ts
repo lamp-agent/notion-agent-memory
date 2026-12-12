@@ -14,3 +14,23 @@ export const pinnedBlocks = z.strictObject({
   include_history: z.boolean().exactOptional(),
   tiers: z.array(z.enum(MEMORY_TIERS)).min(1).exactOptional(),
 });
+
+export const nativeId = z.string().regex(/^block:[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/u);
+export const skipBlocks = z
+  .array(nativeId)
+  .min(1)
+  .max(64)
+  .refine((ids) => ids.length === new Set(ids).size, 'Use distinct chunk IDs.')
+  .exactOptional()
+  .describe(
+    'Optional IDs of other complete paragraphs already displayed. Exclude them from results without looking them up. Do not include the current selection.',
+  );
+export function separateSkips({
+  expand,
+  skip_chunk_ids,
+}: {
+  expand: z.infer<typeof pinnedBlocks>;
+  skip_chunk_ids?: string[];
+}) {
+  return !skip_chunk_ids?.some((id) => expand.chunk_ids.includes(id));
+}

@@ -1,0 +1,159 @@
+import { z } from 'zod';
+import { subjectTerms, withoutLabel } from '../search/context-terms.js';
+import { paragraphMatcher, paragraphPattern } from '../search/paragraph-match.js';
+import { untrustedEnvelope } from '../security/memory-trust.js';
+import { nativeId, pinnedBlocks } from './pinned-selector.js';
+import { aroundRequest, type AroundRequest } from './read-around.js';
+
+const preview = z.object({
+  detail_level: z.enum(['l0', 'l1', 'l2']),
+  excerpt: z.string().min(1),
+  warnings: z.array(z.string()).optional(),
+  has_more: z.boolean().optional(),
+  asset_id: z.string().nullish(),
+  block_id: z.string().optional(),
+  trust_tier: z.string().optional(),
+});
+const section = preview.extend({
+  expand: pinnedBlocks,
+  grouped_passages: z.array(preview).max(15).optional(),
+});
+const views = z.object({ hits: z.array(z.unknown()) });
+const supporting = z.object({ supporting_passages: z.array(z.unknown()) });
+type View = z.infer<typeof preview>;
+type Selector = z.infer<typeof pinnedBlocks>;
+const entities: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
+
+// An envelope belongs to a single excerpt. Never treat its URL or an escaped
+// inner tag as evidence. Group members may inherit the primary's trust tier.
+export function visibleText(part: View) {
+  let text = part.excerpt;
+  const wrapped =
+    /^<untrusted_external_memory source="[^"]+">([^<>]*)<\/untrusted_external_memory>$/u.exec(text);
+  if (part.trust_tier === 'external_untrusted' && !wrapped) return;
+  if (wrapped) {
+    if (part.trust_tier && part.trust_tier !== 'external_untrusted') return;
+    text = wrapped[1]!.replace(/&(amp|lt|gt|quot|apos);/gu, (_, name: string) => entities[name]!);
+  }
+  if (part.detail_level !== 'l2') {
+    if (!text.startsWith('[text] ')) return;
+    text = text.slice(7);
+    if (part.detail_level === 'l1') text = text.replace(/\n#[0-9a-f-]{36}$/u, '');
+  }
+  return text;
+}
+
+function inspect(part: View) {
+  if (part.asset_id || part.block_id || part.warnings?.length) return;
+  const text = visibleText(part);
+  if (!text?.trim() || untrustedEnvelope(text, '').warnings.length) return;
+  if (part.detail_level === 'l2') return { text, clipped: !!part.has_more };
+  // Cached summaries can end without an ellipsis. Allow for a trimmed space
+  // at the boundary. A heading or a flattened line is not a reliable quote.
+  const wide = Buffer.byteLength(text) > text.length * 1.6;
+  const limit = part.detail_level === 'l0' ? (wide ? 24 : 88) : wide ? 158 : 620;
+  // Width was measured before cropping. A narrow prefix can belong to
+  // a mixed-language note cropped at the smaller of the two limits.
+  const length = [...text].length;
+  const shortLimit = part.detail_level === 'l0' ? 24 : 158;
+  const clipped =
+    !!part.has_more ||
+    /^…|…$/u.test(text.trim()) ||
+    /[\r\n]/u.test(text) ||
+    length >= limit - 1 ||
+    length === shortLimit ||
+    length === shortLimit - 1;
+  return { text, clipped };
+}
+
+function parts(main: z.infer<typeof section>) {
+  const group = [main, ...(main.grouped_passages ?? [])];
+  const ids = main.expand.chunk_ids;
+  if (group.length !== ids.length || !ids.every((id) => nativeId.safeParse(id).success)) return;
+  return group.map((part, i) => ({
+    id: ids[i]!,
+    full: part.detail_level === 'l2',
+    view: inspect({ ...part, trust_tier: main.trust_tier }),
+  }));
+}
+
+function exclude(result: z.infer<typeof views>, expand: Selector) {
+  const ids = new Set<string>();
+  for (const hit of result.hits) {
+    const related = supporting.safeParse(hit);
+    for (const item of [hit, ...(related.success ? related.data.supporting_passages : [])]) {
+      const main = section.safeParse(item);
+      if (!main.success) continue;
+      for (const { id, view, full } of parts(main.data) ?? []) {
+        if (full && view && !view.clipped && !expand.chunk_ids.includes(id)) ids.add(id);
+        if (ids.size === 64) return [...ids];
+      }
+    }
+  }
+  return [...ids];
+}
+
+export function seenBlocks(result: unknown, expand: Selector) {
+  const parsed = views.safeParse(result);
+  return parsed.success ? exclude(parsed.data, expand) : [];
+}
+
+// Prefer shared identifiers, then named subjects. Avoid spending the
+// neighboring-reply budget on a common transcript speaker label.
+function sharedName(question: string, text: string) {
+  const body = withoutLabel(text).normalize('NFKC');
+  const query = question.normalize('NFKC');
+  const codes = query.match(/[A-Za-z0-9]+(?:[-_.][A-Za-z0-9]+)*/gu) ?? [];
+  for (const code of codes.sort((a, b) => b.length - a.length)) {
+    if (
+      code.length <= 64 &&
+      /[A-Za-z]/u.test(code) &&
+      /[0-9]/u.test(code) &&
+      paragraphMatcher(code)(body)
+    )
+      return code;
+  }
+  const words = [...subjectTerms(query, new Set())].sort((a, b) => b.length - a.length);
+  for (const term of words) {
+    const match = paragraphPattern(term).exec(body)?.[0];
+    if (match && (/^\p{Lu}/u.test(match) || /\p{Script=Han}/u.test(match))) return match;
+  }
+}
+
+// Only the prompt's ordinary, visible first response may influence this
+// single optional request. The expansion layer independently rechecks it.
+export function planRead(question: string, result: unknown): AroundRequest | undefined {
+  const parsed = views.safeParse(result);
+  if (!parsed.success) return;
+  const lead = section.safeParse(parsed.data.hits[0]).data;
+  if (!lead || lead.expand.as_of_iso || lead.expand.include_history) return;
+  const group = parts(lead);
+  const first = group?.[0];
+  if (!first?.view || !group || group.some((p) => !p.view)) return;
+  const { expand } = lead;
+  const skip = exclude(parsed.data, expand);
+  const restore = group.filter((p) => p.view?.clipped).map((p) => p.id);
+  const { text, clipped } = first.view;
+  const find =
+    first.full &&
+    !clipped &&
+    text.length <= 1024 &&
+    !/^…|…$/u.test(text.trim()) &&
+    // Formatting and escaped link targets need not occur in plain_text.
+    // Keep the adjacent reply instead of guessing a verbatim quote.
+    !/[\r\n\\`*_\[\]<>~$]/u.test(text)
+      ? sharedName(question, text)
+      : undefined;
+  const choice = aroundRequest.safeParse({
+    read_around: {
+      expand,
+      anchor_chunk_id: first.id,
+      direction: 'both',
+      max_bytes: 3072,
+      ...(skip.length ? { skip_chunk_ids: skip } : {}),
+      ...(restore.length ? { restore_chunk_ids: restore } : {}),
+      ...(find ? { trace: { find, context_query: question, anchor_quote: text } } : {}),
+    },
+  });
+  return choice.success ? choice.data : undefined;
+}

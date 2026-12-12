@@ -39,17 +39,20 @@ type Paragraph = ExpansionRow & { original?: string };
 export const oversized = (row: Paragraph) =>
   row.text_length > 8192 ||
   (row.original !== undefined && row.original.length > 8192 && [...row.original].length > 8192);
-export const protectParagraph = (row: Paragraph, requireOriginal: boolean) => {
+export const protectParagraph = (row: Paragraph) => {
   if (!native(row) || !row.text.trim()) return;
   const url = citation(row.page_id, row.block_id);
   // A different Markdown rendition cannot clear a native warning.
   if (
-    requireOriginal &&
-    (!row.original?.trim() ||
-      (row.original !== row.text && untrustedEnvelope(row.original, url).warnings.length))
+    !row.original?.trim() ||
+    (row.original !== row.text && untrustedEnvelope(row.original, url).warnings.length)
   )
     return;
   const quoted = untrustedEnvelope(row.text, url);
   if (!quoted.warnings.length)
     return isUntrustedPassage(row.trust_tier, row) ? quoted.text : row.text;
 };
+
+// A compact preview may hide a non-paragraph block or an ineligible original.
+// Only this explicit refusal may skip an optional read. Stale pins still fail.
+export class ParagraphUnavailable extends Error {}

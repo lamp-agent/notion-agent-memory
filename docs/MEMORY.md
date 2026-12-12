@@ -140,6 +140,18 @@ For a hit with `grouped_passages`, you can [verify multiple quotes](#verify-mult
 
 Hits without `grouped_passages` retain the compact format, including individual selectors for any `supporting_passages`. This can happen for a page summary, a media hit or a single paragraph. Default and legacy callers keep their original response format. See the [offline comparison](RECALL.md#compare-grouped-and-compact-citations).
 
+### Ask for one automatic read
+
+For a current question, pass this argument object to the MCP prompt `answer-from-memory`.
+
+```json
+{ "question": "When does the Cobalt inspection start?", "follow_clues": "auto" }
+```
+
+The server recalls once without reinforcement, using grouped pins by default. You can request `pin_sources: "compact"` explicitly. The first evidence message keeps the normal 8,192-byte recall budget, adjusted for `asked_at`. A fourth message reports `supplement.status`. A value of `read` includes `supplement.evidence` from one local `read_around` with a separate 3,072-byte tool result limit. A value of `skipped` includes a reason when the lead is absent or ineligible. These limits exclude the prompt instructions, message framing and quote verification. A changed source version or failed read still raises an error.
+
+The first displayed block anchors the read. The server tries to restore likely clipped previews and look for replies. When the first passage is a complete single line, a shared code or name may also trigger a project lookup. This heuristic can miss an alias or pick an unrelated namesake. The prompt does not decide whether the additional context answers the question. Check each claim against its source, including the identity, project and date. Use `follow_clues: "true"` to choose your own next read. Both modes require omitting `as_of_iso`. The lower-level `memory_recall` tool still accepts a boolean only.
+
 ### Read around a paragraph
 
 A discussion can mention a problem and a proposed solution before recording the actual decision. If a key detail is missing, choose the most relevant native paragraph and call `memory_expand` once with `read_around` alone. For example, to look for replies to the first supporting paragraph in a grouped hit, build the tool arguments as follows.
@@ -191,9 +203,15 @@ Use either option independently. Omit `restore_chunk_ids` for complete excerpts.
 | `chunks`   | Immediate context in document order. The signed offset counts physical siblings, including selected paragraphs.                                                                                                                   |
 | `mentions` | Present only with `trace`. Separate literal matches on this or another page, each with its own page, version, trust tier, dates and validity. Their order does not imply adjacency or chronology.                                 |
 
-The three lists share one result budget. Restorations get first use of it, followed by the immediate sibling on each side. The reader then tries up to two whole mentions with additional question words, the remaining neighboring paragraphs, and finally other mentions. Each block appears at most once. A mention may come from a separate section. Use the returned paragraph’s own `expand` to check its quote. If a restoration does not fit, use the original pinned selector with ordinary pagination.
+The three lists share one result budget. Restorations get first use of it, followed by the immediate sibling on each side. The reader then tries up to two whole mentions with additional question or anchor words, the remaining neighboring paragraphs, and finally other mentions. Each block appears at most once. A mention may come from a separate section. Use the returned paragraph’s own `expand` to check its quote. If a restoration does not fit, use the original pinned selector with ordinary pagination.
 
 Use `trace` with direction `both` or omit direction. The phrase must occur in the chosen anchor in both the original and rendered text. The question is required and only affects ranking. Project, data source, trust and visibility checks match `find_mentions`. Neither option combines with the separate `read_around.find` filter.
+
+#### Avoid rereading complete blocks
+
+In `read_around` or `find_mentions`, add `skip_chunk_ids` alongside `expand` to omit other blocks already seen in full. Use 1 to 64 distinct lowercase `block:<hyphenated UUID>` IDs outside the selection. Skips apply before candidate limits. They cannot select a source, extend the physical window or bypass a warning. The automatic prompt omits only full, unflagged L2 blocks. Summary text may be truncated even without an ellipsis.
+
+When several notes share a name, include a short `anchor_quote` in `read_around.trace` or directly in `find_mentions`. For example, a note saying “Cobalt belongs to batch H62” can help surface a second Cobalt entry that mentions H62 even if the question omits the batch number. Copy continuous text including the name, up to 1,024 UTF-16 units. The quote must occur exactly in both the original and rendered text of the same eligible paragraph. Use the selected anchor for a trace. Additional subject words and identifiers can change the ordering of literal matches only. Verify the returned text before treating it as evidence.
 
 #### Find a repeated name or phrase
 

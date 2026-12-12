@@ -202,6 +202,8 @@ Use the [`answer-from-memory` prompt](docs/MEMORY.md#answer-from-memory) with a 
 
 For conversations and meeting notes, try [grouped citations](docs/MEMORY.md#group-passages-by-page). Set `pin_sources: "grouped"` on the prompt, or run `notion-agent-memory recall "Where did we move the mural?" --grouped --max-tokens 8192 --json`. The group shares a version check and can include more surrounding text. Use [verify_quotes](docs/MEMORY.md#verify-multiple-quotes) in `memory_expand` to check exact phrases from one or more groups in a single call.
 
+For a current question, [ask for one automatic read](docs/MEMORY.md#ask-for-one-automatic-read) with `{"question":"When is the Cobalt inspection?","follow_clues":"auto"}` on the `answer-from-memory` prompt. The prompt can restore a clipped passage, read nearby replies and trace a name within one additional 3,072-byte result. Verify each cited claim before answering.
+
 To [follow clues across notes](docs/MEMORY.md#follow-clues-across-notes), set `follow_clues: true`, `pin_sources: "compact"` and `detail_level: "auto_budget"` on a current `memory_recall` request. The local lookup uses only space left after normal retrieval. Check each new citation before relying on a connection.
 
 ---

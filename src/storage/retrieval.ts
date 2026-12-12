@@ -1,5 +1,5 @@
 import type { DatabaseSync, SQLInputValue, StatementSync, SQLOutputValue } from 'node:sqlite';
-import { mentionScore, mentionTopics } from '../search/mention-rank.js';
+import { mentionScore, mentionTopics, type MentionTopics } from '../search/mention-rank.js';
 import { paragraphMatcher } from '../search/paragraph-match.js';
 import { untrustedEnvelope, type TrustTier } from '../security/memory-trust.js';
 import { formatTimeRange } from '../ai/segments.js';
@@ -272,7 +272,7 @@ export class RetrievalStore {
         if (typeof topics !== 'string' || typeof plain !== 'string' || typeof rendered !== 'string')
           return 0;
         if (topics !== previousTopics) {
-          score = mentionScore(JSON.parse(topics) as string[]);
+          score = mentionScore(JSON.parse(topics) as MentionTopics);
           previousTopics = topics;
         }
         return score(plain, rendered);
@@ -402,10 +402,11 @@ export class RetrievalStore {
     memory: MemoryFilter,
     nearby: string[],
     question?: string,
+    anchorQuote?: string,
   ) {
     const filter = memoryWhere(memory);
-    const topics = mentionTopics(question, phrase);
-    const context = topics.length ? JSON.stringify(topics) : null;
+    const topics = mentionTopics(question, phrase, anchorQuote);
+    const context = Array.isArray(topics) && !topics.length ? null : JSON.stringify(topics);
     const hits = this.stmt(
       `WITH visible AS MATERIALIZED (
          SELECT s.page_id FROM sources s JOIN active_data_sources d USING(data_source_id)

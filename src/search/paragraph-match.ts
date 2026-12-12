@@ -25,3 +25,24 @@ export function paragraphMatcher(value: string) {
   const pattern = paragraphPattern(value);
   return (text: string) => pattern.test(normalize(text));
 }
+
+// A quote may end partway through a word. Match inside the exact occurrence
+// with its real neighboring characters, even if the name also appears elsewhere.
+export function quotedPhrase(value: string, quote: string) {
+  const literal = paragraphPattern(value);
+  const pattern = new RegExp(literal, literal.flags + 'g');
+  const normalized = normalize(quote);
+  return (text: string) => {
+    for (let pos = text.indexOf(quote); pos >= 0; pos = text.indexOf(quote, pos + 1)) {
+      const end = pos + quote.length;
+      const left = normalize(text.slice(Math.max(0, pos - 2), pos));
+      const right = normalize(text.slice(end, end + 2));
+      const context = left + normalized + right;
+      if (normalize(context) !== context) continue;
+      pattern.lastIndex = left.length;
+      if (pattern.test(context) && pattern.lastIndex <= left.length + normalized.length)
+        return true;
+    }
+    return false;
+  };
+}

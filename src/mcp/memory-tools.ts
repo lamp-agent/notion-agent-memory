@@ -113,12 +113,12 @@ const expandInput = z
     find_mentions: mentionOptions
       .exactOptional()
       .describe(
-        'Use alone to look up an exact name or phrase from a pinned paragraph across the same scope, data source and trust tier. Prioritizes a nearby repeat and a match on a different page when they fit. Add context_query to rank namesakes by the question. source_version belongs to the input. Check each match with its own expand. An empty result is inconclusive.',
+        'Use alone to look up an exact name or phrase from a pinned paragraph across the same scope, data source and trust tier. Prioritizes a nearby repeat and a match on a different page when they fit. Add context_query to rank namesakes by the question or anchor_quote to use verified wording. skip_chunk_ids excludes other already displayed blocks. source_version belongs to the input. Check each match with its own expand. An empty result is inconclusive.',
       ),
     read_around: aroundOptions
       .exactOptional()
       .describe(
-        'Use alone with pinned native paragraphs from one page. Read four positions per side in chunks. To complete clipped previews, list selected IDs in restore_chunk_ids. To also check matching notes within the project, add trace with find and context_query. Read restored and mentions separately. Alternatively use find alone to match up to 32 positions per side. Each returned passage has its own expand.',
+        'Use alone with pinned native paragraphs from one page. Read four positions per side in chunks. To complete clipped previews, list selected IDs in restore_chunk_ids. To also check matching notes within the project, add trace with find and context_query. Add an optional anchor_quote inside trace to rank by visible text. Use skip_chunk_ids alongside expand to omit other already displayed blocks. Read restored and mentions separately. Alternatively use find alone to match up to 32 positions per side. Each returned passage has its own expand.',
       ),
     verify_quotes: quoteGroups
       .exactOptional()
