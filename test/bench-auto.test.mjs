@@ -3,7 +3,7 @@ import test from 'node:test';
 import { MemoryRanking } from '../dist/search/memory-ranking.js';
 import { planLinks, planRead } from '../dist/service/auto-read.js';
 import { MemoryExpansion } from '../dist/service/memory-expansion.js';
-import { compareAuto } from '../scripts/bench-auto.mjs';
+import { checkSources, compareAuto } from '../scripts/bench-auto.mjs';
 import { options, sha } from '../scripts/evidence-utils.mjs';
 
 const question = 'Cobalt paper';
@@ -353,4 +353,19 @@ test('linked rejects a mismatched plan, repeated source, altered date, original 
     body.passages[0].text += '岸'.repeat(1024);
   };
   await assert.rejects(run, /Read exceeds budget/);
+});
+
+test('only the preferred page can move to the second slot during linked benchmarking', () => {
+  const hits = [['a'], ['b'], ['c'], ['d', 'e']].map((chunk_ids) => ({
+    expand: { chunk_ids, expected_version: hash(chunk_ids) },
+  }));
+  const [a, b, c, d] = hits.map((h) => h.expand);
+  const check = (...sources) => checkSources(hits, question, { sources, question }, d);
+  check(a, d, b, c);
+  check(a, b, c);
+  assert.throws(() => check(a, d, c, b));
+  assert.throws(() => check(a, b, d, c));
+  assert.throws(() => check(a, d, d));
+  assert.throws(() => check(a, { ...d, chunk_ids: ['d'] }, b, c));
+  assert.throws(() => check(b, d, c));
 });

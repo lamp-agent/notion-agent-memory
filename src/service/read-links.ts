@@ -77,9 +77,15 @@ export function readLinks(
     if (prior) return prior;
     if (!compatible(row) || oversized(row)) return;
     const text = protectParagraph(row);
-    if (!text) return;
+    if (!text || !row.original) return;
     rows.set(row.chunk_id, { row, text });
-    const node: LinkNode = { id: row.chunk_id, page: row.page_id, text: row.text, neighbors: [] };
+    // Keep rendered citations intact, but never use Markdown link destinations as note text.
+    const node: LinkNode = {
+      id: row.chunk_id,
+      page: row.page_id,
+      text: row.original,
+      neighbors: [],
+    };
     nodes.set(row.chunk_id, node);
     return node;
   }

@@ -363,3 +363,23 @@ test('a name introduced in the answer leads beyond the pinned pages in at most t
   assert.ok(requests.every((r) => r.limit === 49));
   assert.match(requests[1].args.query, /marigold/iu);
 });
+
+test('a Markdown destination alone cannot link unrelated paragraphs', async (t) => {
+  const { ids, pin, read, edit } = fixture(
+    t,
+    ['Exhibition arrangements'],
+    ['Bayglass opens at noon.'],
+  );
+  edit(0, ({ blocks }) => {
+    blocks[0].markdown_fragment = '[Exhibition arrangements](https://example.org/Bayglass)';
+  });
+  const sources = [await pin([ids[0][0]])];
+  const first = await read(sources, { question: 'When is the exhibition?' });
+  assert.deepEqual(first.passages, []);
+  edit(0, ({ blocks }) => {
+    blocks[0].plain_text = 'Bayglass exhibition arrangements';
+    blocks[0].markdown_fragment = '[Bayglass exhibition arrangements](https://example.org/gallery)';
+  });
+  const next = await read([await pin([ids[0][0]])], { question: 'When is the exhibition?' });
+  assert.deepEqual(keys(next), [ids[1][0]]);
+});

@@ -158,14 +158,20 @@ async function audit(reader, positions, plan, body) {
   return result;
 }
 
-function checkSources(hits, query, links) {
+export function checkSources(hits, query, links, secondary) {
   assert.equal(links.question, query.trim());
+  // The automatic reader's alternate page can be promoted into slot two.
+  // All other sources must retain their relative recall order.
+  assert.deepEqual(links.sources[0], hits[0].expand);
   let prior = -1;
-  for (const source of links.sources) {
+  for (const [slot, source] of links.sources.entries()) {
     const index = hits.findIndex((h) => h.expand.chunk_ids[0] === source.chunk_ids[0]);
     assert.ok(index > prior, 'Unseen or reordered linked source');
     assert.deepEqual(source, hits[index].expand, 'Incomplete linked source');
-    prior = index;
+    if (secondary && source.chunk_ids[0] === secondary.chunk_ids[0]) {
+      assert.equal(slot, 1, 'Unexpected preferred page position');
+      assert.deepEqual(source, secondary);
+    } else prior = index;
   }
   const selected = new Set(links.sources.flatMap((pin) => pin.chunk_ids));
   for (const id of links.restore_chunk_ids ?? []) assert.ok(selected.has(id));
@@ -201,7 +207,7 @@ async function collect({ engine, positions }, query, linked) {
   const primary = await read(reader, plan && { read_around: lead });
   const auto = secondary ? await read(reader, plan) : primary;
   comparePrimary(primary, auto);
-  if (linkPlan) checkSources(copy.hits, query, linkPlan.read_links);
+  if (linkPlan) checkSources(copy.hits, query, linkPlan.read_links, secondary);
   const linkRead = linked && (await read(reader, linkPlan));
   await verifyPins(engine, copy);
   const supplied = await audit(reader, positions, plan, auto.body);
