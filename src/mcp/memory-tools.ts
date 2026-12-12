@@ -118,7 +118,7 @@ const expandInput = z
     read_around: aroundOptions
       .exactOptional()
       .describe(
-        'Use alone with pinned native paragraphs from one page. Read four positions per side in chunks. To complete clipped previews, list selected IDs in restore_chunk_ids. To also check matching notes within the project, add trace with find and context_query. Add an optional anchor_quote inside trace to rank by visible text. Use skip_chunk_ids alongside expand to omit other already displayed blocks. Read restored and mentions separately. Alternatively use find alone to match up to 32 positions per side. Each returned passage has its own expand.',
+        'Use alone with pinned native paragraphs from one page. Read four positions per side in chunks. To complete clipped previews, list selected IDs in restore_chunk_ids. To also check matching notes within the project, add trace with find and context_query. Add an optional anchor_quote inside trace to rank by visible text. To take the phrase from a different selected block, also pass trace.from_chunk_id with its exact anchor_quote. This keeps the original neighbor offsets. Use skip_chunk_ids alongside expand to omit other already displayed blocks. Read restored and mentions separately. Alternatively use find alone to match up to 32 positions per side. Each returned passage has its own expand.',
       ),
     verify_quotes: quoteGroups
       .exactOptional()

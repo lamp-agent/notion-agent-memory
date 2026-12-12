@@ -206,7 +206,7 @@ notion-agent-memory doctor
 
 查会议记录或多人对话时，可在 `answer-from-memory` 提示词里传 `pin_sources: "grouped"`，或运行 `notion-agent-memory recall "下雨后把壁画搬到哪儿了？" --grouped --max-tokens 8192 --json`。[同页合并引用](docs/MEMORY.md#group-passages-by-page)可以给上下文留出更多空间。需要追查代号或昵称时，再加 `--follow-clues`，或在 MCP 提示词中传 `follow_clues: "true"`。例如，一条发言敲定开场用 Q72，上一条才解释 Q72 是玻璃琴。即使提问只说“开场用什么乐器”，也有机会同时找到这两句话。要核对多处原话，可将各组完整的 `.expand` 和对应段落的 ID、原文放入 [`verify_quotes`](docs/MEMORY.md#verify-multiple-quotes)，一次调用 `memory_expand` 即可逐条核验。
 
-想让智能体自动补读一次，可以向 MCP 提示词 `answer-from-memory` 传入 `{"question":"青松项目的验收改到哪天？","follow_clues":"auto"}`。它会先按页召回，再从首段出发，尝试补全被截断的文字、查看相邻回复，必要时用问题和首段共有的编号或名称查找其他页面。补读结果最多 3,072 字节。第四条消息说明本次读到了什么或为何跳过。同名记录可能属于不同事项，仍需[核对每条引文](docs/MEMORY.md#ask-for-one-automatic-read)。此选项只适用于当前记忆。
+想让智能体自动补读一次，可以向 MCP 提示词 `answer-from-memory` 传入 `{"question":"青松项目的验收改到哪天？","follow_clues":"auto"}`。它会先按页召回，再从首段出发，尝试补全被截断的文字、查看相邻回复，还会尝试追踪同组段落里新出现的代号或明确改用的名称。例如问题只问展板怎么领取，回复里说“这批展板的代号是银杏”，就能用“银杏”去查另一页的领取记录。补读结果最多 3,072 字节。第四条消息说明本次读到了什么或为何跳过。同名记录可能属于不同事项，仍需[核对每条引文](docs/MEMORY.md#ask-for-one-automatic-read)。此选项只适用于当前记忆。
 
 如果已经找到讨论方案的段落，却缺少最后拍板的那句话，可让智能体调用一次 `memory_expand` [补读上下文](docs/MEMORY.md#read-around-a-paragraph)。传入 `read_around: { expand: hit.expand, direction: "after" }`，保留完整版本和筛选条件。它只读同一层级相邻的原文，最多向后四段，默认返回上限为 3,072 字节。每段都有可单独核对的引用。页面有改动时需重新召回，找不到决定时仍应明确说明。
 

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { aliasCue } from '../search/alias-cues.js';
 import { subjectTerms, withoutLabel } from '../search/context-terms.js';
 import { paragraphMatcher, paragraphPattern } from '../search/paragraph-match.js';
 import { untrustedEnvelope } from '../security/memory-trust.js';
@@ -133,16 +134,26 @@ export function planRead(question: string, result: unknown): AroundRequest | und
   const { expand } = lead;
   const skip = exclude(parsed.data, expand);
   const restore = group.filter((p) => p.view?.clipped).map((p) => p.id);
-  const { text, clipped } = first.view;
-  const find =
-    first.full &&
-    !clipped &&
-    text.length <= 1024 &&
-    !/^…|…$/u.test(text.trim()) &&
-    // Formatting and escaped link targets need not occur in plain_text.
-    // Keep the adjacent reply instead of guessing a verbatim quote.
-    !/[\r\n\\`*_\[\]<>~$]/u.test(text)
-      ? sharedName(question, text)
+  const sources = group.flatMap(({ id, full, view }) => {
+    if (!view || !full || view.clipped) return [];
+    const { text } = view;
+    // The original and rendered form of a formatted note can differ.
+    if (text.length > 1024 || /^…|…$/u.test(text.trim()) || /[\r\n\\`*_\[\]<>~$]/u.test(text))
+      return [];
+    return [{ id, text }];
+  });
+  const primary = sources.find((p) => p.id === first.id);
+  const shared = primary && sharedName(question, primary.text);
+  const alias = shared && /\d/u.test(shared) ? undefined : aliasCue(question, sources, first.id);
+  const trace = alias
+    ? {
+        find: alias.find,
+        context_query: question,
+        anchor_quote: alias.anchor_quote,
+        ...(alias.id !== first.id ? { from_chunk_id: alias.id } : {}),
+      }
+    : shared && primary
+      ? { find: shared, context_query: question, anchor_quote: primary.text }
       : undefined;
   const choice = aroundRequest.safeParse({
     read_around: {
@@ -152,7 +163,7 @@ export function planRead(question: string, result: unknown): AroundRequest | und
       max_bytes: 3072,
       ...(skip.length ? { skip_chunk_ids: skip } : {}),
       ...(restore.length ? { restore_chunk_ids: restore } : {}),
-      ...(find ? { trace: { find, context_query: question, anchor_quote: text } } : {}),
+      ...(trace ? { trace } : {}),
     },
   });
   return choice.success ? choice.data : undefined;

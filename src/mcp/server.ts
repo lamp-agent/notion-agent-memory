@@ -84,6 +84,7 @@ async function supplement(memory: MemoryTools, question: string, evidence: unkno
     if (
       out?.source_version !== expand.expected_version ||
       out.anchor_chunk_id !== anchor_chunk_id ||
+      out.trace_from_chunk_id !== request.read_around.trace?.from_chunk_id ||
       !Array.isArray(out.chunks) ||
       typeof out.limited !== 'boolean'
     )

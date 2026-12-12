@@ -40,12 +40,21 @@ export const aroundOptions = z
     skip_chunk_ids: skipBlocks,
     trace: z
       .strictObject({
-        find: findPhrase.describe('Copy a literal name or phrase from the chosen anchor.'),
+        find: findPhrase.describe('Copy a literal name or phrase from the trace source.'),
+        from_chunk_id: chunkId
+          .exactOptional()
+          .describe(
+            'Source of find in expand.chunk_ids. Defaults to anchor_chunk_id. If specified, include an exact anchor_quote from this paragraph. The neighboring chunks stay centered on anchor_chunk_id.',
+          ),
         anchor_quote: anchorQuote,
         context_query: mentionQuestion.describe(
           'The original question, used only to rank matching paragraphs.',
         ),
       })
+      .refine(
+        (x) => x.from_chunk_id === undefined || x.anchor_quote !== undefined,
+        'Include anchor_quote when specifying from_chunk_id.',
+      )
       .exactOptional()
       .describe(
         'Optional project lookup in the same byte budget. Use only with both directions and without the separate find option. Read mentions separately from the neighboring chunks.',
@@ -57,6 +66,11 @@ export const aroundOptions = z
   .refine(
     (x) => x.anchor_chunk_id === undefined || x.expand.chunk_ids.includes(x.anchor_chunk_id),
     'Choose an anchor from the original selection.',
+  )
+  .refine(
+    (x) =>
+      x.trace?.from_chunk_id === undefined || x.expand.chunk_ids.includes(x.trace.from_chunk_id),
+    'Choose the trace source from the original selection.',
   )
   .refine(
     (x) =>
@@ -97,17 +111,18 @@ export function readAround(
     throw new ParagraphUnavailable('Choose pinned native paragraphs from one page');
   const page = anchor.page_id;
   const matches = find === undefined ? undefined : paragraphMatcher(find);
+  const fromId = trace?.from_chunk_id ?? anchor_chunk_id;
   const pool = trace
     ? mentionPool(
         store,
         { expand, ...trace, ...(skip_chunk_ids ? { skip_chunk_ids } : {}) },
         selected,
         filter,
-        anchor_chunk_id,
+        fromId,
       )
     : undefined;
   const rows =
-    pool?.neighborhood ??
+    (fromId === anchor_chunk_id ? pool?.neighborhood : undefined) ??
     store.retrieval.paragraphWindow(
       page,
       anchor.block_id,
@@ -130,6 +145,7 @@ export function readAround(
   const metadata = {
     page_id: page,
     anchor_chunk_id,
+    ...(trace?.from_chunk_id !== undefined ? { trace_from_chunk_id: trace.from_chunk_id } : {}),
     source_version: selected.version,
     ...editionTime(anchor.page_edited, expand.as_of_iso, new Map(selected.occurrences).get(page)),
     trust_tier: anchor.trust_tier,
