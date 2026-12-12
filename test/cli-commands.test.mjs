@@ -250,6 +250,9 @@ test('disabled writes and invalid options fail cleanly before any remote mutatio
     [['remember', 'Retain my preference'], /KB_ENABLE_WRITES=true/],
     [['sync', '--mode', 'purge'], /mode/i],
     [['recall', 'query', '--limit', '0'], /limit|integer/i],
+    [['recall', 'query', '--follow-clues', '--detail', 'l2'], /--follow-clues.*auto_budget/],
+    [['recall', 'query', '--follow-clues', '--history'], /--follow-clues.*--history/],
+    [['recall', 'query', '--follow-clues', '--as-of', '2025-02-01'], /--follow-clues.*--as-of/],
   ]) {
     await assert.rejects(f.run(...args), (error) => {
       assert.ok(error.code > 0);
@@ -274,6 +277,9 @@ test('supplementary answers keep the same block anchor through the CLI, MCP and 
   const { stdout } = await f.run(...args);
   assert.match(stdout, /Room 704/);
   assert.ok(stdout.includes(anchor));
+  const compact = await f.run(...args, '--compact');
+  assert.ok(compact.stdout.includes(anchor));
+  assert.doesNotMatch(compact.stdout, /undefined/);
   const json = await f.json(...args);
   const app = await f.launch({ models: false, writes: false, toolset: 'memory' });
   const result = await app.call('memory_recall', {
@@ -292,4 +298,60 @@ test('supplementary answers keep the same block anchor through the CLI, MCP and 
     chunk_ids: [item.chunk_id],
   });
   assert.match(JSON.stringify(full), /Room 704/);
+});
+
+test('CLI and MCP follow local clues only on request and return the same related citation', async (t) => {
+  const f = await fixture(t, false);
+  const add = (title, text) =>
+    f.append(f.page(title), { type: 'paragraph', paragraph: { rich_text: rich(text) } });
+  add('Estimate', 'The signed contract courier works with Birch River Logistics.');
+  add('Workshop', 'The framed artwork goes to the Ivory Lantern workshop.');
+  const dock = add('Directions', 'Birch River Logistics drops off at Ivory Lantern, Dock 17.');
+  await f.json('sync', '--mode', 'full');
+  const query =
+    'Which courier handles the signed contract, and where should the framed artwork be delivered?';
+  const args = ['recall', query, '--scope', 'project', '--max-tokens', '8192'];
+  const direct = await f.json(...args, '--compact', '--detail', 'auto_budget');
+  assert.equal(direct.hits.length, 2);
+  assert.ok(direct.hits.every((h) => h.expand.expected_version));
+  assert.doesNotMatch(JSON.stringify(direct), /Dock 17/);
+
+  const result = await f.json(...args, '--follow-clues');
+  const related = result.hits.find((h) => h.matched_via === 'related');
+  assert.ok(related);
+  assert.deepEqual(related.expand.chunk_ids, ['block:' + dock.id]);
+  assert.equal(related.expand.scope, 'project');
+  assert.equal(result.tokens_used, Buffer.byteLength(JSON.stringify(result)));
+  assert.ok(result.tokens_used <= 8192);
+  const { stdout } = await f.run(...args, '--follow-clues');
+  assert.match(stdout, /related/);
+  assert.match(stdout, /Dock 17/);
+  assert.ok(stdout.includes('#' + dock.id.replaceAll('-', '')));
+  assert.doesNotMatch(stdout, /undefined|NaN/);
+
+  const app = await f.launch({ models: false, writes: false, toolset: 'memory' });
+  const recall = (overrides) =>
+    app.call('memory_recall', {
+      query,
+      scope: 'project',
+      max_tokens: 8192,
+      pin_sources: 'compact',
+      detail_level: 'auto_budget',
+      reinforce: false,
+      ...overrides,
+    });
+  const original = await recall();
+  assert.doesNotMatch(JSON.stringify(original), /Dock 17/);
+  assert.deepEqual(await recall({ follow_clues: false }), original);
+  const extended = await recall({ follow_clues: true });
+  assert.deepEqual(
+    extended.hits.find((h) => h.matched_via === 'related'),
+    related,
+  );
+  const expanded = await app.call('memory_expand', { ...related.expand, verify_quote: 'Dock 17' });
+  assert.equal(expanded.quote_check.status, 'found');
+  await assert.rejects(recall({ follow_clues: 'true' }), /follow_clues|boolean/);
+  await assert.rejects(recall({ follow_clues: true, pin_sources: true }), /follow_clues/);
+  await assert.rejects(recall({ follow_clues: true, include_history: true }), /follow_clues/);
+  assert.equal(f.calls.writes.length, 0);
 });

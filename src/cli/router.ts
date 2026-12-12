@@ -58,7 +58,11 @@ Clients: claude-code, codex, cursor, windsurf, claude-desktop, antigravity, open
   [--importance <0..1>] [--operation-id <uuid>] [--env-file <path>] [--json]`,
   recall: `<query> [--scope <name> | --auto-scope] [--as-of <iso>]
   [--detail l0|l1|l2|auto_budget] [--limit <n>] [--max-tokens <n>] [--history]
-  [--env-file <path>] [--json]`,
+  [--compact] [--follow-clues] [--env-file <path>] [--json]
+
+  --compact       Keep versioned source selectors in a shorter response
+  --follow-clues  Look for related evidence in the remaining budget. Implies
+                  --compact --detail auto_budget. Excludes --as-of and --history.`,
 };
 
 function commandHelp(command: string) {

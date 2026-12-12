@@ -12,6 +12,7 @@ import { NotionApiClient } from '../notion/api-client.js';
 import { EmbeddingIndex } from '../search/embedding-index.js';
 import { HybridSearch } from '../search/hybrid-search.js';
 import { MemoryRanking, loadMemoryRankingConfig } from '../search/memory-ranking.js';
+import type { EvidenceSelection } from '../service/evidence.js';
 import { KnowledgeService } from '../service/knowledge-service.js';
 import { MemoryLifecycle, type RememberInput } from '../service/memory-lifecycle.js';
 import { SqliteStore } from '../storage/sqlite-store.js';
@@ -56,6 +57,22 @@ function singleText(args: string[], command: string, label: string) {
   if (args.length !== 1 || !args[0]?.trim())
     throw new Error(`Usage: notion-agent-memory ${command} "<${label}>" [options]`);
   return args[0];
+}
+
+function citationUrl(hit: {
+  url?: string;
+  page_id: string;
+  block_id?: string | null;
+  expand?: EvidenceSelection;
+}) {
+  if (hit.url) return hit.url;
+  const chunk = hit.expand?.chunk_ids?.[0];
+  const block = hit.block_id ?? (chunk?.startsWith('block:') ? chunk.slice(6) : undefined);
+  return (
+    'https://www.notion.so/' +
+    hit.page_id.replaceAll('-', '') +
+    (block ? '#' + block.replaceAll('-', '') : '')
+  );
 }
 
 function settings(envFile: string | undefined, options: Options) {
@@ -375,13 +392,19 @@ export async function runCommand(
       limit: stringFlag,
       'max-tokens': stringFlag,
       history: boolFlag,
+      compact: boolFlag,
+      'follow-clues': boolFlag,
     },
   });
   const query = singleText(positionals, command, 'query');
-  const detail = choice('detail', values.detail, detailNames);
+  const clues = values['follow-clues'];
+  const detail =
+    choice('detail', values.detail, detailNames) ?? (clues ? 'auto_budget' : undefined);
   const limit = integer('limit', values.limit, 100);
   const budget = integer('max-tokens', values['max-tokens'], 32768);
   const at = values['as-of'];
+  if (clues && (values.history || at !== undefined || detail !== 'auto_budget'))
+    throw new Error('--follow-clues needs --detail auto_budget without --history or --as-of.');
   if (
     at !== undefined &&
     !z.union([z.iso.date(), z.iso.datetime({ offset: true })]).safeParse(at).success
@@ -403,6 +426,8 @@ export async function runCommand(
         include_compact_scores: !values.json,
         ...(scope === undefined ? {} : { scope }),
         ...(at ? { as_of_iso: at } : {}),
+        ...(values.compact || clues ? { pin_sources: 'compact' as const } : {}),
+        ...(clues ? { follow_clues: true } : {}),
         ...(detail ? { detail_level: detail } : {}),
         ...(limit ? { limit } : {}),
         ...(budget ? { max_tokens: budget } : {}),
@@ -416,26 +441,19 @@ export async function runCommand(
     return result.omitted_hits ? 'No hits fit the token budget.' : 'No matching memories.';
   return result.hits
     .map((hit, index) => {
-      const url =
-        'url' in hit
-          ? hit.url
-          : 'https://www.notion.so/' +
-            hit.page_id.replaceAll('-', '') +
-            (hit.block_id ? '#' + hit.block_id.replaceAll('-', '') : '');
+      const score = hit.memory_score === undefined ? '' : ' · score ' + hit.memory_score.toFixed(3);
       return [
-        `${index + 1}. ${'title' in hit ? hit.title : hit.page_id} · score ${hit.memory_score!.toFixed(3)} · ${hit.matched_via}`,
+        `${index + 1}. ${'title' in hit ? hit.title : hit.page_id}${score} · ${hit.matched_via ?? 'retrieval'}`,
         hit.excerpt,
-        url,
+        citationUrl(hit),
         ...(hit.supporting_passages ?? []).flatMap((p) => [
+          ...(clues && p.matched_via ? [p.matched_via] : []),
           p.excerpt,
-          'https://www.notion.so/' +
-            p.page_id.replaceAll('-', '') +
-            '#' +
-            p.block_id.replaceAll('-', ''),
-          ...p.warnings,
+          citationUrl(p),
+          ...(p.warnings ?? []),
         ]),
         ...('additional_citations' in hit ? hit.additional_citations.map((c) => c.url) : []),
-        ...hit.warnings,
+        ...(hit.warnings ?? []),
       ].join('\n');
     })
     .join('\n\n');

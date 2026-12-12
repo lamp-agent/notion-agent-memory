@@ -70,6 +70,12 @@ export const recallInput = z.strictObject({
     .describe(
       'Use true for versioned expand arguments. "compact" keeps these arguments in the brief view even without a budget, omitting titles, separate URLs, ranking details, duplicate source IDs, empty warnings and the default retrieval label.',
     ),
+  follow_clues: z
+    .boolean()
+    .exactOptional()
+    .describe(
+      'Use spare budget to look for related passages in the local index. Off by default. Requires pin_sources "compact" and detail_level "auto_budget" without history, as_of_iso or modality. Check related passages before relying on them.',
+    ),
   include_history: z.boolean().exactOptional(),
   reinforce: z.boolean().exactOptional(),
   context_query: contextQuery,

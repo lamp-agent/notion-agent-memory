@@ -177,6 +177,9 @@ notion-agent-memory remember "结算服务已切换到 Stripe v2 Webhook" --scop
 notion-agent-memory recall "数据库选型" --auto-scope
 notion-agent-memory recall "数据库选型" --auto-scope --as-of 2025-06-01T00:00:00Z
 
+# 用已显示的原文查找其他页面里的关联线索
+notion-agent-memory recall "合同由哪家快递寄送，展品要交到哪儿？" --auto-scope --follow-clues --max-tokens 8192 --json
+
 # 查看记忆分层统计与系统体检
 notion-agent-memory status
 notion-agent-memory doctor
@@ -200,6 +203,8 @@ notion-agent-memory doctor
 调用 MCP 提示词 [`answer-from-memory`](docs/MEMORY.md#answer-from-memory) 时传入问题 `question`，可用 `scope` 限定项目，用 `as_of_iso` 按历史时点筛选有效记录。遇到“昨天”或“上周”这类相对时间，可用带时区的 `asked_at` 指明提问时间。页面明确填写了 `Occurred At` 时，提示词会附上原始起始日期 `source_occurred_at`。同一页面后续改写的内容无法还原成当时的原文。提示词使用紧凑格式返回证据，引导智能体逐项核对原文。有效来源仍有分歧时，双方都要引用。证据不全时，只回答有依据的部分，并说明还有哪些信息无法确认。
 
 客户端不支持提示词时，直接调用 `memory_recall`，将问题放入 `query`，设置 `pin_sources: "compact"` 和 `reinforce: false`。将所选段落的 `.expand` 原样传给 `memory_expand` 即可核对原文，无需解析 ID。
+
+当答案分散在多篇笔记中时，可在当前时点的 `memory_recall` 请求中同时设置 `follow_clues: true`、`pin_sources: "compact"` 和 `detail_level: "auto_budget"`。[跨页查找线索](docs/MEMORY.md#follow-clues-across-notes)默认关闭。它只在本地利用剩余预算补充原文，保留原有结果。标有 `related` 的段落可能只是同名，引用前请核实上下文。
 
 `memory_recall` 可返回 L0 摘要、L1 概览（默认）或 L2 原文。`auto_budget` 在 UTF-8 字节预算内混合使用这三档。`pin_sources` 默认为 `false`，不固定版本。设为 `true` 会保留原有字段，并为每段证据附上版本校验参数。`"compact"` 同样校验版本，精简了元数据，给正文留出更多空间。
 

@@ -102,6 +102,21 @@ node -p 'require("./locomo-compact.json").summary'
 
 The scorer uses the block IDs already present in each selector. It measures the original serialized response, including the selectors, and never expands a passage for credit. The request hash includes the format. A compact preview can locate a source without showing its full text. On MobileMem, compare `sessionAll`, `locatedAll`, `fullAll` and `allTurnsFull` to separate these outcomes. On LoCoMo, `fullAll` already requires every marked turn. Compare per-question gains and losses even when the total stays the same.
 
+## Compare compact recall with and without clue following
+
+Run either comparison with the same pinned local files and licenses described above.
+
+```sh
+npm run --silent bench:clues -- locomo /path/to/locomo10.json /path/to/LICENSE.txt > clue-locomo.json
+npm run --silent bench:clues -- mobilemem /path/to/mobilemem_data.json > clue-mobile.json
+node -p 'require("./clue-locomo.json").delta.locomo'
+node -p 'require("./clue-mobile.json").delta.temporal'
+```
+
+Each arm rebuilds the same in-memory indexes. Both request compact pins, automatic disclosure, at most ten pages and 8,192 bytes, with reinforcement disabled. Only the second arm asks for `follow_clues: true`. The `before` and `after` reports retain the original scoring rules and groups. Inspect the MobileMem cutoff and retrospective tracks separately. The latter includes later history. Timing uses a fixed arm order and can reflect cache warming.
+
+The comparison rejects changed prior passages, reordered pages, more than two supplements per page or incomplete additions. It verifies every returned selector by reopening it after scoring the second preview. Expanded text earns no credit. Each `after` row lists added positions and how they were found. In `delta`, `addedPassages` counts new excerpts across requests, `addedMarkedTurns` counts those at annotated positions and `addedFullAll` counts newly complete questions. A complete question can require multiple additions. The annotations may omit other useful passages. These counts alone cannot measure answer accuracy or the relevance of every addition.
+
 ## Check answers and exact quotations
 
 The answer diagnostic uses 25 synthetic pages and 15 questions with 28 fields. The cases include changed decisions, different projects, insufficient evidence, external material and contradictory records. This is a small functional check. It does not estimate general question-answering accuracy.

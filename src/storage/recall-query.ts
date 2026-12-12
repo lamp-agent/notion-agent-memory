@@ -11,8 +11,12 @@ const filler = new Set(
   怎么 如何 为什么 请问 请 问 的是 是什么`.split(/\s+/),
 );
 
+export function isSubject(term: string) {
+  return !filler.has(term.replaceAll('’', "'"));
+}
+
 // Keep inflections conservative. Do not stem identifiers, numbers or short tokens.
-function alternate(term: string) {
+export function alternate(term: string) {
   if (!/^[a-z]{4,}$/.test(term) || /(?:us|is|ss|news)$/.test(term)) return;
   if (term.endsWith('ies')) return term.slice(0, -3) + 'y';
   if (/(?:ch|sh|ss|x|z)es$/.test(term)) return term.slice(0, -2);
@@ -23,7 +27,7 @@ function alternate(term: string) {
 
 export function recallQuery(query: string) {
   const tokens = tokenize(query);
-  const subjects = new Set(tokens.filter((t) => !filler.has(t.replaceAll('’', "'"))));
+  const subjects = new Set(tokens.filter(isSubject));
   if (tokens.length < 2 || tokens.length > 64 || !subjects.size || literalIdentifier(query.trim()))
     return { terms: tokens, expression: matchExpression(query) };
   const terms = new Set(subjects);

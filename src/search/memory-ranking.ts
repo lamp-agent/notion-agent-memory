@@ -1,8 +1,9 @@
 import type { SourcePins } from '../service/evidence.js';
+import { appendClues } from '../service/clue-disclosure.js';
 import { selectPassages } from './passage-selection.js';
 import { orderSupport } from './support-order.js';
 import { compoundEvidence, type ReadingPlan } from './compound-evidence.js';
-import { MEMORY_TIERS, type MemoryTier, type Modality } from '../domain/types.js';
+import { MEMORY_TIERS, MemoryInputError, type MemoryTier, type Modality } from '../domain/types.js';
 import { memoryActivation } from './memory-activation.js';
 import type { BootstrapRow, MemoryFilter, MemoryRecord } from '../storage/memory-store.js';
 import type { RetrievalInput, SearchHit } from '../storage/retrieval.js';
@@ -27,6 +28,8 @@ export interface RecallInput<Pins extends SourcePins = boolean> {
   /** Include source-bound memory_expand arguments for each displayed passage. */
   pin_sources?: Pins;
   include_source_time?: boolean;
+  /** Use unused compact budget for one local lookup from displayed evidence. */
+  follow_clues?: boolean;
   reinforce?: boolean;
   /** Preserve ranking scores in compact output for CLI displays. */
   include_compact_scores?: boolean;
@@ -139,6 +142,19 @@ export class MemoryRanking {
   /** The provider lookup may await network I/O. Hydrate, rank, and disclose its
    * candidates only when the caller opens the final visibility snapshot. */
   private async prepareRecall(input: AnyRecallInput) {
+    if (
+      (input.follow_clues !== undefined && typeof input.follow_clues !== 'boolean') ||
+      (input.follow_clues &&
+        (input.pin_sources !== 'compact' ||
+          input.detail_level !== 'auto_budget' ||
+          input.include_history ||
+          input.include_superseded ||
+          input.as_of_iso !== undefined ||
+          input.modality))
+    )
+      throw new MemoryInputError(
+        'follow_clues requires compact pins and auto_budget without history, as_of_iso or modality',
+      );
     const query = input.query.trim();
     if (!query) throw new Error('Memory recall requires a query');
     const limit = bounded(input.limit ?? 10, 100);
@@ -177,6 +193,9 @@ export class MemoryRanking {
       );
       const result = packRecall(ranked, this.store.disclosure, input, fire);
       const delivered = new Set(result.hits.map((h) => h.page_id));
+      // A derived lookup must not affect future activation or fire another alert.
+      if (input.follow_clues && !standardReply(result) && !result.omitted_hits)
+        appendClues(result, ranked, this.store, { ...search, memory: verified }, input, limit);
       return { result, access: ranked.hits.filter((h) => delivered.has(h.page_id)) };
     };
   }

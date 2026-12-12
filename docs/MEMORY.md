@@ -87,6 +87,32 @@ For a personal lookup such as “How many visits did I make?”, compact automat
 
 Both pinned formats include `expected_version`, applicable filters and either `page_id` or `chunk_ids` inside `.expand`. Agents can copy it directly without parsing IDs. Compact passages omit the separate `chunk_id` and omit `block_id` when `expand.chunk_ids[0] === 'block:' + block_id`.
 
+### Follow clues across notes
+
+A question can mention the courier and the artwork without naming the depot. Two notes might mention a carrier and a workshop. A third note giving directions to the depot could use only the carrier and workshop names. Ask for `follow_clues` to check for that connection.
+
+```json
+{
+  "query": "Which courier handles the signed contract, and where should the framed artwork be delivered?",
+  "scope": "exhibits",
+  "detail_level": "auto_budget",
+  "pin_sources": "compact",
+  "follow_clues": true,
+  "max_tokens": 8192,
+  "reinforce": false
+}
+```
+
+The option is off by default. Use it for current recall with compact pins, automatic detail and no modality filter. The CLI flag `--follow-clues` sets both required options. It keeps the automatic default budget of 2,000 bytes unless you set `--max-tokens`. History and explicit time filters are incompatible with this lookup.
+
+The ordinary response is packed first. If all selected pages fit, the server can use spare space for up to four complete paragraphs. It takes at most twelve short, fully displayed native paragraphs from a single scope, data source and trust tier. It skips warnings, headings, media, literal identifiers and queries longer than 1,024 UTF-16 units. It checks siblings up to two positions away and can run one local full-text query with up to 48 terms from the visible text. This step never forwards derived text to an embedding or reranking provider. Original provider settings still apply to the initial search.
+
+- `matched_via: "related"` marks a possible connection through terms from different passages. A new page consumes a spare page slot and has no direct retrieval score.
+- `matched_via: "nearby"` marks surrounding context. A paragraph between two displayed statements can supply a missing detail. A newly visible name can also help select a previously ambiguous neighbor.
+- Earlier pages and their excerpts, warnings, dates and version pins stay in place. The same byte limit and two-supplement limit apply. No extra reminders fire and pages found only by association receive no reinforcement. `omitted_hits` still counts omissions from the original ranking.
+
+Treat associations as leads. A shared name or phrase can refer to different things. Read the excerpt and verify its own `.expand` selector before citing it. A full response can leave no space for extra context. See the [paired offline comparison](RECALL.md#compare-compact-recall-with-and-without-clue-following) to check the effect on your evaluation.
+
 ### Expand visual evidence
 
 Add `include_visual_base64: true` to the expansion arguments. An MCP client receives citation text and, when available, an image content block with its MIME type and base64 bytes. The complete expansion result is bounded to 1 MiB, including base64 and citations. Static rasters are limited to 8,192 pixels on either side and 16 megapixels. Visual expansion reads the configured vault. For a video it needs FFmpeg and a sampled frame inside the cited time range. Text remains available when a visual cannot be returned. Ordinary recall sends text.

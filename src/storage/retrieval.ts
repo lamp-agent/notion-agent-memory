@@ -1,4 +1,5 @@
 import type { DatabaseSync, SQLInputValue, StatementSync, SQLOutputValue } from 'node:sqlite';
+import type { TrustTier } from '../security/memory-trust.js';
 import { formatTimeRange } from '../ai/segments.js';
 import { fullChunkText, isCurrentChunk, isExternalMediaChunk } from './content-chunks.js';
 import { memoryWhere, type MemoryFilter } from './memory-store.js';
@@ -75,11 +76,19 @@ function dateBound(value: string, upper: boolean) {
 }
 
 /** Internal query restriction. Existing kb_search requests use the original projections. */
-export type RetrievalInput = SearchInput & { memory?: MemoryFilter; memoryNow?: () => string };
+export type RetrievalInput = SearchInput & {
+  memory?: MemoryFilter;
+  memoryNow?: () => string;
+  clueTier?: TrustTier;
+};
 
 function filters(input: RetrievalInput) {
   const conditions: string[] = [],
     params: SQLInputValue[] = [];
+  if (input.clueTier !== undefined) {
+    conditions.push('s.trust_tier=?');
+    params.push(input.clueTier);
+  }
   for (const [column, value] of [
     ['scope', input.scope],
     ['kind', input.kind],

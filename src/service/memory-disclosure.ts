@@ -208,13 +208,13 @@ function display(
 
 type Passage = NonNullable<ReturnType<typeof display>> & { supporting_passages?: SupportingView[] };
 
-type CompactPassage = Pick<SupportingView, 'page_id' | 'trust_tier' | 'excerpt'> & {
+export type CompactPassage = Pick<SupportingView, 'page_id' | 'trust_tier' | 'excerpt'> & {
   detail_level: Level;
   source_occurred_at?: string;
   expand: Extract<Expansion, { expected_version: string }>;
   block_id?: string;
   warnings?: string[];
-  matched_via?: Exclude<MemoryHit['matched_via'] | Support['via'], 'retrieval'>;
+  matched_via?: Exclude<MemoryHit['matched_via'] | Support['via'], 'retrieval'> | 'related';
   graph_hops?: number;
   memory_score?: number;
   asset_id?: string | null;
@@ -250,7 +250,7 @@ function compactHit({ supporting_passages, ...main }: Passage) {
 
 // Charge the decimal width of tokens_used itself, including transitions
 // across powers of ten. The payload passed here excludes those digits.
-function wireSize(payload: number) {
+export function wireSize(payload: number) {
   let total = payload;
   for (;;) {
     const size = payload + String(total).length;

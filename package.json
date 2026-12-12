@@ -22,6 +22,7 @@
     "notion:bootstrap": "node scripts/bootstrap-fresh-notion.ts",
     "bench:evidence": "node scripts/bench-evidence.mjs",
     "bench:pins": "node scripts/bench-pins.mjs",
+    "bench:clues": "node scripts/bench-clues.mjs",
     "bench:time": "node scripts/bench-time.mjs",
     "bench:locomo": "node scripts/bench-locomo.mjs",
     "bench:mobilemem": "node scripts/bench-mobilemem.mjs",
