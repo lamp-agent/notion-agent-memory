@@ -61,6 +61,15 @@ npm run --silent bench:pins -- /path/to/longmemeval_s_cleaned.json > formats.jso
 
 The three entries under `arms` share one fresh index per question and run with reinforcement off. Compare `default` (unpinned), `pin` (versioned with separate IDs) and `compact` (versioned brief view). Each has its own `summary`, `categories` and per-question `results`. The compact scorer reads the block locator from the returned selector and checks that the serialized response is unchanged. No follow-up reads enter the score. The fixed order can warm the index, so use separate runs for latency comparisons.
 
+## Measure the space used by dates
+
+```sh
+npm run --silent bench:time -- /path/to/longmemeval_s_cleaned.json > time.json
+node -p 'require("./time.json").summary'
+```
+
+Both arms index the same session dates in Notion’s `Occurred At` field. The dataset supplies local calendar fields without a zone, so the fixture uses a single synthetic UTC clock. Validity begins in 2000 for all records. The plain arm requests compact evidence. The dated arm uses the prompt's recall settings and charges the additional `asked_at` member against the same 8,192 bytes. Each page date counts once. `chargedBytes` includes the question timestamp, and `bytes` measures only the serialized recall response. Follow-up expansion verifies every pin and date separately. The program reports full-turn coverage and paired changes, with no reader or answer score. Both arms can see the entire history. Keep this experiment separate from a prefix-only test.
+
 ## Check earlier evidence at the time of a question
 
 The [MobileMem text dataset](https://huggingface.co/datasets/zjunlp/MobileMem/tree/989ba00900bddf4e0d4b0c7dd52f0840a7ee3a54/text) contains two independent synthetic histories. Download the MIT-licensed `text/mobilemem_data.json` separately. The runner checks SHA-256 `73977e068030cee506c32b4cd01cdec788938777450a57312b5f27ce136745b1`.

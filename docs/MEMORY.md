@@ -45,7 +45,13 @@ A verbatim question in the archive can outrank its answer. If a single question 
 
 ### Answer from memory
 
-In an MCP client, invoke the `answer-from-memory` prompt with `question` and optional `scope` and `as_of_iso`. The server uses `pin_sources: "compact"` to recall up to ten hits within 8 KiB with reinforcement off. It returns evidence and instructions for the client agent to check sources and write the answer. Omitting the scope searches all projects. An explicit empty string selects the empty scope. Check the source scope on each expansion before interpreting two records as a conflict. The displayed scope is limited to 256 code points.
+In an MCP client, invoke the `answer-from-memory` prompt with `question` and optional `scope`, `asked_at` and `as_of_iso`. The server uses `pin_sources: "compact"` to recall up to ten hits within 8 KiB with reinforcement off. It returns evidence and instructions for the client agent to check sources and write the answer. Omitting the scope searches all projects. An explicit empty string selects the empty scope. Check the source scope on each expansion before interpreting two records as a conflict. The displayed scope is limited to 256 code points.
+
+For “Which trains did I book yesterday?”, pass the time of the original question as `asked_at`, for example `2026-04-03T09:15:00+08:00`. The prompt reserves space for that JSON member within the 8 KiB evidence allowance. The question text, instructions and message wrappers are separate. Omitting this timestamp leaves the question time unspecified.
+
+The prompt enables `include_source_time: true`. Direct `memory_recall` calls default to off. A primary hit can carry `source_occurred_at`, the start of the unique native Notion `Occurred At` date field. Its supporting passages share the page date. `memory_expand` supplies it on the page and on each applicable chunk, including mixed-page requests. The version check covers the exact spelling, so recall again if an old pin fails after upgrading.
+
+Use this field to interpret “yesterday” in a dated journal entry only when the text supports that reading. A page may quote an older message or describe events on multiple days. Date-only values have no implied local midnight. Offset timestamps keep their original offset. Missing, ambiguous, invalid and inconsistent values are omitted. Creation, edit and sync times or preview labels cannot establish the event date.
 
 An `as_of_iso` query checks the validity interval of each currently indexed record. An expansion includes `page_last_edited_time` and sets `edited_after_as_of` when the page was edited later. In that case, the current text cannot prove the wording that was present at the time.
 
@@ -69,7 +75,7 @@ const args = { ...passage.expand, verify_quote: 'Fail over after 15 minutes' };
 
 For `auto_budget` with compact pins, the first three pages give short matching paragraphs a chance to fit before longer passages use up the budget. A primary abstract can therefore have a directly matched supporting passage, with a separate version check for each.
 
-For a personal lookup such as “How many visits did I make?”, compact automatic recall also tries to fit short first-person observations from later pages. When several paragraphs on a page match, a statement mentioning the subject alongside a quantity or date can take a supporting slot. The original page order and primary passage stay intact. First-person wording is a relevance signal only. Check the speaker, date and meaning before attributing a statement or adding quantities together.
+For a personal lookup such as “How many visits did I make?”, compact automatic recall also tries to fit short first-person observations from later pages. When several paragraphs on a page match, a statement mentioning the subject alongside a quantity or date can take a supporting slot. When the leading long paragraph also ranks first lexically, recall tries to complete it before adding lower-ranked details. It defers that upgrade if a second short personal statement on the page or a preferred short match on a later page competes for space. The original page order and primary passage stay intact. First-person wording is a relevance signal only. Check the speaker, date and meaning before attributing a statement or adding quantities together.
 
 Both pinned formats include `expected_version`, applicable filters and either `page_id` or `chunk_ids` inside `.expand`. Agents can copy it directly without parsing IDs. Compact passages omit the separate `chunk_id` and omit `block_id` when `expand.chunk_ids[0] === 'block:' + block_id`.
 

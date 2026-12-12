@@ -37,6 +37,7 @@ export function expansionFor(
   store: DisclosureStore,
   input: EvidenceFilter & { include_superseded?: boolean; pin_sources?: SourcePins },
   pages = new Map<string, string>(),
+  occurrences?: Map<string, string | undefined>,
 ) {
   const filters: EvidenceFilter = {
     ...(input.scope === undefined ? {} : { scope: input.scope }),
@@ -52,17 +53,33 @@ export function expansionFor(
       ...filters,
     };
     if (!input.pin_sources) return selection;
-    const version = pages.get(hit.page_id) ?? store.sourceEdition(hit.page_id);
+    const version = pages.get(hit.page_id) ?? store.sourceEdition(hit.page_id, occurrences);
     pages.set(hit.page_id, version);
     return { ...selection, expected_version: sourceVersion(selection, [version]) };
   };
 }
 
+/** Budget the optional date member in the question JSON together with
+ * the evidence. The caller may filter validity separately via as_of_iso. */
+export function answerRecall(question: string, askedAt?: string) {
+  const cost = askedAt ? Buffer.byteLength(JSON.stringify({ asked_at: askedAt })) - 1 : 0;
+  return {
+    query: question,
+    pin_sources: 'compact' as const,
+    include_source_time: true,
+    reinforce: false,
+    detail_level: 'auto_budget' as const,
+    max_tokens: 8192 - cost,
+    limit: 10,
+  };
+}
+
 // Temporal queries select by validity. A later edit of an existing page
 // does not supply a historical snapshot of the earlier text.
-export function editionTime(edited: string, asOf?: string) {
+export function editionTime(edited: string, asOf?: string, occurrence?: string) {
   return {
     page_last_edited_time: edited,
+    ...(occurrence ? { source_occurred_at: occurrence } : {}),
     ...(asOf && Date.parse(edited) > Date.parse(asOf) ? { edited_after_as_of: true } : {}),
   };
 }

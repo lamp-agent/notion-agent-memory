@@ -2,6 +2,11 @@ import type { DatabaseSync, StatementSync } from 'node:sqlite';
 import { fullChunkText, isCurrentChunk, isExternalMediaChunk } from './content-chunks.js';
 import type { TrustTier } from '../security/memory-trust.js';
 import { canonicalHash, type Block } from '../domain/types.js';
+import {
+  occurrenceColumn,
+  occurrenceMaxLength,
+  sourceOccurrence,
+} from '../notion/memory-properties.js';
 
 // Snapshot summaries use native SQLite expressions. Independent connections can
 // import or repair chunks without registering JavaScript functions.
@@ -77,10 +82,29 @@ export class DisclosureStore {
     return statement;
   }
 
+  /** Only for an already visible page in the caller's snapshot. Match the
+   * native date column as in memoryColumns, counting even an empty duplicate.
+   * Only bounded scalar values from the selected page cross into JavaScript. */
+  sourceOccurrence(pageId: string): string | undefined {
+    const matches = this.stmt(
+      `SELECT s.occurred_at,
+        CASE WHEN length(CAST(p.value->>'$.date.start' AS BLOB))<=?
+          THEN p.value->>'$.date.start' END AS start
+       FROM sources s JOIN active_data_sources d USING(data_source_id)
+       CROSS JOIN json_each(CASE WHEN json_valid(s.raw_properties_json) THEN s.raw_properties_json END) p
+       WHERE s.page_id=? AND s.status='active' AND d.enabled=1
+         AND length(CAST(s.occurred_at AS BLOB))<=?
+         AND p.key=? COLLATE NOCASE
+         AND CASE WHEN p.type='object' THEN p.value->>'$.type' END='date'
+       LIMIT 2`,
+    ).all(occurrenceMaxLength, pageId, occurrenceMaxLength, occurrenceColumn);
+    if (matches.length === 1) return sourceOccurrence(matches[0]!.start, matches[0]!.occurred_at);
+  }
+
   /** Call only for already visible pages in the caller's read snapshot.
    * A moved block can bump the local revision without changing the Notion
    * edit time. Media processing can change text without a page sync. */
-  sourceEdition(id: string): string {
+  sourceEdition(id: string, occurrences?: Map<string, string | undefined>): string {
     const page = this.stmt(
       `SELECT s.page_id,s.data_source_id,s.scope,s.content_hash,s.last_edited_time,
         s.sync_revision,s.trust_tier,s.memory_tier,s.epistemic_status,s.confidence,
@@ -95,7 +119,11 @@ export class DisclosureStore {
        FROM media_assets m LEFT JOIN blob_ai_extractions e USING(blob_sha256)
        WHERE m.page_id=? ORDER BY m.block_id`,
     ).all(id);
-    return canonicalHash([page, media]);
+    // A local correction can invalidate an explicit date without a sync.
+    // Preserve the original version for pages with no disclosed occurrence.
+    const occurrence = this.sourceOccurrence(id);
+    occurrences?.set(id, occurrence);
+    return canonicalHash(occurrence === undefined ? [page, media] : [page, media, occurrence]);
   }
 
   /** For an already visible native page or block, exclude generated Markdown

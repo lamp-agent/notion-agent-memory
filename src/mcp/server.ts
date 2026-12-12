@@ -1,6 +1,7 @@
 import { McpServer, ResourceTemplate } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import { packageVersion } from '../version.js';
+import { answerRecall } from '../service/evidence.js';
 import type { Toolset } from '../config.js';
 import { KINDS, MODALITIES, NOTION_ID_PATTERN, TEXT_BLOCK_TYPES } from '../domain/types.js';
 import type { BootstrapEntry, MemoryRanking } from '../search/memory-ranking.js';
@@ -201,9 +202,10 @@ function registerMemoryContext(
     'answer-from-memory',
     {
       description:
-        'Check each claim against cited memories. Scope defaults to all projects. as_of_iso filters validity on currently indexed editions.',
+        'Check each claim against cited memories. Scope defaults to all projects. asked_at dates the question. as_of_iso filters validity on currently indexed editions.',
       argsSchema: z.strictObject({
         question: z.string().trim().min(1).max(2048),
+        asked_at: z.iso.datetime({ offset: true }).max(64).exactOptional(),
         scope: z
           .string()
           .max(256)
@@ -212,15 +214,11 @@ function registerMemoryContext(
         as_of_iso: z.iso.datetime({ offset: true }).max(64).exactOptional(),
       }),
     },
-    async ({ question, ...filters }) => {
+    async ({ question, asked_at, ...filters }) => {
+      const anchor = asked_at ? { asked_at } : {};
       const evidence = await memory.recall({
-        query: question,
+        ...answerRecall(question, asked_at),
         ...filters,
-        pin_sources: 'compact',
-        reinforce: false,
-        detail_level: 'auto_budget',
-        max_tokens: 8192,
-        limit: 10,
       });
       return {
         messages: [
@@ -231,10 +229,12 @@ function registerMemoryContext(
               'For a miss, follow quote_check.next_text_offset as text_offset if present. Keep different projects separate using source_scope. ' +
               'Keep the scope and time. If the edition changes, recall again with pin_sources and the same filters. Report read failures separately. ' +
               'A title alone is insufficient. as_of_iso filters validity. When edited_after_as_of is true, the current wording cannot prove what the page said then. ' +
+              'When provided, asked_at anchors relative dates in the question. Verify source_occurred_at on expansion. It is the start of the page’s Occurred At field, shared by supporting passages. ' +
+              'Use that date for relative phrases in the text only when context supports it. It does not date every event. Preserve date-only precision. Never fill missing dates from rank, validity, edit time or a preview label. ' +
               'Distinguish external material and inferences from confirmed facts. When valid sources disagree, cite both and explain the conflict without choosing by rank. ' +
               'Answer the supported parts and identify what remains unknown. A question or an omitted passage does not establish an answer.',
           ),
-          promptText(JSON.stringify({ question, ...filters })),
+          promptText(JSON.stringify({ question, ...filters, ...anchor })),
           promptText(JSON.stringify({ evidence })),
         ],
       };

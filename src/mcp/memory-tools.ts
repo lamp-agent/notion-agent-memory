@@ -58,6 +58,12 @@ export const recallInput = z.strictObject({
   limit: z.number().int().min(1).max(100).exactOptional(),
   as_of_iso: instant.exactOptional(),
   include_superseded: z.boolean().exactOptional(),
+  include_source_time: z
+    .boolean()
+    .exactOptional()
+    .describe(
+      'Include the explicit Notion Occurred At start on each primary hit when available. Same-page supporting passages share this page date.',
+    ),
   pin_sources: z
     .union([z.boolean(), z.literal('compact')])
     .exactOptional()

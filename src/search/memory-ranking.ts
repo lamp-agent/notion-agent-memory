@@ -25,6 +25,7 @@ export interface RecallInput<Pins extends SourcePins = boolean> {
   include_history?: boolean;
   /** Include source-bound memory_expand arguments for each displayed passage. */
   pin_sources?: Pins;
+  include_source_time?: boolean;
   reinforce?: boolean;
   /** Preserve ranking scores in compact output for CLI displays. */
   include_compact_scores?: boolean;

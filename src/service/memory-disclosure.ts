@@ -101,6 +101,7 @@ function display(
   needsExpansion = false,
   includeCompactScores = false,
   expand?: Expansion,
+  sourceTime?: string,
 ) {
   const row = rows.get(hit.chunk_id);
   if (!row || (level === 'l2' && !full)) return null;
@@ -122,6 +123,7 @@ function display(
     detail_level: level,
     trust_tier: tier,
     excerpt,
+    ...(sourceTime ? { source_occurred_at: sourceTime } : {}),
     ...(needsExpansion
       ? {
           requested_detail_level: 'l2' as const,
@@ -183,6 +185,7 @@ type Passage = NonNullable<ReturnType<typeof display>> & { supporting_passages?:
 
 type CompactPassage = Pick<SupportingView, 'page_id' | 'trust_tier' | 'excerpt'> & {
   detail_level: Level;
+  source_occurred_at?: string;
   expand: Extract<Expansion, { expected_version: string }>;
   block_id?: string;
   warnings?: string[];
@@ -286,6 +289,7 @@ export function packRecall(
   input: EvidenceFilter & {
     include_superseded?: boolean;
     pin_sources?: SourcePins;
+    include_source_time?: boolean;
     query?: string;
     detail_level?: DetailLevel;
     max_tokens?: number;
@@ -352,7 +356,13 @@ export function packRecall(
     return true;
   }
   let remainingFull = budget ?? explicitFullLimit;
-  const expand = expansionFor(store, input);
+  const occurrences = new Map<string, string | undefined>();
+  function occurrence(id: string) {
+    if (!input.include_source_time) return;
+    if (!occurrences.has(id)) occurrences.set(id, store.sourceOccurrence(id));
+    return occurrences.get(id);
+  }
+  const expand = expansionFor(store, input, undefined, occurrences);
   function viewOf(h: MemoryHit, detail: Level, needsExpansion = false, fullLimit = remainingFull) {
     if (detail !== 'l2')
       return display(
@@ -364,6 +374,7 @@ export function packRecall(
         needsExpansion,
         input.include_compact_scores,
         needsExpansion || input.pin_sources ? expand(h) : undefined,
+        occurrence(h.page_id),
       );
     if (!rows.has(h.chunk_id)) return null;
     const body = store.full(h, Math.min(fullLimit, remainingFull), renderMemoryMarkdown);
@@ -380,6 +391,7 @@ export function packRecall(
       needsExpansion,
       input.include_compact_scores,
       input.pin_sources ? expand(h) : undefined,
+      occurrence(h.page_id),
     );
   }
   const included: MemoryHit[] = [];
@@ -493,10 +505,27 @@ export function packRecall(
         upgrade(i, 'l2');
     }
   }
-  if (compactBudget && personal)
+  if (compactBudget && personal) {
+    // When ranking and lexical search agree on a long lead, complete
+    // it before spending on later pages. Keep competing short statements
+    // on the same page eligible for the personal evidence pass.
+    const lead = included[0];
+    const second = supplements[0]?.[1];
+    if (
+      lead &&
+      nativeParagraph(lead) &&
+      lead.retrieval?.lexical_rank === 1 &&
+      lead.matched_via === 'retrieval' &&
+      lead.excerpt.length >= retrievalExcerptLength &&
+      !(second && shortMatch(second) && personalStatement(second.hit.excerpt)) &&
+      !supplements.slice(leadingPages).some(([s]) => s?.preferred && shortMatch(s)) &&
+      result.hits[0]!.detail_level === 'l0'
+    )
+      upgrade(0, 'l2');
     prioritizePersonalEvidence(included, supplements, addSupport, (i, detail, limit) => {
       if (result.hits[i]!.detail_level === 'l0') upgrade(i, detail, limit);
     });
+  }
   for (const [i, h] of included.entries()) {
     const first = supplements[i]![0];
     if (level === 'auto_budget' && result.hits[i]!.detail_level === 'l0') {

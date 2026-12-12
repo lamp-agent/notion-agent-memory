@@ -9,12 +9,14 @@ import {
 
 type Json = Record<string, unknown>;
 type Field = keyof MemoryFields;
+export const occurrenceColumn = 'Occurred At';
+export const occurrenceMaxLength = 64;
 const columns = {
   memory_tier: { names: ['Tier', 'Type'], types: ['select'] },
   epistemic_status: { names: ['Epistemic Status', 'Status'], types: ['select', 'status'] },
   importance: { names: ['Importance'], types: ['number'] },
   confidence: { names: ['Confidence'], types: ['number'] },
-  occurred_at: { names: ['Occurred At'], types: ['date'] },
+  occurred_at: { names: [occurrenceColumn], types: ['date'] },
   valid_from: { names: ['Valid From'], types: ['date'] },
   valid_until: { names: ['Valid Until'], types: ['date'] },
   superseded_by_page_id: { names: ['Superseded By'], types: ['relation'] },
@@ -93,6 +95,18 @@ function instant(value: unknown): string | undefined {
   )
     return undefined;
   return new Date(time).toISOString();
+}
+
+/** Preserve the source's calendar day and offset. The indexed UTC instant
+ * may be a fallback or a later local correction, so it can only corroborate. */
+export function sourceOccurrence(start: unknown, indexed: unknown): string | undefined {
+  if (typeof start !== 'string' || start.length > occurrenceMaxLength) return;
+  // Date.parse also accepts a rollover at 24:00 and offsets beyond ±14:00.
+  if (/T24:/i.test(start)) return;
+  const offset = /[+-](\d\d):(\d\d)$/.exec(start);
+  if (offset && Number(offset[1]) * 60 + Number(offset[2]) > 14 * 60) return;
+  const observed = instant(start);
+  if (observed && observed === instant(indexed)) return start;
 }
 
 function selection<T extends string>(value: unknown, supported: readonly T[]): T | undefined {

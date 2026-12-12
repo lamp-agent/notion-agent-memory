@@ -338,6 +338,7 @@ test('answer-from-memory preserves empty scope, uses pinned read-only evidence a
       query: question,
       reinforce: false,
       pin_sources: 'compact',
+      include_source_time: true,
       detail_level: 'auto_budget',
       max_tokens: 8192,
       limit: 10,
@@ -345,6 +346,20 @@ test('answer-from-memory preserves empty scope, uses pinned read-only evidence a
   ]);
   assert.deepEqual(JSON.parse(messages[1].content.text), q);
   assert.deepEqual(JSON.parse(messages[2].content.text).evidence.hits, []);
-  for (const term of ['verify_quote', 'edited_after_as_of', 'unknown', 'conflict'])
+  for (const term of [
+    'verify_quote',
+    'edited_after_as_of',
+    'unknown',
+    'conflict',
+    'asked_at',
+    'source_occurred_at',
+    'preview label',
+  ])
     assert.ok(messages[0].content.text.includes(term));
+  const asked_at = '2026-04-05T09:00:00-07:00';
+  const anchored = (await ask({ ...q, asked_at })).result.messages;
+  assert.deepEqual(JSON.parse(anchored[1].content.text), { ...q, asked_at });
+  const added =
+    Buffer.byteLength(anchored[1].content.text) - Buffer.byteLength(messages[1].content.text);
+  assert.deepEqual(calls[1], { ...calls[0], max_tokens: 8192 - added });
 });

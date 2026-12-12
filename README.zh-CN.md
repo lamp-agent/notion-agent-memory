@@ -197,7 +197,7 @@ notion-agent-memory doctor
 - **Resources**：`memory://profile` · `memory://context` · `memory://context/{scope}` · `memory://status`
 - **Prompts**：`load-user-context` · `answer-from-memory` · `save-session-memory`
 
-调用 MCP 提示词 [`answer-from-memory`](docs/MEMORY.md#answer-from-memory) 时传入问题 `question`，可用 `scope` 限定项目，用 `as_of_iso` 按历史时点筛选有效记录。同一页面后续改写的内容无法还原成当时的原文。提示词使用紧凑格式返回证据，引导智能体逐项核对原文。有效来源仍有分歧时，双方都要引用。证据不全时，只回答有依据的部分，并说明还有哪些信息无法确认。
+调用 MCP 提示词 [`answer-from-memory`](docs/MEMORY.md#answer-from-memory) 时传入问题 `question`，可用 `scope` 限定项目，用 `as_of_iso` 按历史时点筛选有效记录。遇到“昨天”或“上周”这类相对时间，可用带时区的 `asked_at` 指明提问时间。页面明确填写了 `Occurred At` 时，提示词会附上原始起始日期 `source_occurred_at`。同一页面后续改写的内容无法还原成当时的原文。提示词使用紧凑格式返回证据，引导智能体逐项核对原文。有效来源仍有分歧时，双方都要引用。证据不全时，只回答有依据的部分，并说明还有哪些信息无法确认。
 
 客户端不支持提示词时，直接调用 `memory_recall`，将问题放入 `query`，设置 `pin_sources: "compact"` 和 `reinforce: false`。将所选段落的 `.expand` 原样传给 `memory_expand` 即可核对原文，无需解析 ID。
 
