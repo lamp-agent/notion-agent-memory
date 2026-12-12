@@ -1,6 +1,7 @@
 import type { SourcePins } from '../service/evidence.js';
 import { selectPassages } from './passage-selection.js';
 import { orderSupport } from './support-order.js';
+import { compoundEvidence, type ReadingPlan } from './compound-evidence.js';
 import { MEMORY_TIERS, type MemoryTier, type Modality } from '../domain/types.js';
 import { memoryActivation } from './memory-activation.js';
 import type { BootstrapRow, MemoryFilter, MemoryRecord } from '../storage/memory-store.js';
@@ -432,14 +433,20 @@ export class MemoryRanking {
         ? selectPassages(search.query, ranked, verified)
         : undefined;
     let support: PageSupport = new Map();
+    let readingPlan: ReadingPlan | undefined;
     if (includeSupport) {
       const texts = verified.map((v) => v.h);
       support = supportingPassages(ranked, texts, retrieval, search, alternatives);
       if (compactBudget && !reranked) support = orderSupport(search.query, ranked, texts, support);
+      if (compactBudget && !reranked && !history && !historical && !search.modality) {
+        readingPlan = compoundEvidence(search.query, ranked, texts, support, retrieval, search);
+        if (readingPlan) support = readingPlan.support;
+      }
     }
     return {
       hits: ranked,
       support,
+      ...(readingPlan ? { readingPlan } : {}),
       lineage: history ? lineage : [],
       lineage_truncated: history && edges.length > 256,
     };

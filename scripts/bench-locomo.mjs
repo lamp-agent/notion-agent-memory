@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { buildDigest, buildStore, observe, options, runnerDigest, sha } from './evidence-utils.mjs';
+import { evidenceDigest, evidenceFormat } from './compact-observer.mjs';
+import { buildDigest, buildStore, observe, options, sha } from './evidence-utils.mjs';
 
 // LoCoMo, Maharana et al. (ACL 2024), CC BY-NC 4.0. Supply both files locally.
 // https://github.com/snap-research/locomo/tree/3eb6f2c585f5e1699204e3c3bdf7adc5c28cb376
@@ -87,7 +88,9 @@ export async function evaluateLocomo(worlds, adapter = { buildStore, observe }) 
         }
         assert.ok(typeof q.question === 'string' && q.question.trim());
         const expected = evidence.map((d) => positions.get(d));
-        const requestSha256 = sha(JSON.stringify({ query: q.question, ...options }));
+        const requestSha256 = sha(
+          JSON.stringify({ query: q.question, ...(adapter.options ?? options) }),
+        );
         const observation = await adapter.observe(handle, q.question);
         results.push({
           group,
@@ -130,22 +133,23 @@ export async function evaluateLocomo(worlds, adapter = { buildStore, observe }) 
 }
 
 if (import.meta.main) {
-  const [dataPath, licensePath] = process.argv.slice(2);
+  const [dataPath, licensePath, ...flags] = process.argv.slice(2);
   if (!dataPath || !licensePath)
     throw new Error('Pass locomo10.json and LICENSE.txt (CC BY-NC 4.0)');
   assert.equal(sha(readFileSync(licensePath)), licenseSha256, 'Wrong LoCoMo license revision');
   const file = readFileSync(dataPath);
   assert.equal(sha(file), datasetSha256, 'Wrong LoCoMo data revision');
+  const adapter = evidenceFormat(flags);
   const engineSha256 = buildDigest(),
-    runnerSha256 = runnerDigest(import.meta.url);
-  const report = await evaluateLocomo(JSON.parse(file.toString('utf8')));
+    runnerSha256 = evidenceDigest(import.meta.url);
+  const report = await evaluateLocomo(JSON.parse(file.toString('utf8')), adapter);
   assert.equal(report.groups.length, 10);
   assert.equal(report.summary.total, 1986);
   assert.equal(report.summary.scored, 1527);
   assert.equal(report.summary.markedTurns, 2329);
   assert.deepEqual(report.summary.skipped, { adversarial: 446, noEvidence: 4, unresolved: 9 });
   assert.equal(buildDigest(), engineSha256, 'Build changed during run');
-  assert.equal(runnerDigest(import.meta.url), runnerSha256, 'Runner changed during run');
+  assert.equal(evidenceDigest(import.meta.url), runnerSha256, 'Runner changed during run');
   console.log(
     JSON.stringify({
       protocol: 'locomo10-text-evidence-v1',
@@ -156,7 +160,7 @@ if (import.meta.main) {
       node: process.version,
       sqlite: process.versions.sqlite,
       icu: process.versions.icu,
-      options,
+      options: adapter.options,
       ...report,
     }),
   );

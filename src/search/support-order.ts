@@ -41,7 +41,7 @@ function evidence(hit: SearchHit, topics: Set<string>, personal: boolean) {
 
 // An immediate reply can itself be a direct match. Preserve the pair even
 // when its retrieval label does not identify it as an adjacent paragraph.
-function paired(main: SearchHit, h: SearchHit) {
+export function paired(main: SearchHit, h: SearchHit) {
   if (question.test(main.excerpt))
     return !!main.context_after && h.excerpt.startsWith(main.context_after);
   return (
@@ -101,6 +101,7 @@ export function orderSupport(
     const fixed = new Set(
       old.filter(
         (s) =>
+          s.paired ||
           s.via === 'adjacent' ||
           paired(main, s.hit) ||
           !direct.some((h) => h.chunk_id === s.hit.chunk_id) ||

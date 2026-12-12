@@ -10,6 +10,7 @@ import {
   literalIdentifier,
   matchExpression,
   matchedExcerpt,
+  retrievalExcerptLength,
   searchable,
   tokenize,
 } from './segmenter.js';
@@ -405,6 +406,82 @@ export class RetrievalStore {
       rows.map((r) => 'block:' + r.id),
       input,
     );
+  }
+
+  /** Offsets count actual siblings, including barriers. Never skip over a
+   * missing, filtered, empty or non-text block to reach another paragraph. */
+  paragraphNeighbors(
+    blocks: string[],
+    input: RetrievalInput,
+  ): Map<string, { hit: SearchHit; offset: number }[]> {
+    const result = new Map<string, { hit: SearchHit; offset: number }[]>();
+    if (!blocks.length || input.modality) return result;
+    if (!this.db.isTransaction)
+      return this.withSnapshot(() => this.paragraphNeighbors(blocks, input));
+    const sibling = (after: boolean, skip: 0 | 1) => {
+      const order = after ? 'ASC' : 'DESC';
+      return `(SELECT CASE WHEN n.block_type='paragraph' THEN n.block_id END FROM blocks n WHERE n.page_id=b.page_id
+        AND n.parent_block_id IS b.parent_block_id
+        AND (n.position,n.block_id)${after ? '>' : '<'}(b.position,b.block_id)
+        ORDER BY n.position ${order},n.block_id ${order} LIMIT 1 OFFSET ${skip})`;
+    };
+    const lookup = this.stmt(
+      `SELECT b.block_id AS anchor,${sibling(false, 0)} AS prev,${sibling(false, 1)} AS prev2,
+         ${sibling(true, 0)} AS next,${sibling(true, 1)} AS next2
+       FROM json_each(?) ids CROSS JOIN blocks b ON b.block_id=ids.value
+       WHERE b.block_type='paragraph'`,
+    );
+    // Bound each batch to one recall candidate pool. Hydration can remove
+    // arbitrary IDs, so a row's array index never identifies its neighbor.
+    const anchors = [...new Set(blocks)];
+    for (let start = 0; start < anchors.length; start += 100) {
+      const rows = lookup.all(JSON.stringify(anchors.slice(start, start + 100)));
+      const ids = new Set<string>();
+      for (const { anchor, prev, prev2, next, next2 } of rows) {
+        ids.add('block:' + anchor);
+        if (prev) ids.add('block:' + prev);
+        if (prev && prev2) ids.add('block:' + prev2);
+        if (next) ids.add('block:' + next);
+        if (next && next2) ids.add('block:' + next2);
+      }
+      const visible = new Map<string, SearchHit>();
+      for (const h of this.hydrate([...ids], input)) {
+        // A clipped whitespace-only block can otherwise look non-empty.
+        const body =
+          h.excerpt.length > retrievalExcerptLength ? h.excerpt.replace(/^…|…$/gu, '') : h.excerpt;
+        if (
+          h.block_id &&
+          h.chunk_id === 'block:' + h.block_id &&
+          h.chunk_kind === 'text_block' &&
+          h.block_type === 'paragraph' &&
+          !h.modality &&
+          !h.asset_id &&
+          !h.external_media &&
+          body.trim()
+        )
+          visible.set(h.block_id, h);
+      }
+      for (const row of rows) {
+        const anchor = String(row.anchor);
+        const main = visible.get(anchor);
+        if (!main) continue;
+        const near: { hit: SearchHit; offset: number }[] = [];
+        for (const direction of [-1, 1]) {
+          const path = direction < 0 ? [row.prev, row.prev2] : [row.next, row.next2];
+          for (const [i, id] of path.entries()) {
+            const hit = typeof id === 'string' && visible.get(id);
+            if (!hit || hit.page_id !== main.page_id) break;
+            near.push({ hit, offset: direction * (i + 1) });
+          }
+        }
+        if (near.length)
+          result.set(
+            anchor,
+            near.sort((a, b) => a.offset - b.offset),
+          );
+      }
+    }
+    return result;
   }
 
   /** Reopen a representative citation when a query reaches a page through a belief lineage. */

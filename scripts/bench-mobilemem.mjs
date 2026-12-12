@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { buildDigest, buildStore, observe, options, runnerDigest, sha } from './evidence-utils.mjs';
+import { evidenceDigest, evidenceFormat } from './compact-observer.mjs';
+import { buildDigest, buildStore, observe, options, sha } from './evidence-utils.mjs';
 
 // zjunlp/MobileMem, MIT. Supply text/mobilemem_data.json locally.
 // https://huggingface.co/datasets/zjunlp/MobileMem/tree/989ba00900bddf4e0d4b0c7dd52f0840a7ee3a54/text
@@ -127,7 +128,9 @@ async function run(adapter, group, sessions, items, results) {
   const handle = adapter.buildStore(sessions);
   try {
     for (const { index, question, cutoffSha256, expected, earlier } of items) {
-      const requestSha256 = sha(JSON.stringify({ query: question, ...options }));
+      const requestSha256 = sha(
+        JSON.stringify({ query: question, ...(adapter.options ?? options) }),
+      );
       const observed = await adapter.observe(handle, question);
       const row = {
         group,
@@ -212,13 +215,14 @@ export async function evaluateMobileMem(worlds, adapter = { buildStore, observe 
 }
 
 if (import.meta.main) {
-  const file = process.argv[2];
+  const [file, ...flags] = process.argv.slice(2);
   if (!file) throw new Error('Pass the path to text/mobilemem_data.json (MobileMem, MIT)');
   const data = readFileSync(file);
   assert.equal(sha(data), datasetSha256, 'Wrong MobileMem data revision');
+  const adapter = evidenceFormat(flags);
   const engineSha256 = buildDigest(),
-    runnerSha256 = runnerDigest(import.meta.url);
-  const result = await evaluateMobileMem(JSON.parse(data.toString('utf8')));
+    runnerSha256 = evidenceDigest(import.meta.url);
+  const result = await evaluateMobileMem(JSON.parse(data.toString('utf8')), adapter);
   const {
     temporal: { summary: t },
     retrospective: { summary: r },
@@ -239,7 +243,7 @@ if (import.meta.main) {
     [56, 124, 163, 68, 90],
   );
   assert.equal(buildDigest(), engineSha256, 'Build changed during run');
-  assert.equal(runnerDigest(import.meta.url), runnerSha256, 'Runner changed during run');
+  assert.equal(evidenceDigest(import.meta.url), runnerSha256, 'Runner changed during run');
   console.log(
     JSON.stringify({
       protocol: 'mobilemem-text-evidence-v1',
@@ -250,7 +254,7 @@ if (import.meta.main) {
       node: process.version,
       sqlite: process.versions.sqlite,
       icu: process.versions.icu,
-      options,
+      options: adapter.options,
       ...result,
     }),
   );

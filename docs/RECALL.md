@@ -89,6 +89,19 @@ Use the two views separately.
 
 Both use the same 8 KiB disclosure rules as the other passage tests. The engine receives only original sender names and message text grouped by session, plus the current query. Profiles, graphs, answer keys, message IDs and cutoffs stay outside the index. The evaluator binds labels by source ID, timestamp, role and content. It accepts a different display name on an annotation and uses the original sender in retrieval. Per-question hashes cover the request, visible source and cutoff. Inspect each history separately as there are only two independent users. This is a retrieval diagnostic derived from [MobileMem](https://github.com/zjunlp/MobileMem) with a custom scoring protocol.
 
+## Measure compact previews on MobileMem and LoCoMo
+
+Add `--compact` after the local files to include a versioned selector for each primary and supporting paragraph. Omit it to run the original unpinned format. Compare builds with the same flag, dataset, runtime and runner digest.
+
+```sh
+npm run --silent bench:mobilemem -- /path/to/mobilemem_data.json --compact > mobile-compact.json
+npm run --silent bench:locomo -- /path/to/locomo10.json /path/to/LICENSE.txt --compact > locomo-compact.json
+node -p 'require("./mobile-compact.json").temporal.summary'
+node -p 'require("./locomo-compact.json").summary'
+```
+
+The scorer uses the block IDs already present in each selector. It measures the original serialized response, including the selectors, and never expands a passage for credit. The request hash includes the format. A compact preview can locate a source without showing its full text. On MobileMem, compare `sessionAll`, `locatedAll`, `fullAll` and `allTurnsFull` to separate these outcomes. On LoCoMo, `fullAll` already requires every marked turn. Compare per-question gains and losses even when the total stays the same.
+
 ## Check answers and exact quotations
 
 The answer diagnostic uses 25 synthetic pages and 15 questions with 28 fields. The cases include changed decisions, different projects, insufficient evidence, external material and contradictory records. This is a small functional check. It does not estimate general question-answering accuracy.

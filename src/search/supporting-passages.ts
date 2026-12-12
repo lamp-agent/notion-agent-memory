@@ -1,7 +1,12 @@
 import type { RetrievalInput, RetrievalStore, SearchHit } from '../storage/retrieval.js';
 import type { MemoryHit } from './memory-ranking.js';
 
-export type Support = { hit: SearchHit; via: 'retrieval' | 'adjacent'; preferred: boolean };
+export type Support = {
+  hit: SearchHit;
+  via: 'retrieval' | 'adjacent' | 'nearby';
+  preferred: boolean;
+  paired?: true;
+};
 export type PageSupport = Map<string, Support[]>;
 
 function nativeText(h: SearchHit) {
@@ -46,6 +51,7 @@ export function supportingPassages(
     others.push({
       hit: h,
       via,
+      ...(paired.has(h.chunk_id) ? { paired: true as const } : {}),
       preferred: alternatives?.get(h.page_id)?.chunk_id === h.chunk_id && !main.page_match,
     });
     result.set(h.page_id, others);
@@ -58,6 +64,7 @@ export function supportingPassages(
       : [],
   );
   const neighbors = retrieval.pairedParagraphs(pairs, search);
+  const paired = new Set(neighbors.map((h) => h.chunk_id));
   const direct = new Set(verified.map((h) => h.chunk_id));
   if (alternatives) for (const h of alternatives.values()) add(h, 'retrieval');
   for (const h of neighbors) add(h, direct.has(h.chunk_id) ? 'retrieval' : 'adjacent');

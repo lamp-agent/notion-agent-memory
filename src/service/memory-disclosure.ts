@@ -3,6 +3,7 @@ import { MemoryInputError } from '../domain/types.js';
 import type { PageSupport, Support } from '../search/supporting-passages.js';
 import type { SearchHit } from '../storage/retrieval.js';
 import type { MemoryHit } from '../search/memory-ranking.js';
+import type { ReadingPlan } from '../search/compound-evidence.js';
 import { untrustedEnvelope } from '../security/memory-trust.js';
 import type { DisclosureRow, DisclosureStore } from '../storage/disclosure-store.js';
 import { recallQuery } from '../storage/recall-query.js';
@@ -17,6 +18,7 @@ type Lineage = { from_page_id: string; to_page_id: string; edge_type: 'supersede
 type Ranked = {
   hits: MemoryHit[];
   support: PageSupport;
+  readingPlan?: ReadingPlan;
   lineage: Lineage[];
   lineage_truncated: boolean;
 };
@@ -71,7 +73,7 @@ function focusSummaries(
 
 // Reclaim some of a displayed date's cost from text already clipped
 // at L0. Keep complete short notes, locators and higher levels intact.
-function datedHeader(
+function focusedHeader(
   hit: SearchHit,
   row: DisclosureRow,
   locate: ReturnType<typeof createFocusLocator>,
@@ -394,13 +396,13 @@ export function packRecall(
       if (
         detail === 'l0' &&
         compactBudget &&
-        time &&
+        (time || ranked.readingPlan?.participants.has(h.chunk_id)) &&
         row &&
         locate &&
         h.retrieval?.lexical_rank &&
         nativeParagraph(h)
       )
-        datedHeader(h, row, locate);
+        focusedHeader(h, row, locate);
       return display(
         h,
         detail,
@@ -475,11 +477,12 @@ export function packRecall(
       (s) => s.chunk_id === candidate.hit.chunk_id,
     );
   }
-  function addSupport(index: number, candidate: Support) {
+  function addSupport(index: number, candidate: Support, complete = false) {
     const main = result.hits[index]!;
     if (
       hasSupport(index, candidate) ||
       (main.detail_level === 'l0' &&
+        !complete &&
         !(compactBudget && index < leadingPages && shortMatch(candidate)) &&
         (level !== 'auto_budget' || !candidate.preferred)) ||
       (main.detail_level === 'l2' && !included[index]!.block_id)
@@ -491,7 +494,13 @@ export function packRecall(
     // An exact short paragraph can be cheaper than its overview, which
     // repeats the block anchor already present in the pinned selector.
     let full: string | undefined;
+    if (complete) {
+      const text = store.full(candidate.hit, Math.min(1800, remainingFull), renderMemoryMarkdown);
+      if (!text) return;
+      full = text;
+    }
     if (
+      !complete &&
       compactBudget &&
       main.source_occurred_at &&
       shortMatch(candidate) &&
@@ -535,6 +544,27 @@ export function packRecall(
     if (detail === 'l2') remainingFull -= Buffer.byteLength(view.excerpt);
     return true;
   }
+  if (compactBudget && ranked.readingPlan) {
+    for (const [i, hit] of included.entries()) {
+      if (ranked.readingPlan.leaders.has(hit.chunk_id)) upgrade(i, 'l2', 2400);
+    }
+    for (const id of ranked.readingPlan.order) {
+      const i = included.findIndex((h) => h.chunk_id === id);
+      if (i >= 0) {
+        if (result.hits[i]!.detail_level === 'l0') upgrade(i, 'l2', 1800);
+        continue;
+      }
+      const page = supplements.findIndex((items) => items.some((s) => s.hit.chunk_id === id));
+      if (page < 0) continue;
+      // A fixed reply or preferred statement precedes a competing offer.
+      // Give it the first chance at the budget even if it shares no terms.
+      for (const candidate of supplements[page]!) {
+        addSupport(page, candidate, true);
+        if (candidate.hit.chunk_id === id) break;
+        if (!hasSupport(page, candidate)) addSupport(page, candidate);
+      }
+    }
+  }
   // A fact requested directly can occur at the end of the strongest
   // lexical hit. Recommendation questions often need other context.
   const longer: [number, Support][] = [];
@@ -551,6 +581,7 @@ export function packRecall(
   if (
     compactBudget &&
     directLead &&
+    result.hits[0]!.detail_level === 'l0' &&
     !personal &&
     !input.as_of_iso &&
     !input.include_history &&
