@@ -1,0 +1,162 @@
+import type { MemoryHit, RecallInput } from '../search/memory-ranking.js';
+import type { PageSupport } from '../search/supporting-passages.js';
+import type { RetrievalInput } from '../storage/retrieval.js';
+import type { SqliteStore } from '../storage/sqlite-store.js';
+import { renderMemoryMarkdown } from '../notion/markdown-codec.js';
+import { untrustedEnvelope } from '../security/memory-trust.js';
+import { eligibleParagraph } from './compact-recovery.js';
+import { sourceVersion, type SourcePins } from './evidence.js';
+import {
+  type CompactHit,
+  type CompactPassage,
+  type GroupMember,
+  wireSize,
+} from './memory-disclosure.js';
+import { contextCandidates } from '../search/context-candidates.js';
+
+type Output = { hits: CompactHit[]; tokens_used: number };
+const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
+
+function block(part: CompactPassage) {
+  const pin = part.expand;
+  return 'chunk_ids' in pin && pin.chunk_ids.length === 1 && pin.chunk_ids[0]?.startsWith('block:')
+    ? pin.chunk_ids[0]
+    : undefined;
+}
+
+function member(part: CompactPassage): GroupMember {
+  return {
+    detail_level: part.detail_level,
+    excerpt: part.excerpt,
+    ...(part.matched_via ? { matched_via: part.matched_via } : {}),
+    ...(part.warnings?.length ? { warnings: part.warnings } : {}),
+  };
+}
+
+// Membership, order, filters and the page edition all participate in the
+// version. The expansion service returns narrower pins for individual quotes.
+export function groupEvidence(
+  output: Output,
+  ranked: { hits: MemoryHit[]; support: PageSupport },
+  store: Pick<SqliteStore, 'disclosure' | 'retrieval'>,
+  search: RetrievalInput,
+  input: RecallInput<SourcePins>,
+  editions: Map<string, string>,
+) {
+  const budget = input.max_tokens ?? 2000;
+  let payload = output.tokens_used - String(output.tokens_used).length;
+  function combine(page: CompactHit, ids: string[], parts: GroupMember[]): CompactHit {
+    const { supporting_passages, expand, ...main } = page;
+    const edition = editions.get(page.page_id) ?? store.disclosure.sourceEdition(page.page_id);
+    editions.set(page.page_id, edition);
+    const selection = { ...expand, chunk_ids: ids };
+    return {
+      ...main,
+      expand: { ...selection, expected_version: sourceVersion(selection, [edition]) },
+      grouped_passages: parts,
+    };
+  }
+
+  // Only the support payload shares metadata. Preserve all ordinary page
+  // locators, warnings, media fields, dates and any pending reminders.
+  const anchors = new Map<string, MemoryHit>();
+  const shown = new Set<string>();
+  const originals = new Map(ranked.hits.map((h) => [h.chunk_id, h]));
+  for (const [index, page] of output.hits.entries()) {
+    const id = block(page);
+    if (!id || page.asset_id || page.block_id) continue;
+    const prior = page.supporting_passages ?? [];
+    const ids = [id];
+    for (const part of prior) {
+      const key = block(part);
+      if (
+        !key ||
+        part.page_id !== page.page_id ||
+        part.trust_tier !== page.trust_tier ||
+        part.asset_id ||
+        part.block_id ||
+        ids.includes(key)
+      )
+        break;
+      ids.push(key);
+    }
+    if (ids.length !== prior.length + 1) continue;
+    if (prior.length) {
+      const next = combine(page, ids, prior.map(member));
+      const delta = bytes(next) - bytes(page);
+      if (delta >= 0) continue;
+      output.hits[index] = next;
+      payload += delta;
+    }
+    for (const key of ids) shown.add(key);
+    const hit = originals.get(id);
+    if (
+      index < 3 &&
+      hit &&
+      eligibleParagraph(hit) &&
+      hit.matched_via === 'retrieval' &&
+      !page.warnings?.length &&
+      !hit.page_match
+    )
+      anchors.set(page.page_id, hit);
+  }
+  const finish = () => {
+    output.tokens_used = wireSize(payload);
+    if (output.tokens_used > budget || output.tokens_used !== bytes(output))
+      throw new Error('Invalid grouped evidence budget');
+  };
+  if (
+    !anchors.size ||
+    budget - wireSize(payload) < 90 ||
+    search.modality ||
+    input.include_history ||
+    input.include_superseded ||
+    input.as_of_iso !== undefined
+  )
+    return finish();
+  const choices = contextCandidates(
+    [...anchors.values()],
+    ranked.support,
+    shown,
+    store.retrieval,
+    search,
+  );
+  if (!choices.length) return finish();
+  const rows = store.disclosure.rows(choices.map((c) => c.hit.chunk_id));
+  let added = 0;
+  const hashes = new Set<string>();
+  for (const { hit, via } of choices) {
+    if (shown.has(hit.chunk_id) || hashes.has(hit.chunk_content_hash)) continue;
+    const i = output.hits.findIndex((p) => p.page_id === hit.page_id);
+    const page = output.hits[i];
+    if (!page || !('chunk_ids' in page.expand) || page.expand.chunk_ids.length >= 7) continue;
+    const row = rows.get(hit.chunk_id);
+    if (!row || row.external_media || row.trust_tier !== page.trust_tier) continue;
+    const text = store.disclosure.full(
+      hit,
+      Math.min(1800, budget - wireSize(payload)),
+      renderMemoryMarkdown,
+    );
+    if (!text?.trim() || text !== hit.excerpt) continue;
+    const safe = untrustedEnvelope(text, hit.url);
+    if (safe.warnings.length) continue;
+    const extra: GroupMember = {
+      detail_level: 'l2',
+      excerpt: page.trust_tier === 'external_untrusted' ? safe.text : text,
+      ...(via === 'nearby' ? { matched_via: via } : {}),
+    };
+    const next = combine(
+      page,
+      [...page.expand.chunk_ids, hit.chunk_id],
+      [...(page.grouped_passages ?? []), extra],
+    );
+    const delta = bytes(next) - bytes(page);
+    if (wireSize(payload + delta) > budget) continue;
+    payload += delta;
+    output.hits[i] = next;
+    hashes.add(hit.chunk_content_hash);
+    shown.add(hit.chunk_id);
+    if (++added === 6 || budget - wireSize(payload) < 90) break;
+  }
+  finish();
+}

@@ -50,38 +50,43 @@ export const bootstrapInput = z.strictObject({
   sync_if_stale: z.boolean().exactOptional(),
 });
 
-export const recallInput = z.strictObject({
-  query: z.string().trim().min(1),
-  scope,
-  tiers: z.array(tier).min(1).exactOptional(),
-  modality: modality.exactOptional(),
-  limit: z.number().int().min(1).max(100).exactOptional(),
-  as_of_iso: instant.exactOptional(),
-  include_superseded: z.boolean().exactOptional(),
-  include_source_time: z
-    .boolean()
-    .exactOptional()
-    .describe(
-      'Include the explicit Notion Occurred At start on each primary hit when available. Same-page supporting passages share this page date.',
-    ),
-  pin_sources: z
-    .union([z.boolean(), z.literal('compact')])
-    .exactOptional()
-    .describe(
-      'Use true for versioned expand arguments. "compact" keeps these arguments in the brief view even without a budget, omitting titles, separate URLs, ranking details, duplicate source IDs, empty warnings and the default retrieval label.',
-    ),
-  follow_clues: z
-    .boolean()
-    .exactOptional()
-    .describe(
-      'Use spare budget to look for related passages in the local index. Off by default. Requires pin_sources "compact" and detail_level "auto_budget" without history, as_of_iso or modality. Check related passages before relying on them.',
-    ),
-  include_history: z.boolean().exactOptional(),
-  reinforce: z.boolean().exactOptional(),
-  context_query: contextQuery,
-  detail_level: z.enum(['l0', 'l1', 'l2', 'auto_budget']).exactOptional(),
-  max_tokens: maxTokens,
-});
+export const recallInput = z
+  .strictObject({
+    query: z.string().trim().min(1),
+    scope,
+    tiers: z.array(tier).min(1).exactOptional(),
+    modality: modality.exactOptional(),
+    limit: z.number().int().min(1).max(100).exactOptional(),
+    as_of_iso: instant.exactOptional(),
+    include_superseded: z.boolean().exactOptional(),
+    include_source_time: z
+      .boolean()
+      .exactOptional()
+      .describe(
+        'Include the explicit Notion Occurred At start on each primary hit when available. Same-page supporting passages share this page date.',
+      ),
+    pin_sources: z
+      .union([z.boolean(), z.enum(['compact', 'grouped'])])
+      .exactOptional()
+      .describe(
+        'Use true for versioned expand arguments. "compact" keeps them in a brief view even without a budget. "grouped" requires detail_level "auto_budget" and can add nearby text for current queries. Same-page grouped_passages share the main hit’s page, trust tier, date and expand object. Its chunk_ids list the main hit first, then grouped_passages in order.',
+      ),
+    follow_clues: z
+      .boolean()
+      .exactOptional()
+      .describe(
+        'Use spare budget to look for related passages in the local index. Off by default. Requires pin_sources "compact" or "grouped" and detail_level "auto_budget" without history, as_of_iso or modality. Check related passages before relying on them.',
+      ),
+    include_history: z.boolean().exactOptional(),
+    reinforce: z.boolean().exactOptional(),
+    context_query: contextQuery,
+    detail_level: z.enum(['l0', 'l1', 'l2', 'auto_budget']).exactOptional(),
+    max_tokens: maxTokens,
+  })
+  .refine(
+    (input) => input.pin_sources !== 'grouped' || input.detail_level === 'auto_budget',
+    'pin_sources "grouped" requires detail_level "auto_budget".',
+  );
 
 const offset = z.number().int().min(0).max(2_147_483_647).exactOptional();
 const expandInput = z
@@ -266,7 +271,7 @@ export function registerMemoryTools(
     'memory_expand',
     {
       description:
-        'Read a page or chunks. Pass the complete expand object from recall. Keep expected_version when paging. Use verify_quote for exact text in this window. A match alone cannot establish a claim. include_visual_base64 can return vault images or video frames as native MCP image blocks.',
+        'Read a page or chunks. Pass the complete expand object from recall. Keep expected_version when paging. For grouped passages, expand the whole group first, then call memory_expand with chunks[i].expand and verify_quote for each exact quote. A match alone cannot establish a claim. include_visual_base64 can return vault images or video frames as native MCP image blocks.',
       inputSchema: expandInput,
       annotations: { readOnlyHint: true },
     },

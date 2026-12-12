@@ -45,7 +45,7 @@ A verbatim question in the archive can outrank its answer. If a single question 
 
 ### Answer from memory
 
-In an MCP client, invoke the `answer-from-memory` prompt with `question` and optional `scope`, `asked_at` and `as_of_iso`. The server uses `pin_sources: "compact"` to recall up to ten hits within 8 KiB with reinforcement off. It returns evidence and instructions for the client agent to check sources and write the answer. Omitting the scope searches all projects. An explicit empty string selects the empty scope. Check the source scope on each expansion before interpreting two records as a conflict. The displayed scope is limited to 256 code points.
+In an MCP client, invoke the `answer-from-memory` prompt with `question` and optional `scope`, `asked_at` and `as_of_iso`. By default the server uses `pin_sources: "compact"` to recall up to ten hits within 8 KiB with reinforcement off. It returns evidence and instructions for the client agent to check sources and write the answer. Omitting the scope searches all projects. An explicit empty string selects the empty scope. Check the source scope on each expansion before interpreting two records as a conflict. The displayed scope is limited to 256 code points.
 
 For “Which trains did I book yesterday?”, pass the time of the original question as `asked_at`, for example `2026-04-03T09:15:00+08:00`. The prompt reserves space for that JSON member within the 8 KiB evidence allowance. The question text, instructions and message wrappers are separate. Omitting this timestamp leaves the question time unspecified.
 
@@ -89,6 +89,24 @@ For a personal lookup such as “How many visits did I make?”, compact automat
 
 Both pinned formats include `expected_version`, applicable filters and either `page_id` or `chunk_ids` inside `.expand`. Agents can copy it directly without parsing IDs. Compact passages omit the separate `chunk_id` and omit `block_id` when `expand.chunk_ids[0] === 'block:' + block_id`.
 
+### Group passages by page
+
+Set `pin_sources: "grouped"` on the `answer-from-memory` prompt when a reply or correction may be in another paragraph on the same page. For `memory_recall`, also set `detail_level: "auto_budget"`. The CLI flag `--grouped` selects both.
+
+```sh
+notion-agent-memory recall "Where did we move the mural after the rain?" --grouped --max-tokens 8192 --json
+```
+
+The server first packs the usual compact response, including any requested clue lookup. On eligible pages, a single versioned `expand` selector covers the main block and its supplements. This frees space for up to six additional complete paragraphs across the first three pages, with at most seven blocks in any group. They can be direct matches or nearby paragraphs up to two sibling positions away. The server keeps the original excerpts, warnings and order. New paragraphs may only provide context. Check who is speaking, especially after a topic change. History, explicit time filters and modality filters skip this extra lookup.
+
+For a hit with `grouped_passages`, use the following steps.
+
+1. Pass the hit's entire `expand` object to `memory_expand` without `verify_quote`. Preserve the ID list and its order. Each member inherits the page ID, trust tier and any page date. It keeps its own excerpt, detail level, warnings and match label when present.
+2. Read the main paragraph in `chunks[0]`. For `grouped_passages[i]`, use `chunks[i+1]`. The order reflects selection priority. Do not assume that it gives a timeline.
+3. Call `memory_expand` again with the chosen chunk's own `expand` object and `verify_quote`. A group version is bound to the entire selection. If a version fails, repeat the original recall before citing that page.
+
+Hits without `grouped_passages` retain the compact format, including individual selectors for any `supporting_passages`. This can happen for a page summary, a media hit or a single paragraph. Default and legacy callers keep their original response format. See the [offline comparison](RECALL.md#compare-grouped-and-compact-citations).
+
 ### Follow clues across notes
 
 A question can mention the courier and the artwork without naming the depot. Two notes might mention a carrier and a workshop. A third note giving directions to the depot could use only the carrier and workshop names. Ask for `follow_clues` to check for that connection.
@@ -105,7 +123,7 @@ A question can mention the courier and the artwork without naming the depot. Two
 }
 ```
 
-The option is off by default. Use it for current recall with compact pins, automatic detail and no modality filter. The CLI flag `--follow-clues` sets both required options. It keeps the automatic default budget of 2,000 bytes unless you set `--max-tokens`. History and explicit time filters are incompatible with this lookup.
+The option is off by default. Use it for current recall with compact or grouped pins, automatic detail and no modality filter. The CLI flag `--follow-clues` sets both required options. It keeps the automatic default budget of 2,000 bytes unless you set `--max-tokens`. History and explicit time filters are incompatible with this lookup.
 
 The ordinary response is packed first. If all selected pages fit, the server can use spare space for up to four complete paragraphs. It takes at most twelve short, fully displayed native paragraphs from a single scope, data source and trust tier. It skips warnings, headings, media, literal identifiers and queries longer than 1,024 UTF-16 units. It checks siblings up to two positions away and can run one local full-text query with up to 48 terms from the visible text. This step never forwards derived text to an embedding or reranking provider. Original provider settings still apply to the initial search.
 

@@ -1,4 +1,5 @@
 import type { SourcePins } from '../service/evidence.js';
+import { groupEvidence } from '../service/grouped-evidence.js';
 import { appendClues } from '../service/clue-disclosure.js';
 import { selectPassages } from './passage-selection.js';
 import { orderSupport } from './support-order.js';
@@ -143,10 +144,14 @@ export class MemoryRanking {
   /** The provider lookup may await network I/O. Hydrate, rank, and disclose its
    * candidates only when the caller opens the final visibility snapshot. */
   private async prepareRecall(input: AnyRecallInput) {
+    const grouped = input.pin_sources === 'grouped';
+    if (grouped && input.detail_level !== 'auto_budget')
+      throw new MemoryInputError('pin_sources grouped requires detail_level auto_budget');
+    const format = grouped ? { ...input, pin_sources: 'compact' as const } : input;
     if (
       (input.follow_clues !== undefined && typeof input.follow_clues !== 'boolean') ||
       (input.follow_clues &&
-        (input.pin_sources !== 'compact' ||
+        (format.pin_sources !== 'compact' ||
           input.detail_level !== 'auto_budget' ||
           input.include_history ||
           input.include_superseded ||
@@ -154,7 +159,7 @@ export class MemoryRanking {
           input.modality))
     )
       throw new MemoryInputError(
-        'follow_clues requires compact pins and auto_budget without history, as_of_iso or modality',
+        'follow_clues requires compact or grouped pins and auto_budget without history, as_of_iso or modality',
       );
     const query = input.query.trim();
     if (!query) throw new Error('Memory recall requires a query');
@@ -190,20 +195,23 @@ export class MemoryRanking {
         history,
         input.as_of_iso !== undefined,
         !history && input.detail_level !== 'l0' && input.detail_level !== 'l2',
-        input.pin_sources === 'compact' && input.detail_level === 'auto_budget',
+        format.pin_sources === 'compact' && input.detail_level === 'auto_budget',
       );
-      const result = packRecall(ranked, this.store.disclosure, input, fire);
+      const editions = grouped ? new Map<string, string>() : undefined;
+      const result = packRecall(ranked, this.store.disclosure, format, fire, editions);
       const delivered = new Set(result.hits.map((h) => h.page_id));
       // A derived lookup must not affect future activation or fire another alert.
       if (input.follow_clues && !standardReply(result) && !result.omitted_hits)
         appendClues(result, ranked, this.store, { ...search, memory: verified }, input, limit);
+      if (editions && !standardReply(result))
+        groupEvidence(result, ranked, this.store, { ...search, memory: verified }, input, editions);
       return { result, access: ranked.hits.filter((h) => delivered.has(h.page_id)) };
     };
   }
 
   async recall(input: RecallInput, consume?: ConsumeAlerts): Promise<StandardReply>;
   async recall(
-    input: RecallInput<'compact'> & { pin_sources: 'compact' },
+    input: RecallInput<'compact' | 'grouped'> & { pin_sources: 'compact' | 'grouped' },
     consume?: ConsumeAlerts,
   ): Promise<CompactReply>;
   async recall(input: AnyRecallInput, consume?: ConsumeAlerts): Promise<Reply>;

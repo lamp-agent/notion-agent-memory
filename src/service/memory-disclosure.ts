@@ -241,7 +241,17 @@ function compactPassage(passage: Passage | SupportingView): CompactPassage {
   };
 }
 
-function compactHit({ supporting_passages, ...main }: Passage) {
+export type GroupMember = Pick<
+  CompactPassage,
+  'detail_level' | 'excerpt' | 'matched_via' | 'warnings'
+>;
+export type CompactHit = CompactPassage & {
+  supporting_passages?: CompactPassage[];
+  /** Entry i uses the parent selector's chunk_ids[i+1]. */
+  grouped_passages?: GroupMember[];
+};
+
+function compactHit({ supporting_passages, ...main }: Passage): CompactHit {
   return {
     ...compactPassage(main),
     ...(supporting_passages
@@ -323,6 +333,7 @@ export function packRecall(
     include_compact_scores?: boolean;
   },
   consume?: ConsumeAlerts,
+  editions?: Map<string, string>,
 ) {
   const compact = input.pin_sources === 'compact';
   const hitBytes = (hit: Passage) => bytes(compact ? compactHit(hit) : hit);
@@ -390,7 +401,7 @@ export function packRecall(
     if (!occurrences.has(id)) occurrences.set(id, store.sourceOccurrence(id));
     return occurrences.get(id);
   }
-  const expand = expansionFor(store, input, undefined, occurrences);
+  const expand = expansionFor(store, input, editions, occurrences);
   function viewOf(h: MemoryHit, detail: Level, needsExpansion = false, fullLimit = remainingFull) {
     if (detail !== 'l2') {
       const pin = needsExpansion || input.pin_sources ? expand(h) : undefined;

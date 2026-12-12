@@ -59,14 +59,17 @@ function singleText(args: string[], command: string, label: string) {
   return args[0];
 }
 
-function citationUrl(hit: {
-  url?: string;
-  page_id: string;
-  block_id?: string | null;
-  expand?: EvidenceSelection;
-}) {
+function citationUrl(
+  hit: {
+    url?: string;
+    page_id: string;
+    block_id?: string | null;
+    expand?: EvidenceSelection;
+  },
+  chunkIndex = 0,
+) {
   if (hit.url) return hit.url;
-  const chunk = hit.expand?.chunk_ids?.[0];
+  const chunk = hit.expand?.chunk_ids?.[chunkIndex];
   const block = hit.block_id ?? (chunk?.startsWith('block:') ? chunk.slice(6) : undefined);
   return (
     'https://www.notion.so/' +
@@ -393,16 +396,22 @@ export async function runCommand(
       'max-tokens': stringFlag,
       history: boolFlag,
       compact: boolFlag,
+      grouped: boolFlag,
       'follow-clues': boolFlag,
     },
   });
   const query = singleText(positionals, command, 'query');
   const clues = values['follow-clues'];
+  if (values.compact && values.grouped) throw new Error('Choose either --compact or --grouped.');
+  const pins = values.grouped ? 'grouped' : values.compact || clues ? 'compact' : undefined;
   const detail =
-    choice('detail', values.detail, detailNames) ?? (clues ? 'auto_budget' : undefined);
+    choice('detail', values.detail, detailNames) ??
+    (clues || values.grouped ? 'auto_budget' : undefined);
   const limit = integer('limit', values.limit, 100);
   const budget = integer('max-tokens', values['max-tokens'], 32768);
   const at = values['as-of'];
+  if (values.grouped && detail !== 'auto_budget')
+    throw new Error('--grouped needs --detail auto_budget.');
   if (clues && (values.history || at !== undefined || detail !== 'auto_budget'))
     throw new Error('--follow-clues needs --detail auto_budget without --history or --as-of.');
   if (
@@ -426,7 +435,7 @@ export async function runCommand(
         include_compact_scores: !values.json,
         ...(scope === undefined ? {} : { scope }),
         ...(at ? { as_of_iso: at } : {}),
-        ...(values.compact || clues ? { pin_sources: 'compact' as const } : {}),
+        ...(pins ? { pin_sources: pins } : {}),
         ...(clues ? { follow_clues: true } : {}),
         ...(detail ? { detail_level: detail } : {}),
         ...(limit ? { limit } : {}),
@@ -442,14 +451,15 @@ export async function runCommand(
   return result.hits
     .map((hit, index) => {
       const score = hit.memory_score === undefined ? '' : ' · score ' + hit.memory_score.toFixed(3);
+      const grouped = 'grouped_passages' in hit ? hit.grouped_passages : undefined;
       return [
         `${index + 1}. ${'title' in hit ? hit.title : hit.page_id}${score} · ${hit.matched_via ?? 'retrieval'}`,
         hit.excerpt,
         citationUrl(hit),
-        ...(hit.supporting_passages ?? []).flatMap((p) => [
-          ...(clues && p.matched_via ? [p.matched_via] : []),
+        ...(grouped ?? hit.supporting_passages ?? []).flatMap((p, i) => [
+          ...((clues || grouped) && p.matched_via ? [p.matched_via] : []),
           p.excerpt,
-          citationUrl(p),
+          'page_id' in p ? citationUrl(p) : citationUrl(hit, i + 1),
           ...(p.warnings ?? []),
         ]),
         ...('additional_citations' in hit ? hit.additional_citations.map((c) => c.url) : []),

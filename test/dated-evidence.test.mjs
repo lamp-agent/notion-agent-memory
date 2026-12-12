@@ -479,3 +479,31 @@ test('complete short paragraphs survive a dated auto budget even when some stay 
     assert.equal(checked.quote_check.status, 'found');
   }
 });
+
+test('the optional grouped answer prompt preserves source dates and distinguishes batch from narrow pins', async (t) => {
+  const { ask, expand } = await ledger(t);
+  const args = {
+    question: 'Where is the Tern ledger?',
+    scope: '',
+    asked_at: '2025-07-08T12:30:00Z',
+  };
+  const plain = (await ask(args)).messages;
+  const grouped = (await ask({ ...args, pin_sources: 'grouped' })).messages;
+  assert.equal(grouped[1].content.text, plain[1].content.text);
+  assert.match(grouped[0].content.text, /grouped_passages\[i\]/);
+  assert.match(grouped[0].content.text, /chunks\[i\+1\]/);
+  assert.deepEqual((await ask({ ...args, pin_sources: 'compact' })).messages, plain);
+  const { evidence } = JSON.parse(grouped[2].content.text);
+  const hit = evidence.hits.find((h) => h.grouped_passages?.length);
+  assert.equal(hit.source_occurred_at, event);
+  assert.equal(hit.expand.scope, '');
+  const { chunks } = await expand(hit.expand);
+  assert.equal(chunks.length, hit.grouped_passages.length + 1);
+  const answer = chunks.find((c) => c.text.includes(quote));
+  assert.equal(answer.source_occurred_at, event);
+  assert.equal(
+    (await expand({ ...answer.expand, verify_quote: quote })).quote_check.status,
+    'found',
+  );
+  await assert.rejects(ask({ ...args, pin_sources: 'yes' }));
+});

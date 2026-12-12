@@ -200,6 +200,8 @@ Many memory MCP servers dump 20+ bloated schemas into every turn. `notion-agent-
 
 Use the [`answer-from-memory` prompt](docs/MEMORY.md#answer-from-memory) with a `question` and optional `scope`. Use `asked_at` to interpret “last week” in the question and `as_of_iso` to filter records by validity. An explicit Notion `Occurred At` start is shown as `source_occurred_at`. It gives your agent compact evidence and instructions to check each claim, cite both sides of unresolved conflicts and flag gaps. Without prompt support, call `memory_recall` with the question as `query`, `pin_sources: "compact"` and `reinforce: false`. Pass the chosen passage's complete `.expand` object directly to `memory_expand` to check the text or request images and video keyframes.
 
+For conversations and meeting notes, try [grouped citations](docs/MEMORY.md#group-passages-by-page). Set `pin_sources: "grouped"` on the prompt, or run `notion-agent-memory recall "Where did we move the mural?" --grouped --max-tokens 8192 --json`. The group shares a version check and can include more surrounding text. Open it first, then verify each quotation with the matching chunk's own selector.
+
 To [follow clues across notes](docs/MEMORY.md#follow-clues-across-notes), set `follow_clues: true`, `pin_sources: "compact"` and `detail_level: "auto_budget"` on a current `memory_recall` request. The local lookup uses only space left after normal retrieval. Check each new citation before relying on a connection.
 
 ---

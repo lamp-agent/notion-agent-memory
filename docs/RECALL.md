@@ -102,6 +102,19 @@ node -p 'require("./locomo-compact.json").summary'
 
 The scorer uses the block IDs already present in each selector. It measures the original serialized response, including the selectors, and never expands a passage for credit. The request hash includes the format. A compact preview can locate a source without showing its full text. On MobileMem, compare `sessionAll`, `locatedAll`, `fullAll` and `allTurnsFull` to separate these outcomes. On LoCoMo, `fullAll` already requires every marked turn. Compare per-question gains and losses even when the total stays the same.
 
+## Compare grouped and compact citations
+
+Use the same local LoCoMo and MobileMem files as above after building the package.
+
+```sh
+node scripts/bench-groups.mjs locomo "$LOCOMO" "$LOCOMO_LICENSE" > locomo-groups.json
+node scripts/bench-groups.mjs mobilemem "$MOBILEMEM" > mobile-groups.json
+```
+
+Each run builds independent indexes for `compact` and `grouped` with the same ten-page, 8 KiB budget. It scores only the original serialized recall response. For groups, the main selector lists the main block first and each supplement in displayed order. The observer reads those IDs without changing the wire bytes. After scoring, the runner reopens the pinned groups and verifies the individual block bindings, full text for L2 and the complete original compact response. The comparison fails on dropped passages, broken pins, order changes or additions beyond the documented bounds.
+
+Check `delta` for added excerpts, newly visible annotated turns and newly complete questions. More excerpts can also mean more noise. Evaluate the actual answers and their sources separately. Grouped verification requires opening the batch before checking a quotation on its individual block.
+
 ## Compare compact recall with and without clue following
 
 Run either comparison with the same pinned local files and licenses described above.

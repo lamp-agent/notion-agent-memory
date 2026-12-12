@@ -250,6 +250,9 @@ test('disabled writes and invalid options fail cleanly before any remote mutatio
     [['remember', 'Retain my preference'], /KB_ENABLE_WRITES=true/],
     [['sync', '--mode', 'purge'], /mode/i],
     [['recall', 'query', '--limit', '0'], /limit|integer/i],
+    [['recall', 'query', '--compact', '--grouped'], /--compact.*--grouped/],
+    [['recall', 'query', '--grouped', '--detail', 'l1'], /--grouped.*auto_budget/],
+    [['recall', 'query', '--grouped', '--follow-clues', '--history'], /--follow-clues.*--history/],
     [['recall', 'query', '--follow-clues', '--detail', 'l2'], /--follow-clues.*auto_budget/],
     [['recall', 'query', '--follow-clues', '--history'], /--follow-clues.*--history/],
     [['recall', 'query', '--follow-clues', '--as-of', '2025-02-01'], /--follow-clues.*--as-of/],
@@ -300,6 +303,79 @@ test('supplementary answers keep the same block anchor through the CLI, MCP and 
   assert.match(JSON.stringify(full), /Room 704/);
 });
 
+test('grouped recall shares CLI and MCP selectors and verifies quotes with per-block versions', async (t) => {
+  const f = await fixture(t, false);
+  const page = f.page('Itinerary');
+  const quotes = ['Where is the Vesper workshop?', 'Room 805 in the east wing.'];
+  const blocks = quotes.map((text) =>
+    f.append(page, { type: 'paragraph', paragraph: { rich_text: rich(text) } }),
+  );
+  await f.json('sync', '--mode', 'full');
+  const args = ['recall', 'Vesper', '--scope', 'project', '--max-tokens', '4096'];
+  const compact = await f.json(...args, '--compact', '--detail', 'auto_budget');
+  const grouped = await f.json(...args, '--grouped');
+  const [hit] = grouped.hits;
+  assert.deepEqual(
+    hit.expand.chunk_ids,
+    blocks.map((block) => 'block:' + block.id),
+  );
+  assert.equal(hit.expand.scope, 'project');
+  assert.equal(hit.supporting_passages, undefined);
+  assert.equal(hit.grouped_passages.length, 1);
+  const [answer] = hit.grouped_passages;
+  assert.match(answer.excerpt, /Room 805/);
+  assert.deepEqual(Object.keys(answer).sort(), ['detail_level', 'excerpt', 'matched_via']);
+  assert.equal(answer.matched_via, 'adjacent');
+  assert.ok(grouped.tokens_used < compact.tokens_used);
+  assert.equal(grouped.tokens_used, Buffer.byteLength(JSON.stringify(grouped)));
+  assert.deepEqual(await f.json(...args, '--grouped', '--follow-clues'), grouped);
+  const { stdout } = await f.run(...args, '--grouped');
+  for (const [i, block] of blocks.entries()) {
+    assert.ok(stdout.includes(quotes[i]));
+    assert.ok(stdout.includes(page.url + '#' + block.id.replaceAll('-', '')));
+  }
+  assert.doesNotMatch(stdout, /undefined|NaN/);
+
+  const app = await f.launch({ models: false, writes: false, toolset: 'memory' });
+  const recall = (options) =>
+    app.call('memory_recall', {
+      query: 'Vesper',
+      scope: 'project',
+      max_tokens: 4096,
+      pin_sources: 'grouped',
+      reinforce: false,
+      ...options,
+    });
+  await assert.rejects(recall(), /grouped.*auto_budget/);
+  await assert.rejects(recall({ detail_level: 'l1' }), /grouped.*auto_budget/);
+  assert.deepEqual(await recall({ detail_level: 'auto_budget' }), grouped);
+  await assert.rejects(
+    app.call('memory_expand', { ...hit.expand, chunk_ids: [hit.expand.chunk_ids[0]] }),
+    /selection changed/,
+  );
+  const full = await app.call('memory_expand', hit.expand);
+  assert.equal(full.source_version, hit.expand.expected_version);
+  assert.deepEqual(
+    full.chunks.map((chunk) => chunk.chunk_id),
+    hit.expand.chunk_ids,
+  );
+  for (const [i, chunk] of full.chunks.entries()) {
+    assert.notEqual(chunk.expand.expected_version, hit.expand.expected_version);
+    const check = await app.call('memory_expand', { ...chunk.expand, verify_quote: quotes[i] });
+    assert.equal(check.quote_check.status, 'found');
+    assert.equal(check.quote_check.url, chunk.url);
+  }
+  const at = '2099-01-01T00:00:00.000Z';
+  const history = await f.json(...args, '--grouped', '--history', '--as-of', at);
+  assert.equal(history.hits[0].expand.include_history, true);
+  assert.equal(history.hits[0].expand.as_of_iso, at);
+  assert.deepEqual(
+    await recall({ detail_level: 'auto_budget', include_history: true, as_of_iso: at }),
+    history,
+  );
+  assert.equal(f.calls.writes.length, 0);
+});
+
 test('CLI and MCP follow local clues only on request and return the same related citation', async (t) => {
   const f = await fixture(t, false);
   const add = (title, text) =>
@@ -317,6 +393,7 @@ test('CLI and MCP follow local clues only on request and return the same related
   assert.doesNotMatch(JSON.stringify(direct), /Dock 17/);
 
   const result = await f.json(...args, '--follow-clues');
+  assert.deepEqual(await f.json(...args, '--follow-clues', '--grouped'), result);
   const related = result.hits.find((h) => h.matched_via === 'related');
   assert.ok(related);
   assert.deepEqual(related.expand.chunk_ids, ['block:' + dock.id]);
@@ -344,6 +421,7 @@ test('CLI and MCP follow local clues only on request and return the same related
   assert.doesNotMatch(JSON.stringify(original), /Dock 17/);
   assert.deepEqual(await recall({ follow_clues: false }), original);
   const extended = await recall({ follow_clues: true });
+  assert.deepEqual(await recall({ follow_clues: true, pin_sources: 'grouped' }), extended);
   assert.deepEqual(
     extended.hits.find((h) => h.matched_via === 'related'),
     related,

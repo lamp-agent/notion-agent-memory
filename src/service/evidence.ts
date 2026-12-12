@@ -1,7 +1,7 @@
 import { canonicalHash, type MemoryTier } from '../domain/types.js';
 import type { DisclosureStore } from '../storage/disclosure-store.js';
 
-export type SourcePins = boolean | 'compact';
+export type SourcePins = boolean | 'compact' | 'grouped';
 
 export interface EvidenceFilter {
   scope?: string;
