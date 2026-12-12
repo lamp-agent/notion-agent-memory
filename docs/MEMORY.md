@@ -182,6 +182,28 @@ With `find`, the reader checks up to 32 sibling positions in each requested dire
 
 Use a single line of up to 128 UTF-16 code units containing at least two letters or numbers. Matching ignores outer whitespace, case and Unicode compatibility differences, including full-width forms. Latin and numeric edges must match whole units, so `ZT-42` finds `ＺＴ-４２` in a Chinese sentence but skips `ZT-420`. Punctuation is literal. The phrase must appear both in native text and in the rendered passage. A link target or XML wrapper alone cannot supply a match. Quote the actual source spelling when verifying. An empty result can mean that the phrase occurs only in the original selection or beyond the search range.
 
+### Trace a name across pages
+
+A packing list identifies the recipient as Etta Mills. A separate note gives packing instructions under her name. When the missing detail may be on another page, use `memory_expand` with `find_mentions` alone.
+
+```js
+const args = {
+  find_mentions: {
+    expand: hit.expand,
+    find: 'Etta Mills',
+    max_bytes: 3072,
+  },
+};
+```
+
+Copy the entire versioned selector for native paragraphs on one page. The phrase must occur in both the native and displayed text of at least one complete, unflagged selected paragraph. The same [literal matching rules](#find-a-repeated-name-or-phrase) apply. For aliases, paraphrases or a clue present only in the question, issue a new `memory_recall` with the original filters.
+
+The search stays within the source paragraph’s **scope, data source and trust tier**, even when recall searched all projects. It applies the original validity and tier filters. It can return independent paragraphs in another section or on another page. Selected blocks, media, flagged text, incomplete blocks and paragraphs over 8,192 code points are excluded. To stay within one section or read a reply that omits the name, use `read_around`.
+
+The local scan checks visible native paragraphs before selecting up to 64 matches. It gives each page a turn, starting with other pages. Work grows with project size. No provider is called. The result budget is 1,024 to 8,192 UTF-8 bytes, default 3,072, including JSON escaping. A paragraph that does not fit is skipped so a shorter one may still fit. `limited` flags the match cap or byte limit. An empty result cannot establish absence.
+
+The outer `source_version` describes the input selection only. Each returned chunk has its own page, date, validity, trust tier and `expand`. Check both ends of a proposed link with [verify_quotes](#verify-multiple-quotes). Matching names alone cannot establish identity. Cite only what the passages establish. For example, “delivered by” leaves ownership and donation status open.
+
 ### Follow clues across notes
 
 A question can mention the courier and the artwork without naming the depot. Two notes might mention a carrier and a workshop. A third note giving directions to the depot could use only the carrier and workshop names. Ask for `follow_clues` to check for that connection.

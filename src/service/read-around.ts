@@ -1,10 +1,16 @@
 import { z } from 'zod';
-import { paragraphMatcher, validFind } from '../search/paragraph-match.js';
-import { isUntrustedPassage, untrustedEnvelope } from '../security/memory-trust.js';
+import { paragraphMatcher } from '../search/paragraph-match.js';
+import {
+  findPhrase,
+  paragraphBudget,
+  native,
+  oversized,
+  protectParagraph,
+  type ParagraphSelection,
+} from './native-paragraph.js';
 import type { MemoryFilter } from '../storage/memory-store.js';
-import type { ExpansionRow } from '../storage/retrieval.js';
 import type { SqliteStore } from '../storage/sqlite-store.js';
-import { citation, editionTime, expansionFor } from './evidence.js';
+import { editionTime, expansionFor } from './evidence.js';
 import { chunkId, pinnedBlocks } from './pinned-selector.js';
 
 export const aroundOptions = z
@@ -15,25 +21,13 @@ export const aroundOptions = z
     anchor_chunk_id: chunkId
       .exactOptional()
       .describe('A member of expand.chunk_ids. Defaults to the first.'),
-    find: z
-      .string()
-      .max(128)
-      .refine(
-        validFind,
-        'Use one line of up to 128 UTF-16 units with at least two letters or digits.',
-      )
+    find: findPhrase
       .exactOptional()
       .describe(
         'Optional name, code or phrase. Return literal matches within 32 sibling positions per side. Ignore case and outer spaces, normalize Unicode (NFKC), and require whole Latin and numeric edges.',
       ),
     direction: z.enum(['before', 'after', 'both']).exactOptional(),
-    max_bytes: z
-      .number()
-      .int()
-      .min(1024)
-      .max(8192)
-      .exactOptional()
-      .describe('UTF-8 bytes for the serialized tool result. Default 3072.'),
+    max_bytes: paragraphBudget,
   })
   .refine(
     (x) => x.anchor_chunk_id === undefined || x.expand.chunk_ids.includes(x.anchor_chunk_id),
@@ -42,30 +36,12 @@ export const aroundOptions = z
 export const aroundRequest = z.strictObject({ read_around: aroundOptions });
 export type AroundRequest = z.infer<typeof aroundRequest>;
 
-type Selection = {
-  rows: ExpansionRow[];
-  version: string;
-  editions: readonly (readonly [string, string])[];
-  occurrences: [string, string | undefined][];
-};
-
-function native(row: ExpansionRow) {
-  return (
-    row.block_id &&
-    row.chunk_id === 'block:' + row.block_id &&
-    row.kind === 'text_block' &&
-    row.block_type === 'paragraph' &&
-    !row.asset_id &&
-    !row.modality
-  );
-}
-
 // Called only inside the snapshot where the complete source version was checked.
 // The result is an addition to the cited excerpts, never a new page selector.
 export function readAround(
   store: SqliteStore,
   request: AroundRequest['read_around'],
-  selected: Selection,
+  selected: ParagraphSelection,
   filter: MemoryFilter,
 ) {
   const {
@@ -92,26 +68,13 @@ export function readAround(
     { ...expand, pin_sources: true },
     new Map(selected.editions),
   );
-  type Paragraph = ExpansionRow & { original?: string };
-  const oversized = (row: Paragraph) =>
-    row.text_length > 8192 ||
-    (row.original !== undefined && row.original.length > 8192 && [...row.original].length > 8192);
-  const protect = (row: Paragraph) => {
-    if (!native(row) || row.page_id !== page || !row.text.trim()) return;
-    const url = citation(page, row.block_id);
-    // A different Markdown rendition cannot clear a native warning.
-    if (
-      matches &&
-      (!row.original?.trim() ||
-        (row.original !== row.text && untrustedEnvelope(row.original, url).warnings.length))
-    )
-      return;
-    const quoted = untrustedEnvelope(row.text, url);
-    if (!quoted.warnings.length)
-      return isUntrustedPassage(row.trust_tier, row) ? quoted.text : row.text;
-  };
   const original = rows.get(0);
-  if (!original || oversized(original) || !protect(original))
+  if (
+    !original ||
+    oversized(original) ||
+    original.page_id !== page ||
+    !protectParagraph(original, !!matches)
+  )
     throw new Error('Choose a complete, unflagged paragraph as the anchor');
   const chunks: { offset: number; text: string; expand: ReturnType<typeof narrow> }[] = [];
   let limited = false;
@@ -142,7 +105,7 @@ export function readAround(
         sides.delete(sign);
         continue;
       }
-      const text = protect(row);
+      const text = row.page_id === page ? protectParagraph(row, !!matches) : undefined;
       if (!text) {
         sides.delete(sign);
         continue;

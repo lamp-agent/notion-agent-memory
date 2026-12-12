@@ -1,5 +1,6 @@
 import type { DatabaseSync, SQLInputValue, StatementSync, SQLOutputValue } from 'node:sqlite';
-import type { TrustTier } from '../security/memory-trust.js';
+import { paragraphMatcher } from '../search/paragraph-match.js';
+import { untrustedEnvelope, type TrustTier } from '../security/memory-trust.js';
 import { formatTimeRange } from '../ai/segments.js';
 import { fullChunkText, isCurrentChunk, isExternalMediaChunk } from './content-chunks.js';
 import { memoryWhere, type MemoryFilter } from './memory-store.js';
@@ -239,6 +240,29 @@ export class RetrievalStore {
       }
       return pattern?.test(String(text)) ? 1 : 0;
     });
+    // Segmented postings cannot exclude a literal match. In particular, a
+    // two-character Han name may be part of one longer token on another page.
+    let lastPhrase: string | undefined, matches: ReturnType<typeof paragraphMatcher>;
+    db.function(
+      'kb_mention',
+      { deterministic: true, directOnly: true },
+      (phrase, plain, rendered) => {
+        if (typeof phrase !== 'string' || typeof plain !== 'string' || typeof rendered !== 'string')
+          return 0;
+        if (lastPhrase !== phrase) {
+          matches = paragraphMatcher(phrase);
+          lastPhrase = phrase;
+        }
+        if (!matches(plain) || (plain !== rendered && !matches(rendered))) return 0;
+        // Ignore unusable matches before assigning each page its share of slots.
+        if (
+          untrustedEnvelope(plain, '').warnings.length ||
+          (plain !== rendered && untrustedEnvelope(rendered, '').warnings.length)
+        )
+          return 0;
+        return 1;
+      },
+    );
   }
   private stmt(sql: string) {
     let stmt = this.statements.get(sql);
@@ -318,34 +342,70 @@ export class RetrievalStore {
     };
     if (direction !== 'before') add(near(true), 1);
     if (direction !== 'after') add(near(false), -1);
+    return new Map(
+      this.paragraphRows([...ids.keys()], memory, mode === 'literal', pageId).map(
+        (row) => [ids.get(row.chunk_id)!, row] as const,
+      ),
+    );
+  }
+
+  /** Hydrate only visible selections. SQLite length and substr stop at U+0000.
+   * Reject those fragments rather than exposing a prefix as a full paragraph. */
+  paragraphRows(ids: string[], memory: MemoryFilter, original: boolean, pageId?: string) {
     const rows = this.expansionRows(
       {
-        pageId,
-        chunkIds: [...ids.keys()],
+        ...(pageId ? { pageId } : {}),
+        chunkIds: ids,
         offset: 0,
-        limit: ids.size,
+        limit: ids.length,
         textOffset: 0,
         textLimit: 8192,
       },
       memory,
     );
-    // SQLite length/substr stop at U+0000. A prefix must never be
-    // represented as a complete paragraph or open a path past it.
-    // Literal searches must match the native text as well as the rendered
-    // fragment. Fetch it only for visible rows, bounded like the excerpts.
     const sources = this.stmt(
       `SELECT block_id, CASE WHEN ? THEN substr(plain_text,1,8193) END AS original FROM blocks
-       WHERE page_id=? AND block_id IN (SELECT value FROM json_each(?))
+       WHERE block_id IN (SELECT value FROM json_each(?))
        AND NOT instr(plain_text,char(0)) AND NOT instr(markdown_fragment,char(0))`,
-    ).all(Number(mode === 'literal'), pageId, JSON.stringify(rows.map((r) => r.block_id)));
+    ).all(Number(original), JSON.stringify(rows.map((r) => r.block_id)));
     const originals = new Map(sources.map((r) => [r.block_id, r.original]));
-    const result = new Map<number, ExpansionRow & { original?: string }>();
+    const result: (ExpansionRow & { original?: string })[] = [];
     for (const row of rows) {
       if (!row.block_id || !originals.has(row.block_id)) continue;
-      const original = originals.get(row.block_id);
-      result.set(ids.get(row.chunk_id)!, typeof original === 'string' ? { ...row, original } : row);
+      const text = originals.get(row.block_id);
+      result.push(typeof text === 'string' ? { ...row, original: text } : row);
     }
     return result;
+  }
+
+  /** Scan only the eligible project. Literal filtering and the first
+   * occurrence on each page precede the cap, even for an unscoped pin. */
+  mentionCandidates(page: string, selected: string[], phrase: string, memory: MemoryFilter) {
+    const filter = memoryWhere(memory);
+    const hits = this.stmt(
+      `WITH visible AS MATERIALIZED (
+         SELECT s.page_id FROM sources s JOIN active_data_sources d USING(data_source_id)
+         JOIN sources anchor ON anchor.page_id=? AND s.data_source_id=anchor.data_source_id
+           AND s.scope=anchor.scope AND s.trust_tier=anchor.trust_tier
+         WHERE s.status='active' ${filter.sql}
+       ), matched AS MATERIALIZED (
+         SELECT b.block_id,b.page_id,b.position FROM visible v JOIN blocks b ON b.page_id=v.page_id
+         WHERE b.block_type='paragraph'
+           AND CASE WHEN NOT instr(b.plain_text,char(0)) AND NOT instr(b.markdown_fragment,char(0))
+             AND length(b.plain_text)<=8192 AND length(b.markdown_fragment)<=8192
+             THEN kb_mention(?,b.plain_text,coalesce(nullif(b.markdown_fragment,''),b.plain_text)) END
+       ), ranked AS (
+         SELECT u.chunk_id,u.page_id,
+           row_number() OVER (PARTITION BY u.page_id ORDER BY b.position,b.block_id) AS occurrence
+         FROM matched b JOIN content_chunks u ON u.chunk_id='block:'||b.block_id AND u.page_id=b.page_id
+         WHERE u.chunk_kind='text_block' AND u.asset_id IS NULL
+           AND NOT EXISTS (SELECT 1 FROM media_assets m WHERE m.block_id=b.block_id)
+           AND u.chunk_id NOT IN (SELECT value FROM json_each(?))
+       )
+       SELECT chunk_id FROM ranked ORDER BY occurrence,page_id=?,page_id LIMIT 65`,
+    ).all(page, ...filter.params, phrase, JSON.stringify(selected), page);
+    const ids = hits.slice(0, 64).map((r) => String(r.chunk_id));
+    return { limited: hits.length > 64, rows: this.paragraphRows(ids, memory, true) };
   }
 
   lexical(input: RetrievalInput, limit: number): SearchHit[] {

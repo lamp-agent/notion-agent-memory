@@ -9,6 +9,7 @@ import {
   NOTION_ID_PATTERN,
 } from '../domain/types.js';
 import { externalEmbedUrl } from '../service/media-ingestion.js';
+import { mentionOptions } from '../service/find-mentions.js';
 import { aroundOptions } from '../service/read-around.js';
 import { quoteGroups } from '../service/quote-batch.js';
 import { validQuote } from '../service/evidence.js';
@@ -109,6 +110,11 @@ const expandInput = z
       .regex(/^[A-Za-z0-9_-]{43}$/)
       .exactOptional()
       .describe('Copy the pinned version from recall or source_version from the previous window.'),
+    find_mentions: mentionOptions
+      .exactOptional()
+      .describe(
+        'Use alone to look up an exact name or phrase from a pinned paragraph across the same scope, data source and trust tier. May include other paragraphs on the original page. source_version belongs to the input. Check each match with its own expand. An empty result is inconclusive.',
+      ),
     read_around: aroundOptions
       .exactOptional()
       .describe(
@@ -133,10 +139,12 @@ const expandInput = z
   })
   .refine(
     (input) =>
-      input.verify_quotes === undefined && input.read_around === undefined
+      input.verify_quotes === undefined &&
+      input.read_around === undefined &&
+      input.find_mentions === undefined
         ? input.page_id !== undefined || input.chunk_ids !== undefined
         : Object.keys(input).length === 1,
-    'Provide a page ID or one or more chunk IDs, or use verify_quotes or read_around alone',
+    'Provide a page ID or one or more chunk IDs, or use verify_quotes, read_around or find_mentions alone',
   )
   .refine(
     (input) =>
@@ -286,7 +294,7 @@ export function registerMemoryTools(
     'memory_expand',
     {
       description:
-        'Read a page or chunks. Pass the complete expand object from recall. Keep expected_version when paging. For missing context around a pinned paragraph, use read_around alone. For one or more pinned block quotes, use verify_quotes alone with the original selectors. Check each quote_checks entry against its returned chunk. A stale selector fails the whole call. A match alone cannot establish a claim. include_visual_base64 can return vault images or video frames as native MCP image blocks.',
+        'Read a page or chunks. Pass the complete expand object from recall. Keep expected_version when paging. For missing context around a pinned paragraph, use read_around alone. To trace a specific name across pages, use find_mentions alone. For one or more pinned block quotes, use verify_quotes alone with the original selectors. Check each quote_checks entry against its returned chunk. A stale selector fails the whole call. A match alone cannot establish a claim. include_visual_base64 can return vault images or video frames as native MCP image blocks.',
       inputSchema: expandInput,
       annotations: { readOnlyHint: true },
     },

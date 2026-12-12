@@ -1,3 +1,4 @@
+import { findMentions, mentionRequest, type MentionRequest } from './find-mentions.js';
 import { aroundRequest, readAround, type AroundRequest } from './read-around.js';
 import { quoteBatch, type QuoteBatch } from './quote-batch.js';
 import type { MediaToolOptions } from '../ai/media-tools.js';
@@ -29,10 +30,12 @@ export interface ExpandInput extends EvidenceSelection {
 
 // Preserve the existing single-read interface for callers that extend it.
 // A batch carries all filters and offsets inside its own selectors and quotes.
+type NoWindow = { [K in keyof ExpandInput]?: never };
 export type ExpandRequest =
-  | (ExpandInput & { verify_quotes?: never; read_around?: never })
-  | (QuoteBatch & { read_around?: never } & { [K in keyof ExpandInput]?: never })
-  | (AroundRequest & { verify_quotes?: never } & { [K in keyof ExpandInput]?: never });
+  | (ExpandInput & { verify_quotes?: never; read_around?: never; find_mentions?: never })
+  | (QuoteBatch & NoWindow & { read_around?: never; find_mentions?: never })
+  | (AroundRequest & NoWindow & { verify_quotes?: never; find_mentions?: never })
+  | (MentionRequest & NoWindow & { verify_quotes?: never; read_around?: never });
 
 function integer(value: number, min: number, max: number) {
   if (!Number.isSafeInteger(value) || value < min || value > max)
@@ -306,8 +309,12 @@ export class MemoryExpansion {
   }
 
   async expand(input: ExpandRequest) {
-    if (input.read_around !== undefined) {
-      const { read_around: request } = aroundRequest.parse(input);
+    if (input.read_around !== undefined || input.find_mentions !== undefined) {
+      const query =
+        input.find_mentions !== undefined
+          ? mentionRequest.parse(input)
+          : aroundRequest.parse(input);
+      const request = 'find_mentions' in query ? query.find_mentions : query.read_around;
       return this.store.retrieval.withSnapshot(() => {
         const { read, filter } = this.prepare(
           { ...request.expand, limit: 16 },
@@ -315,7 +322,9 @@ export class MemoryExpansion {
           true,
         );
         // Check the full ordered selector before selecting a single anchor.
-        return readAround(this.store, request, read(), filter);
+        return 'find_mentions' in query
+          ? findMentions(this.store, query.find_mentions, read(), filter)
+          : readAround(this.store, query.read_around, read(), filter);
       });
     }
     if (input.verify_quotes !== undefined) return this.verifyBatch(quoteBatch.parse(input));

@@ -405,6 +405,9 @@ test('answer-from-memory follows clues only on explicit current requests and pre
     assert.match(messages[0].content.text, /related and nearby passages as leads/);
     assert.match(messages[0].content.text, /read_around.*anchor_chunk_id/);
     assert.match(messages[0].content.text, /add find inside read_around/);
+    assert.match(messages[0].content.text, /find_mentions.*expand, find/);
+    assert.match(messages[0].content.text, /Omit incidental details/);
+    assert.doesNotMatch(plain.messages[0].content.text, /find_mentions/);
     assert.doesNotMatch(plain.messages[0].content.text, /read_around/);
     assert.equal(messages[0].content.text.includes('grouped_passages'), pin_sources === 'grouped');
   }
