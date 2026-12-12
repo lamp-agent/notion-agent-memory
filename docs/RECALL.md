@@ -27,7 +27,7 @@ Use the synthetic tests in `test/focused-excerpt.test.mjs`, `test/superseded-rec
 
 ## Measure visible evidence within 8 KiB
 
-A page-level hit can hide the answer hundreds of lines below the displayed excerpt. The two passage runners check the bytes an agent actually receives. These are local retrieval diagnostics on public data. They do not run a reader, grade generated answers or test abstention.
+A page-level hit can hide the answer hundreds of lines below the displayed excerpt. The passage runners check the bytes an agent actually receives. These are local retrieval diagnostics on public data. They do not run a reader, grade generated answers or test abstention.
 
 Run from a source checkout after the build above. Supply [LoCoMo10](https://github.com/snap-research/locomo/blob/3eb6f2c585f5e1699204e3c3bdf7adc5c28cb376/data/locomo10.json) and its [CC BY-NC 4.0 license](https://github.com/snap-research/locomo/blob/3eb6f2c585f5e1699204e3c3bdf7adc5c28cb376/LICENSE.txt) separately for the second command. Respect the dataset license, including its noncommercial restriction. Both files must match their pinned SHA-256 digests. No dataset or model weights are included.
 
@@ -50,3 +50,22 @@ Each session is an untitled page with one paragraph per turn. The harness uses p
 - **LoCoMo10** uses one store per conversation and preserves the speaker prefix. Images, captions, dates and annotations stay outside the engine. Following the [source evaluation categories](https://github.com/snap-research/locomo/blob/3eb6f2c585f5e1699204e3c3bdf7adc5c28cb376/task_eval/evaluation.py#L208-L217), report the 446 adversarial questions separately as excluded from this retrieval diagnostic. Four questions have no evidence and nine have unresolved references. The remaining 1,527 questions contain 2,329 references after deduplicating within each question. Use `groupMacro.fullAll` to give each of the ten conversations equal weight. Questions sharing a conversation are dependent.
 
 For paired comparisons, use the same copies of `scripts/evidence-utils.mjs` and each runner on both builds. Check the runner, dataset, runtime, options, input hashes and reference positions before comparing aligned questions. Inspect both improvements and regressions, serialized byte counts and latency. Report session-level and turn-level results separately because the index granularity and output budget differ.
+
+## Check earlier evidence at the time of a question
+
+The [MobileMem text dataset](https://huggingface.co/datasets/zjunlp/MobileMem/tree/989ba00900bddf4e0d4b0c7dd52f0840a7ee3a54/text) contains two independent synthetic histories. Download the MIT-licensed `text/mobilemem_data.json` separately. The runner checks SHA-256 `73977e068030cee506c32b4cd01cdec788938777450a57312b5f27ce136745b1`.
+
+```sh
+npm run --silent bench:mobilemem -- /path/to/mobilemem_data.json > mobile.json
+node -p 'require("./mobile.json").temporal.summary.earlier'
+node -p 'require("./mobile.json").retrospective.summary'
+```
+
+The 1,319 original questions include two whose cited message is empty. In every remaining question, the last message visible at the effective time is one of the reference messages. For 1,261 of those 1,317 questions, all reference messages come from the last visible session. A system that always returns the newest turn would therefore get credit for finding evidence in every required session on almost 96% of the questions, before accounting for output length.
+
+Use the two views separately.
+
+- **Earlier evidence** uses the 56 questions that need at least two sessions. Reconstruct each user's history through the inclusive `effective_timestamp` of the question. Cut off later messages even within a partially visible session. Keep the last visible session in the index. The primary metric `temporal.summary.earlier.fullAll` counts questions with a fully visible marked message from each earlier required session. Also check `temporal.summary.fullAll`, which includes the last required session.
+- **Retrospective lookup** searches the two full histories for all 1,317 questions. Later events and repeated facts can help or hinder retrieval. This measures the ability to find original sources when searching an archive. It cannot establish what was knowable at an earlier time. Use `allTurnsLocated` and `allTurnsFull` for every cited message, or `fullAll` for one complete marked message per required session.
+
+Both use the same 8 KiB disclosure rules as the other passage tests. The engine receives only original sender names and message text grouped by session, plus the current query. Profiles, graphs, answer keys, message IDs and cutoffs stay outside the index. The evaluator binds labels by source ID, timestamp, role and content. It accepts a different display name on an annotation and uses the original sender in retrieval. Per-question hashes cover the request, visible source and cutoff. Inspect each history separately as there are only two independent users. This is a retrieval diagnostic derived from [MobileMem](https://github.com/zjunlp/MobileMem) with a custom scoring protocol.
