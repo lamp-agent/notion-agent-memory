@@ -296,7 +296,9 @@ export class RetrievalStore {
     blockId: string,
     direction: 'before' | 'after' | 'both',
     memory: MemoryFilter,
+    mode: 'nearby' | 'literal' = 'nearby',
   ) {
+    const radius = mode === 'literal' ? 32 : 4;
     const near = (after: boolean) => {
       const order = after ? 'ASC' : 'DESC';
       return this.stmt(
@@ -304,8 +306,8 @@ export class RetrievalStore {
          ON n.page_id=b.page_id AND n.parent_block_id IS b.parent_block_id
          WHERE b.page_id=? AND b.block_id=? AND b.block_type='paragraph'
          AND (n.position,n.block_id)${after ? '>' : '<'}(b.position,b.block_id)
-         ORDER BY n.position ${order},n.block_id ${order} LIMIT 4`,
-      ).all(pageId, blockId);
+         ORDER BY n.position ${order},n.block_id ${order} LIMIT ?`,
+      ).all(pageId, blockId, radius);
     };
     const ids = new Map([['block:' + blockId, 0]]);
     const add = (rows: Row[], sign: number) => {
@@ -329,12 +331,21 @@ export class RetrievalStore {
     );
     // SQLite length/substr stop at U+0000. A prefix must never be
     // represented as a complete paragraph or open a path past it.
-    const incomplete = this.stmt(
-      `SELECT block_id FROM blocks WHERE page_id=? AND block_id IN (SELECT value FROM json_each(?))
-       AND (instr(plain_text,char(0)) OR instr(markdown_fragment,char(0)))`,
-    ).all(pageId, JSON.stringify(rows.map((r) => r.block_id)));
-    for (const { block_id } of incomplete) ids.delete('block:' + block_id);
-    return new Map(rows.filter((r) => ids.has(r.chunk_id)).map((r) => [ids.get(r.chunk_id)!, r]));
+    // Literal searches must match the native text as well as the rendered
+    // fragment. Fetch it only for visible rows, bounded like the excerpts.
+    const sources = this.stmt(
+      `SELECT block_id, CASE WHEN ? THEN substr(plain_text,1,8193) END AS original FROM blocks
+       WHERE page_id=? AND block_id IN (SELECT value FROM json_each(?))
+       AND NOT instr(plain_text,char(0)) AND NOT instr(markdown_fragment,char(0))`,
+    ).all(Number(mode === 'literal'), pageId, JSON.stringify(rows.map((r) => r.block_id)));
+    const originals = new Map(sources.map((r) => [r.block_id, r.original]));
+    const result = new Map<number, ExpansionRow & { original?: string }>();
+    for (const row of rows) {
+      if (!row.block_id || !originals.has(row.block_id)) continue;
+      const original = originals.get(row.block_id);
+      result.set(ids.get(row.chunk_id)!, typeof original === 'string' ? { ...row, original } : row);
+    }
+    return result;
   }
 
   lexical(input: RetrievalInput, limit: number): SearchHit[] {

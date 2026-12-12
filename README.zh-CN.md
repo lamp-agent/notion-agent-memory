@@ -208,6 +208,8 @@ notion-agent-memory doctor
 
 如果已经找到讨论方案的段落，却缺少最后拍板的那句话，可让智能体调用一次 `memory_expand` [补读上下文](docs/MEMORY.md#read-around-a-paragraph)。传入 `read_around: { expand: hit.expand, direction: "after" }`，保留完整版本和筛选条件。它只读同一层级相邻的原文，最多向后四段，默认返回上限为 3,072 字节。每段都有可单独核对的引用。页面有改动时需重新召回，找不到决定时仍应明确说明。
 
+讨论隔了很多段才回到同一件事时，可以[按原词查找](docs/MEMORY.md#find-a-repeated-name-or-phrase)。例如前文给一只木模起名叫“月牙”，后文只提别称。传入 `read_around: { expand: hit.expand, find: "月牙" }`，就会在同一小节内向前、向后各查最多 32 个位置，只返回包含该词且未选中的完整段落。若下一句可能只写“就这么定了”，省略 `find` 直接读相邻段落更合适。
+
 当答案分散在多篇笔记中时，可在当前时点的 `memory_recall` 请求中同时设置 `follow_clues: true`、`pin_sources: "compact"` 和 `detail_level: "auto_budget"`。[跨页查找线索](docs/MEMORY.md#follow-clues-across-notes)默认关闭。它只在本地利用剩余预算补充原文，保留原有结果。标有 `related` 的段落可能只是同名，引用前请核实上下文。
 
 `memory_recall` 可返回 L0 摘要、L1 概览（默认）或 L2 原文。`auto_budget` 在 UTF-8 字节预算内混合使用这三档。`pin_sources` 默认为 `false`，不固定版本。设为 `true` 会保留原有字段，并为每段证据附上版本校验参数。`"compact"` 同样校验版本，精简了元数据，给正文留出更多空间。

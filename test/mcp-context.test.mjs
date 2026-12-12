@@ -404,6 +404,7 @@ test('answer-from-memory follows clues only on explicit current requests and pre
     assert.deepEqual(JSON.parse(messages[1].content.text), q);
     assert.match(messages[0].content.text, /related and nearby passages as leads/);
     assert.match(messages[0].content.text, /read_around.*anchor_chunk_id/);
+    assert.match(messages[0].content.text, /add find inside read_around/);
     assert.doesNotMatch(plain.messages[0].content.text, /read_around/);
     assert.equal(messages[0].content.text.includes('grouped_passages'), pin_sources === 'grouped');
   }

@@ -157,11 +157,30 @@ const args = {
 
 Copy the complete versioned selector, including filters and the original ID order. A compact hit or a separately cited passage can supply its own selector. The anchor defaults to the first ID. All selected chunks must be native paragraphs from one page. For mixed groups, expand the whole selection first and use the relevant paragraph’s own selector. Use ordinary expansion for a clipped excerpt, page, heading or media item.
 
-The default direction is `both`. You can also request `before` or `after`. The reader looks at up to four sibling positions per side under the same parent. It skips selected paragraphs while counting their positions. A heading, empty or unavailable block, flagged text or oversized passage stops that side. The closest paragraphs get space first, with the following reply first on ties. The reader never cuts a new paragraph to fit. The limit of 1,024 to 8,192 UTF-8 bytes (default 3,072) covers the serialized tool result including JSON escaping. The request, JSON-RPC envelope and any further verification calls have separate costs.
+The default direction is `both`. You can also request `before` or `after`. Without a search phrase the reader looks at up to four sibling positions per side under the same parent. It skips selected paragraphs while counting their positions. A heading, empty or unavailable block, flagged text or oversized passage stops that side. The closest paragraphs get space first, with the following reply first on ties. The reader never cuts a new paragraph to fit. The limit of 1,024 to 8,192 UTF-8 bytes (default 3,072) covers the serialized tool result including JSON escaping. The request, JSON-RPC envelope and any further verification calls have separate costs.
 
 Read `chunks` in document order. Negative offsets precede the anchor and positive offsets follow it. Each chunk has protected text and an independent `expand` for [checking quotations](#verify-multiple-quotes). The top-level `source_version` belongs to the original selection. A changed version requires a fresh recall. Page dates and validity apply to all returned paragraphs. A historical filter still reads the indexed edition.
 
 `limited: true` indicates a size limit. An empty result or `limited: false` cannot establish that you have read the entire page. If the decision remains unclear, report the missing evidence. The prompt suggests this extra read when `follow_clues` is enabled. Recall itself never issues the extra call.
+
+#### Find a repeated name or phrase
+
+A meeting may introduce a supplier by name, then mention only the supplier’s code when confirming delivery much later. Use `find` inside `read_around` to follow a distinctive clue in the question or a visible passage. If you expect an adjacent reply like “Yes, on Friday” that omits the code, leave `find` out. Skip the extra read when the evidence already answers the question or there is no specific lead.
+
+```js
+const args = {
+  read_around: {
+    expand: hit.expand,
+    find: 'ZT-42',
+    direction: 'after',
+    max_bytes: 1536,
+  },
+};
+```
+
+With `find`, the reader checks up to 32 sibling positions in each requested direction and returns only matching, previously unselected paragraphs. Distances count skipped paragraphs. The same section, visibility and version rules apply. A heading, missing block, warning or oversized paragraph still ends that side, even if that block does not match. A match farther away can refer to a different subject. Use the returned block’s own selector to check the exact wording and attribution.
+
+Use a single line of up to 128 UTF-16 code units containing at least two letters or numbers. Matching ignores outer whitespace, case and Unicode compatibility differences, including full-width forms. Latin and numeric edges must match whole units, so `ZT-42` finds `ＺＴ-４２` in a Chinese sentence but skips `ZT-420`. Punctuation is literal. The phrase must appear both in native text and in the rendered passage. A link target or XML wrapper alone cannot supply a match. Quote the actual source spelling when verifying. An empty result can mean that the phrase occurs only in the original selection or beyond the search range.
 
 ### Follow clues across notes
 
