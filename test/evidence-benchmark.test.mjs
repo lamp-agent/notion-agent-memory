@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { evaluateFormats, scoringCopy } from '../scripts/bench-pins.mjs';
 import { evaluate, summarize } from '../scripts/bench-evidence.mjs';
 import { buildStore, observe, options, sha } from '../scripts/evidence-utils.mjs';
 
@@ -190,4 +191,23 @@ test('the observer rejects missing bodies, wrong bindings, duplicates and budget
     read(response([{ ...first, padding: '🧭'.repeat(options.max_tokens / 3) }])),
     /budget/,
   );
+});
+
+test('source format comparison scores the exact wire and reads only returned selectors', async () => {
+  const arms = await evaluateFormats(row);
+  const original = await evaluate(row);
+  assert.equal(arms.default.responseSha256, original.responseSha256);
+  assert.deepEqual(arms.compact.hits, original.hits);
+  assert.deepEqual(arms.pin.hits, original.hits);
+  assert.ok(arms.pin.bytes > arms.compact.bytes);
+  assert.equal(arms.compact.fullAll, true);
+  assert.doesNotMatch(JSON.stringify(arms), /private|zircon|secret|blue/);
+  const wire = JSON.stringify({
+    hits: [{ expand: { chunk_ids: ['block:a'], expected_version: 'v' } }],
+  });
+  const view = scoringCopy(wire, 'compact');
+  assert.equal(view.hits[0].block_id, 'a');
+  assert.equal(JSON.stringify(view), wire);
+  assert.throws(() => scoringCopy(wire.replace('block:a', 'other:a'), 'compact'));
+  assert.throws(() => scoringCopy(wire.replace('"expand"', '"block_id":"b","expand"'), 'compact'));
 });

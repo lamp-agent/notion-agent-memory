@@ -9,7 +9,7 @@ import { recallQuery } from '../storage/recall-query.js';
 import { createFocusLocator, excerptAt, retrievalExcerptLength } from '../storage/segmenter.js';
 import type { ConsumeAlerts, TriggeredAlert } from './prospective-memory.js';
 import { renderMemoryMarkdown } from '../notion/markdown-codec.js';
-import { expansionFor, type EvidenceFilter } from './evidence.js';
+import { expansionFor, type EvidenceFilter, type SourcePins } from './evidence.js';
 
 export type DetailLevel = 'l0' | 'l1' | 'l2' | 'auto_budget';
 type Level = Exclude<DetailLevel, 'auto_budget'>;
@@ -179,6 +179,47 @@ function display(
   };
 }
 
+type Passage = NonNullable<ReturnType<typeof display>> & { supporting_passages?: SupportingView[] };
+
+type CompactPassage = Pick<SupportingView, 'page_id' | 'trust_tier' | 'excerpt'> & {
+  detail_level: Level;
+  expand: Extract<Expansion, { expected_version: string }>;
+  block_id?: string;
+  warnings?: string[];
+  matched_via?: Exclude<MemoryHit['matched_via'] | Support['via'], 'retrieval'>;
+  graph_hops?: number;
+  memory_score?: number;
+  asset_id?: string | null;
+  start_ms?: number | null;
+  end_ms?: number | null;
+  page_number?: number | null;
+  requested_detail_level?: 'l2';
+  has_more?: boolean;
+};
+
+// Compact citations use the very same expansion arguments as the detailed
+// format. Keep media block IDs: an asset selector does not name its block.
+function compactPassage(passage: Passage | SupportingView): CompactPassage {
+  const { chunk_id, block_id, warnings, matched_via, expand, ...rest } = passage;
+  if (!expand || !('expected_version' in expand)) throw new Error('Missing pinned source');
+  return {
+    ...rest,
+    expand,
+    ...(block_id && chunk_id !== 'block:' + block_id ? { block_id } : {}),
+    ...(matched_via === 'retrieval' ? {} : { matched_via }),
+    ...(warnings.length ? { warnings } : {}),
+  };
+}
+
+function compactHit({ supporting_passages, ...main }: Passage) {
+  return {
+    ...compactPassage(main),
+    ...(supporting_passages
+      ? { supporting_passages: supporting_passages.map(compactPassage) }
+      : {}),
+  };
+}
+
 // Charge the decimal width of tokens_used itself, including transitions
 // across powers of ten. The payload passed here excludes those digits.
 function wireSize(payload: number) {
@@ -197,7 +238,7 @@ export function packRecall(
   store: DisclosureStore,
   input: EvidenceFilter & {
     include_superseded?: boolean;
-    pin_sources?: boolean;
+    pin_sources?: SourcePins;
     query?: string;
     detail_level?: DetailLevel;
     max_tokens?: number;
@@ -205,6 +246,8 @@ export function packRecall(
   },
   consume?: ConsumeAlerts,
 ) {
+  const compact = input.pin_sources === 'compact';
+  const hitBytes = (hit: Passage) => bytes(compact ? compactHit(hit) : hit);
   const level = input.detail_level ?? 'l1';
   if (!['l0', 'l1', 'l2', 'auto_budget'].includes(level))
     throw new Error('Invalid recall detail level');
@@ -214,7 +257,7 @@ export function packRecall(
   const ids = ranked.hits.flatMap((h) => [
     h.chunk_id,
     ...(ranked.support.get(h.page_id) ?? []).map((s) => s.hit.chunk_id),
-    ...(budget !== undefined || level === 'l0'
+    ...(compact || budget !== undefined || level === 'l0'
       ? []
       : h.additional_citations.slice(0, 8).map((c) => c.chunk_id)),
   ]);
@@ -230,9 +273,7 @@ export function packRecall(
     }
   }
   const result = {
-    hits: [] as (NonNullable<ReturnType<typeof display>> & {
-      supporting_passages?: SupportingView[];
-    })[],
+    hits: [] as Passage[],
     lineage: [] as Lineage[],
     lineage_truncated: ranked.lineage_truncated,
     triggered_prospective_memories: [] as TriggeredAlert[],
@@ -271,7 +312,7 @@ export function packRecall(
         h,
         detail,
         rows,
-        budget !== undefined,
+        compact || budget !== undefined,
         undefined,
         needsExpansion,
         input.include_compact_scores,
@@ -284,7 +325,7 @@ export function packRecall(
       h,
       detail,
       rows,
-      budget !== undefined,
+      compact || budget !== undefined,
       {
         body,
         external: h.block_id === null && store.untrustedBootstrap(h.page_id),
@@ -304,7 +345,7 @@ export function packRecall(
       if (budget !== undefined) {
         const count = result.omitted_hits;
         const delta =
-          bytes(view) +
+          hitBytes(view) +
           Number(result.hits.length > 0) +
           String(count - 1).length -
           String(count).length;
@@ -333,10 +374,16 @@ export function packRecall(
       })
       .slice(0, 2);
   });
+  const compactBudget = compact && level === 'auto_budget' && budget !== undefined;
+  function shortMatch(candidate: Support) {
+    return candidate.via === 'retrieval' && candidate.hit.excerpt.length < retrievalExcerptLength;
+  }
   function addSupport(index: number, candidate: Support) {
     const main = result.hits[index]!;
     if (
-      (main.detail_level === 'l0' && (level !== 'auto_budget' || !candidate.preferred)) ||
+      (main.detail_level === 'l0' &&
+        !(compactBudget && index < 3 && shortMatch(candidate)) &&
+        (level !== 'auto_budget' || !candidate.preferred)) ||
       (main.detail_level === 'l2' && !included[index]!.block_id)
     )
       return;
@@ -349,7 +396,9 @@ export function packRecall(
       input.pin_sources ? expand(candidate.hit) : undefined,
     );
     if (!view) return;
-    const cost = bytes(view) + (main.supporting_passages ? 1 : ',"supporting_passages":[]'.length);
+    const cost =
+      bytes(compact ? compactPassage(view) : view) +
+      (main.supporting_passages ? 1 : ',"supporting_passages":[]'.length);
     if (budget === undefined && supportBytes + cost > 8192) return;
     if (!admit(cost)) return;
     (main.supporting_passages ??= []).push(view);
@@ -367,7 +416,7 @@ export function packRecall(
     const updated = original.supporting_passages
       ? { ...view, supporting_passages: original.supporting_passages }
       : view;
-    if (!admit(bytes(updated) - bytes(original))) return false;
+    if (!admit(hitBytes(updated) - hitBytes(original))) return false;
     result.hits[i] = updated;
     if (detail === 'l2') remainingFull -= Buffer.byteLength(view.excerpt);
     return true;
@@ -376,11 +425,16 @@ export function packRecall(
   // the rest of the budget on long replies. Every page retains its primary.
   const longer: [number, Support][] = [];
   const prioritize = level === 'auto_budget' && supplements.some(([s]) => s?.preferred);
-  if (prioritize) {
+  if (prioritize || compactBudget) {
     for (const [i, h] of included.slice(0, 3).entries()) {
       const primary = result.hits[i]!;
       const first = supplements[i]![0];
-      if (first?.preferred && h.excerpt.length >= retrievalExcerptLength) addSupport(i, first);
+      if (
+        first &&
+        (first.preferred || (compactBudget && shortMatch(first))) &&
+        h.excerpt.length >= retrievalExcerptLength
+      )
+        addSupport(i, first);
       if (
         h.block_type === 'paragraph' &&
         !h.modality &&
@@ -423,8 +477,9 @@ export function packRecall(
   }
   // Independently verify the final serialization, including any shortened
   // lineage_truncated flag. The placeholder tokens_used is still zero.
-  result.tokens_used = wireSize(bytes(result) - 1);
-  if (result.tokens_used > (budget ?? Infinity))
+  const output = compact ? { ...result, hits: result.hits.map(compactHit) } : result;
+  output.tokens_used = wireSize(bytes(output) - 1);
+  if (output.tokens_used > (budget ?? Infinity))
     throw new Error('Recall response exceeds max_tokens');
-  return result;
+  return output;
 }

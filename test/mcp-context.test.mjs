@@ -337,7 +337,7 @@ test('answer-from-memory preserves empty scope, uses pinned read-only evidence a
       ...filters,
       query: question,
       reinforce: false,
-      pin_sources: true,
+      pin_sources: 'compact',
       detail_level: 'auto_budget',
       max_tokens: 8192,
       limit: 10,

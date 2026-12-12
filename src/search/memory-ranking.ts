@@ -1,3 +1,4 @@
+import type { SourcePins } from '../service/evidence.js';
 import { selectPassages } from './passage-selection.js';
 import { MEMORY_TIERS, type MemoryTier, type Modality } from '../domain/types.js';
 import { memoryActivation } from './memory-activation.js';
@@ -10,7 +11,7 @@ import { packRecall, type DetailLevel } from '../service/memory-disclosure.js';
 import type { ConsumeAlerts } from '../service/prospective-memory.js';
 import { isUntrustedPassage, untrustedEnvelope } from '../security/memory-trust.js';
 
-export interface RecallInput {
+export interface RecallInput<Pins extends SourcePins = boolean> {
   query: string;
   context_query?: string;
   detail_level?: DetailLevel;
@@ -22,11 +23,21 @@ export interface RecallInput {
   include_superseded?: boolean;
   include_history?: boolean;
   /** Include source-bound memory_expand arguments for each displayed passage. */
-  pin_sources?: boolean;
+  pin_sources?: Pins;
   reinforce?: boolean;
   /** Preserve ranking scores in compact output for CLI displays. */
   include_compact_scores?: boolean;
   limit?: number;
+}
+
+type AnyRecallInput = RecallInput<SourcePins>;
+type Reply = ReturnType<typeof packRecall>;
+type StandardReply = Extract<Reply, { hits: { chunk_id: string }[] }>;
+
+type CompactReply = Exclude<Reply, StandardReply>;
+
+function standardReply(reply: Reply): reply is StandardReply {
+  return reply.hits.every((hit) => 'chunk_id' in hit);
 }
 
 export interface BootstrapInput {
@@ -124,7 +135,7 @@ export class MemoryRanking {
 
   /** The provider lookup may await network I/O. Hydrate, rank, and disclose its
    * candidates only when the caller opens the final visibility snapshot. */
-  private async prepareRecall(input: RecallInput) {
+  private async prepareRecall(input: AnyRecallInput) {
     const query = input.query.trim();
     if (!query) throw new Error('Memory recall requires a query');
     const limit = bounded(input.limit ?? 10, 100);
@@ -166,7 +177,13 @@ export class MemoryRanking {
     };
   }
 
-  async recall(input: RecallInput, consume?: ConsumeAlerts) {
+  async recall(input: RecallInput, consume?: ConsumeAlerts): Promise<StandardReply>;
+  async recall(
+    input: RecallInput<'compact'> & { pin_sources: 'compact' },
+    consume?: ConsumeAlerts,
+  ): Promise<CompactReply>;
+  async recall(input: AnyRecallInput, consume?: ConsumeAlerts): Promise<Reply>;
+  async recall(input: AnyRecallInput, consume?: ConsumeAlerts) {
     const select = await this.prepareRecall(input);
     const fire =
       input.context_query &&
@@ -448,9 +465,13 @@ export class MemoryRanking {
       alerts,
     ]);
     const entries: BootstrapEntry[] = [];
-    const results: ReturnType<typeof packRecall>[] = [];
+    const results: StandardReply[] = [];
     const bootstrap = this.packBootstrap(input, consume, entries, (at) => {
-      for (const select of prepared) results.push(select(at).result);
+      for (const select of prepared) {
+        const { result } = select(at);
+        if (!standardReply(result)) throw new Error('Context requires explicit source identifiers');
+        results.push(result);
+      }
     });
     return { bootstrap: { ...bootstrap, entries }, results };
   }

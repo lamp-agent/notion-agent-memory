@@ -51,6 +51,16 @@ Each session is an untitled page with one paragraph per turn. The harness uses p
 
 For paired comparisons, use the same copies of `scripts/evidence-utils.mjs` and each runner on both builds. Check the runner, dataset, runtime, options, input hashes and reference positions before comparing aligned questions. Inspect both improvements and regressions, serialized byte counts and latency. Report session-level and turn-level results separately because the index granularity and output budget differ.
 
+## Compare source formats
+
+To measure how much evidence a version check leaves room for, use the same cleaned LongMemEval_S input as above.
+
+```sh
+npm run --silent bench:pins -- /path/to/longmemeval_s_cleaned.json > formats.json
+```
+
+The three entries under `arms` share one fresh index per question and run with reinforcement off. Compare `default` (unpinned), `pin` (versioned with separate IDs) and `compact` (versioned brief view). Each has its own `summary`, `categories` and per-question `results`. The compact scorer reads the block locator from the returned selector and checks that the serialized response is unchanged. No follow-up reads enter the score. The fixed order can warm the index, so use separate runs for latency comparisons.
+
 ## Check earlier evidence at the time of a question
 
 The [MobileMem text dataset](https://huggingface.co/datasets/zjunlp/MobileMem/tree/989ba00900bddf4e0d4b0c7dd52f0840a7ee3a54/text) contains two independent synthetic histories. Download the MIT-licensed `text/mobilemem_data.json` separately. The runner checks SHA-256 `73977e068030cee506c32b4cd01cdec788938777450a57312b5f27ce136745b1`.

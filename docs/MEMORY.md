@@ -35,7 +35,7 @@ Recall keeps the identifiers needed to expand a hit and reopen its source. If a 
 
 A budgeted recall measures the entire serialized result in UTF-8 bytes, including citations, alerts and metadata. This gives a conservative token estimate without a model-specific tokenizer. An empty response envelope must fit before any reminder can be consumed. Automatic packing reserves space for abstracts first and can upgrade the three leading hits to full passages. Check `omitted_hits` for evidence outside the budget. If an L2 request returns `has_more: true`, pass the entire `.expand` object to `memory_expand`.
 
-A default L1 or automatic recall can include up to two `supporting_passages` per page. Each carries its own block and chunk IDs, trust tier, quoted excerpt when external, and warnings. A `matched_via` of `retrieval` means the passage matched directly. An `adjacent` passage supplies context from an immediately neighboring question or possible reply under the same parent. Check the text before treating a neighbor as an answer.
+A default L1 or automatic recall can include up to two `supporting_passages` per page. Each carries its own source locator, trust tier, excerpt and any warnings. A `matched_via` of `retrieval` means the passage matched directly. An `adjacent` passage supplies context from an immediately neighboring question or possible reply under the same parent. Check the text before treating a neighbor as an answer.
 
 Supplements share the result budget and add at most 8,192 bytes in total when no budget is given. They do not consume page slots or increment access counts separately. Explicit L0, explicit L2, history and modality-filtered requests omit supplements. Automatic recall can defer a long full-text upgrade for a first-person question in English or Chinese so a short personal statement and a longer reply can fit together. This affects display priority only. Pronouns do not establish authorship. The task brief budgets primary results before additional passages. When a page overview must be shortened, its page link remains and inline sample anchors are removed to avoid citing the wrong block.
 
@@ -45,13 +45,11 @@ A verbatim question in the archive can outrank its answer. If a single question 
 
 ### Answer from memory
 
-In an MCP client, invoke the `answer-from-memory` prompt with `question` and optional `scope` and `as_of_iso`. The server recalls up to ten hits within 8 KiB with reinforcement off. It returns evidence and instructions for the client agent to check sources and write the answer. Omitting the scope searches all projects. An explicit empty string selects the empty scope. Check the source scope on each expansion before interpreting two records as a conflict. The displayed scope is limited to 256 code points.
+In an MCP client, invoke the `answer-from-memory` prompt with `question` and optional `scope` and `as_of_iso`. The server uses `pin_sources: "compact"` to recall up to ten hits within 8 KiB with reinforcement off. It returns evidence and instructions for the client agent to check sources and write the answer. Omitting the scope searches all projects. An explicit empty string selects the empty scope. Check the source scope on each expansion before interpreting two records as a conflict. The displayed scope is limited to 256 code points.
 
 An `as_of_iso` query checks the validity interval of each currently indexed record. An expansion includes `page_last_edited_time` and sets `edited_after_as_of` when the page was edited later. In that case, the current text cannot prove the wording that was present at the time.
 
-For the same workflow without prompt support, call `memory_recall` with `pin_sources: true`. Each hit and supporting passage gets its own `.expand` object. These arguments count toward the recall budget, so fewer passages may fit. Pass the chosen passage's entire `.expand` object to `memory_expand`, preserving its filters and `expected_version`.
-
-For example, to check when to fail over and who approved it, recall `{"query":"failover approval","scope":"platform","pin_sources":true,"reinforce":false}`. If the relevant passage says “Fail over after 15 minutes”, send these arguments to `memory_expand` to check the wording.
+Without prompt support, call `memory_recall` directly. For example, to check when to fail over and who approved it, use `{"query":"failover approval","scope":"platform","pin_sources":"compact","reinforce":false,"detail_level":"auto_budget","max_tokens":8192}`. Pass the chosen passage's complete `.expand` object to `memory_expand`. To check an exact phrase, add `verify_quote`.
 
 ```js
 const args = { ...passage.expand, verify_quote: 'Fail over after 15 minutes' };
@@ -60,6 +58,18 @@ const args = { ...passage.expand, verify_quote: 'Fail over after 15 minutes' };
 - **Check the wording.** `verify_quote` looks for the exact original text in the current window of one page body or one chunk. For a single chunk, leave `offset` at zero. When `quote_check.status` is `found`, `quote_check` gives the first match's URL and zero-based Unicode code point offsets `[start, end)` from the start of that body. Offsets refer to the displayed Markdown or extracted text before XML wrapping. For native content, the quote must also exist in the plain text of a single source block. Formatting can interrupt an otherwise continuous phrase. A page title alone is insufficient. `not_found_in_window` says nothing about other windows or sources. Follow `quote_check.next_text_offset` as `text_offset` if present. The overlap catches a phrase across a page break.
 - **Continue reading.** Keep the same selection and pass `source_version` back as `expected_version`. Use `next_offset` as `offset` for more chunks, or the relevant body's `next_text_offset` as `text_offset` for more text. To cite one block from a page or batch, switch to that block's `chunks[i].expand`, which has its own version. If a version check fails, repeat the pinned recall with the original filters. The version includes the ordered selection, normalized time, history, scope, tiers, local page revision, validity, trust and media bindings. A resync can conservatively invalidate a version. Reading a page never bypasses the current registry and visibility checks.
 - **Check the meaning.** Read the surrounding text before citing `quote_check.url`. An exact match alone cannot establish a claim. If only the delay is documented, cite it and say the approver is unknown. Cite both sides of unresolved conflicts and report read failures separately.
+
+### Choose a source format
+
+`memory_recall` accepts three `pin_sources` settings. Version checks count toward the recall budget.
+
+- `false` (default) leaves sources unpinned.
+- `true` keeps the usual response fields and adds a complete `.expand` object to each primary and supporting passage.
+- `"compact"` keeps that same `.expand` object, `page_id`, `trust_tier`, `detail_level` and `excerpt`. It preserves L1 anchors, external XML wrappers and media locators. It omits empty `warnings` and the default `matched_via: "retrieval"`, while retaining other values such as `"adjacent"`. It keeps available `asset_id`, `start_ms`, `end_ms` and `page_number` locators. It omits titles, separate URLs, speakers, ranking details and `additional_citations` even without a byte limit. Use `true` with unbudgeted L1 or L2 for the detailed view.
+
+For `auto_budget` with compact pins, the first three pages give short matching paragraphs a chance to fit before longer passages use up the budget. A primary abstract can therefore have a directly matched supporting passage, with a separate version check for each.
+
+Both pinned formats include `expected_version`, applicable filters and either `page_id` or `chunk_ids` inside `.expand`. Agents can copy it directly without parsing IDs. Compact passages omit the separate `chunk_id` and omit `block_id` when `expand.chunk_ids[0] === 'block:' + block_id`.
 
 ### Expand visual evidence
 
@@ -170,7 +180,7 @@ Automatic reflection is off by default. To schedule it, set `KB_ENABLE_WRITES=tr
 
 ## Use the HTTP API
 
-Send JSON via POST to `/api/v1/memory/bootstrap`, `/api/v1/memory/recall` or `/api/v1/memory/remember`. Each accepts the corresponding MCP tool's fields. All three require the daemon's bearer token. Remember also requires writes enabled. Use MCP for explicit supersession and consolidation.
+Send JSON via POST to `/api/v1/memory/bootstrap`, `/api/v1/memory/recall` or `/api/v1/memory/remember`. Each accepts the corresponding MCP tool's fields. All three require the daemon's bearer token. Remember also requires writes enabled. Use MCP for source expansion, explicit supersession and consolidation.
 
 With an HTTP daemon listening on loopback and its token in the client's environment, this POSIX-shell command reads the project brief.
 

@@ -197,9 +197,11 @@ notion-agent-memory doctor
 - **Resources**：`memory://profile` · `memory://context` · `memory://context/{scope}` · `memory://status`
 - **Prompts**：`load-user-context` · `answer-from-memory` · `save-session-memory`
 
-在支持 MCP 提示词的客户端中，调用 [`answer-from-memory`](docs/MEMORY.md#answer-from-memory) 时传入问题 `question`，可用 `scope` 限定项目，用 `as_of_iso` 按历史时点筛选有效记录。同一页面后续改写的内容无法还原成当时的原文。服务端返回证据和提示词，客户端的智能体逐项核对原文后作答。有效来源仍有分歧时，双方都要引用。证据不全时，只回答有依据的部分，并说明还有哪些信息无法确认。
+调用 MCP 提示词 [`answer-from-memory`](docs/MEMORY.md#answer-from-memory) 时传入问题 `question`，可用 `scope` 限定项目，用 `as_of_iso` 按历史时点筛选有效记录。同一页面后续改写的内容无法还原成当时的原文。提示词使用紧凑格式返回证据，引导智能体逐项核对原文。有效来源仍有分歧时，双方都要引用。证据不全时，只回答有依据的部分，并说明还有哪些信息无法确认。
 
-`memory_recall` 可返回 L0 摘要、L1 概览（默认）或 L2 原文。`auto_budget` 在 UTF-8 字节预算内混合使用这三档。设置 `pin_sources: true` 后，每段证据都带有版本校验参数。将该段的 `.expand` 完整传给 `memory_expand` 即可核对原文。这些参数也占用预算，能返回的段落可能会减少。
+客户端不支持提示词时，直接调用 `memory_recall`，将问题放入 `query`，设置 `pin_sources: "compact"` 和 `reinforce: false`。将所选段落的 `.expand` 原样传给 `memory_expand` 即可核对原文，无需解析 ID。
+
+`memory_recall` 可返回 L0 摘要、L1 概览（默认）或 L2 原文。`auto_budget` 在 UTF-8 字节预算内混合使用这三档。`pin_sources` 默认为 `false`，不固定版本。设为 `true` 会保留原有字段，并为每段证据附上版本校验参数。`"compact"` 同样校验版本，精简了元数据，给正文留出更多空间。
 
 ---
 

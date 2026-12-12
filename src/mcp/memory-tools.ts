@@ -59,10 +59,10 @@ export const recallInput = z.strictObject({
   as_of_iso: instant.exactOptional(),
   include_superseded: z.boolean().exactOptional(),
   pin_sources: z
-    .boolean()
+    .union([z.boolean(), z.literal('compact')])
     .exactOptional()
     .describe(
-      'Attach version-checked memory_expand arguments to each primary and supporting passage.',
+      'Use true for versioned expand arguments. "compact" keeps these arguments in the brief view even without a budget, omitting titles, separate URLs, ranking details, duplicate source IDs, empty warnings and the default retrieval label.',
     ),
   include_history: z.boolean().exactOptional(),
   reinforce: z.boolean().exactOptional(),

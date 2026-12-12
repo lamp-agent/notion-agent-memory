@@ -1,6 +1,8 @@
 import { canonicalHash, type MemoryTier } from '../domain/types.js';
 import type { DisclosureStore } from '../storage/disclosure-store.js';
 
+export type SourcePins = boolean | 'compact';
+
 export interface EvidenceFilter {
   scope?: string;
   as_of_iso?: string;
@@ -33,7 +35,7 @@ export function sourceVersion(selection: EvidenceSelection, editions: readonly s
  * levels and supplementary passages can refer to the same page. */
 export function expansionFor(
   store: DisclosureStore,
-  input: EvidenceFilter & { include_superseded?: boolean; pin_sources?: boolean },
+  input: EvidenceFilter & { include_superseded?: boolean; pin_sources?: SourcePins },
   pages = new Map<string, string>(),
 ) {
   const filters: EvidenceFilter = {

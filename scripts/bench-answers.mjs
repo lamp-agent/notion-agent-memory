@@ -154,9 +154,17 @@ async function collect(reader, { id, question, scope, as_of_iso, fields }, mode)
   }
   for (const hit of passages(evidence.hits)) {
     const pin = hit.expand;
-    assert.ok(pin.expected_version && pin.scope === scope && pin.as_of_iso === as_of_iso);
+    const [chunkId] = pin.chunk_ids ?? [];
+    const blockId = hit.block_id ?? (chunkId?.startsWith('block:') ? chunkId.slice(6) : null);
+    // These fixtures contain only native paragraphs and page titles.
+    assert.ok(blockId ? chunkId === 'block:' + blockId : pin.page_id === hit.page_id);
+    assert.ok(
+      pin.expected_version &&
+        pin.scope === scope &&
+        pin.as_of_iso === (as_of_iso === undefined ? undefined : new Date(as_of_iso).toISOString()),
+    );
     if (mode === 'preview') {
-      append(pin, hit.block_id, hit.trust_tier, hit.excerpt);
+      append(pin, blockId, hit.trust_tier, hit.excerpt);
       continue;
     }
     const full = await reader.expand(pin);
@@ -170,7 +178,7 @@ async function collect(reader, { id, question, scope, as_of_iso, fields }, mode)
       if (!chunk.block_id) continue;
       assert.equal(chunk.page_id, hit.page_id);
       assert.equal(chunk.next_text_offset, null);
-      if (hit.block_id) assert.equal(chunk.block_id, hit.block_id);
+      if (blockId) assert.equal(chunk.block_id, blockId);
       const args = chunk.expand ?? pin;
       assert.deepEqual(args.chunk_ids, [chunk.chunk_id]);
       append(args, chunk.block_id, chunk.content_trust_tier, chunk.text);

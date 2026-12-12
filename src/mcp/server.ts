@@ -216,7 +216,7 @@ function registerMemoryContext(
       const evidence = await memory.recall({
         query: question,
         ...filters,
-        pin_sources: true,
+        pin_sources: 'compact',
         reinforce: false,
         detail_level: 'auto_budget',
         max_tokens: 8192,

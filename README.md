@@ -195,15 +195,15 @@ Many memory MCP servers dump 20+ bloated schemas into every turn. `notion-agent-
 - Resources: `memory://profile` · `memory://context` · `memory://context/{scope}` · `memory://status`
 - Prompts: `load-user-context` · `answer-from-memory` · `save-session-memory`
 
-In a client that supports MCP prompts, use [`answer-from-memory`](docs/MEMORY.md#answer-from-memory) with a `question` and optional `scope` and `as_of_iso`. The server returns evidence and instructions. Your agent checks each claim against the original passage, cites both sides of an unresolved conflict and flags any part it cannot answer.
+Use the [`answer-from-memory` prompt](docs/MEMORY.md#answer-from-memory) with a `question` and optional `scope` and `as_of_iso`. It gives your agent compact evidence and instructions to check each claim, cite both sides of unresolved conflicts and flag gaps. Without prompt support, call `memory_recall` with the question as `query`, `pin_sources: "compact"` and `reinforce: false`. Pass the chosen passage's complete `.expand` object directly to `memory_expand` to check the text or request images and video keyframes.
 
 ---
 
 ## Core Engineering Highlights
 
 - **Four-Tier Cognitive Memory & Ebbinghaus Activation:** `core` (pinned, never decays), `episodic` (14-day half-life), `semantic` (180-day), `procedural` (365-day). Final score = `0.65 × relevance + 0.20 × importance + 0.15 × activation`, with logarithmic access reinforcement.
-- **Temporal Belief Supersession & Time-Travel:** Replacing an outdated belief (`memory_supersede`) creates explicit `supersedes` edges and bidirectional Notion links. Searching an obsolete term (`MySQL`) automatically resolves to the current belief (`PostgreSQL`), while `as_of_iso` reconstructs what was true on any earlier date.
-- **Progressive L0 / L1 / L2 disclosure.** Read abstracts, overviews (default) or original passages. `auto_budget` mixes levels within a UTF-8 byte limit. With `pin_sources: true`, `memory_recall` includes version checks that leave less room for passages. Pass a passage's full `.expand` object to `memory_expand` to check the text or request images and video keyframes.
+- **Temporal Belief Supersession & Time-Travel:** Replacing an outdated belief (`memory_supersede`) creates explicit `supersedes` edges and bidirectional Notion links. Searching an obsolete term (`MySQL`) automatically resolves to the current belief (`PostgreSQL`), while `as_of_iso` filters by the validity period. Later edits to the same page do not preserve its earlier text.
+- **Progressive L0 / L1 / L2 disclosure.** Read abstracts, overviews (default) or original passages. `auto_budget` mixes levels within a UTF-8 byte limit. `pin_sources` defaults to `false`. Use `true` to add version checks to each passage with its usual fields, or `"compact"` to keep the checks and spend fewer bytes on metadata.
 - **Multi-Hop Associative Graph (Personalized PageRank):** 12-iteration PPR over Notion relations, inline `@page` mentions, supersession chains, and episode derivations surfaces evidence up to 3 hops away even with zero keyword overlap.
 - **Zero-Loss Bidirectional Notion AST:** Editing a single paragraph inside a 20-block page containing hosted images and videos emits **1 block PATCH** and preserves all **20 block IDs**, comments, and protected media markers.
 - **Provenance & Prompt-Injection Firewall:** Tracks `human_authored`, `human_verified` (protected from automated overwrite), `agent_inferred`, and `external_untrusted`. Clipped web pages and captures cannot enter `core` memory or arm triggers, and are wrapped in `<untrusted_external_memory source="...">` with injection diagnostics.
