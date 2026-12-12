@@ -269,3 +269,23 @@ test('scattered terms and warning-bearing bodies give no priority to a later lon
     assert.notEqual(response.hits[index].detail_level, 'l2');
   }
 });
+
+test('an exact seventy percent share is eligible even at a floating point boundary', async (t) => {
+  // 5,850 * 0.7 rounds down to 4,094.999... in binary floating point.
+  const budget = 5850;
+  const target = 4095;
+  const base = report.slice(0, 3200);
+  const full = await crowded(t, [[base], ...incidental])({ max_tokens: 12000 });
+  const extra = target - Buffer.byteLength(JSON.stringify(full.hits[0]));
+  assert.equal(full.hits[0].detail_level, 'l2');
+  assert.ok(extra > 0);
+  const text = base.padEnd(base.length + extra, ' Then the temperature settled.');
+  const recall = crowded(t, [[text], ...incidental]);
+  const below = await recall({ max_tokens: budget - 1 });
+  const exact = await recall({ max_tokens: budget });
+  const above = await recall({ max_tokens: budget + 1 });
+  assert.equal(Buffer.byteLength(JSON.stringify(above.hits[0])), target);
+  assert.notEqual(below.hits[0].detail_level, 'l2');
+  assert.deepEqual(exact.hits[0], above.hits[0]);
+  assert.equal(exact.hits[0].detail_level, 'l2');
+});

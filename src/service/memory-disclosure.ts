@@ -484,7 +484,7 @@ export function packRecall(
   // Wait until both the three leading previews and the selected page
   // have been admitted. A later match must leave room for short earlier
   // statements. Price the complete exchange before changing any view.
-  const allowance = Math.floor((budget ?? 0) * 0.7);
+  const allowance = Math.floor(((budget ?? 0) * 7) / 10);
   const priority =
     compactBudget &&
     ranked.hits.length > leadingPages &&
