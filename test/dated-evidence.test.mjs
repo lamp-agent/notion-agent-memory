@@ -366,3 +366,116 @@ test('asked_at anchors the question independently of as_of_iso and source validi
     await assert.rejects(ask({ ...query, asked_at: value }));
   }
 });
+
+test('only a dated compact auto preview replaces an exact short overview with its pinned text', async (t) => {
+  const { page, sync, recall, expand } = await fixture(t);
+  const entries = [
+    'Tern census moved to the east hide.',
+    'Tern volunteers should bring a blue notebook.',
+  ];
+  const { blocks } = page('Field journal', occurrence(event), ...entries);
+  page('Undated journal', {}, 'Wren census is at noon.', 'Wren volunteers meet at the bridge.');
+  await sync();
+  const options = { detail_level: 'auto_budget', include_source_time: true, max_tokens: 4096 };
+  const preview = await recall(options);
+  const [main] = preview.hits;
+  const [extra] = main.supporting_passages;
+  const i = blocks.findIndex((b) => 'block:' + b.id === extra.expand.chunk_ids[0]);
+  assert.ok(i >= 0);
+  assert.equal(main.source_occurred_at, event);
+  undated(extra);
+  assert.equal(extra.detail_level, 'l2');
+  assert.equal(extra.excerpt, entries[i]);
+  const full = await expand(extra.expand);
+  assert.equal(full.source_version, extra.expand.expected_version);
+  assert.equal(full.chunks[0].block_id, blocks[i].id);
+  assert.equal(full.chunks[0].source_occurred_at, event);
+  assert.equal(full.chunks[0].text, extra.excerpt);
+  assert.deepEqual(await recall({ ...options, max_tokens: preview.tokens_used }), preview);
+  for (const override of [
+    { detail_level: 'l1' },
+    { include_source_time: false },
+    { pin_sources: true },
+    { pin_sources: false },
+  ]) {
+    const [hit] = (await recall({ ...options, ...override })).hits;
+    const [support] = hit.supporting_passages;
+    assert.equal(support.detail_level, 'l1');
+    assert.equal(support.excerpt, '[text] ' + entries[i] + '\n#' + blocks[i].id);
+    if (override.pin_sources !== false) assert.deepEqual(support.expand, extra.expand);
+  }
+  const [undatedHit] = (await recall({ ...options, query: 'Wren' })).hits;
+  undated(undatedHit);
+  assert.equal(undatedHit.supporting_passages[0].detail_level, 'l1');
+});
+
+test('a tight dated auto preview keeps the match inside shortened English and Chinese fragments', async (t) => {
+  const { page, sync, recall, expand } = await fixture(t);
+  const samples = [
+    ['Sandpiper', 'Morning field observations. '.repeat(33), ' met at the willow hide. ', 32],
+    ['银杏湾', '今天整理观鸟笔记。'.repeat(51), '的栈桥改到东边了。', 12],
+  ];
+  for (const [query, prefix, suffix] of samples)
+    page('Log', occurrence(day), prefix + query + suffix.repeat(50));
+  await sync();
+  for (const [query, prefix, suffix, width] of samples) {
+    const options = { query, include_source_time: true };
+    const original = await recall({ ...options, detail_level: 'l0' });
+    const [base] = original.hits;
+    assert.ok(base.excerpt.includes(query));
+    assert.ok(!base.excerpt.includes(prefix));
+    // One byte below the price of the ordinary L0 header. A full paragraph
+    // and its L1 overview are both too large to fit this budget.
+    const [hit] = (
+      await recall({
+        ...options,
+        detail_level: 'auto_budget',
+        max_tokens: original.tokens_used - 1,
+      })
+    ).hits;
+    assert.equal(hit.detail_level, 'l0');
+    assert.equal(hit.source_occurred_at, day);
+    assert.deepEqual(hit.expand, base.expand);
+    assert.ok(hit.excerpt.length < base.excerpt.length);
+    const fragment = hit.excerpt.replace(/^\[text\] /u, '').replace(/^…+|…+$/gu, '');
+    assert.ok(fragment.includes(query));
+    assert.ok(fragment.length <= width + 1 && fragment.length >= width - 2);
+    const text = prefix + query + suffix.repeat(50);
+    assert.ok(text.includes(fragment));
+    const full = await expand({ ...hit.expand, verify_quote: query + suffix.trimEnd() });
+    assert.equal(full.quote_check.status, 'found');
+    assert.equal(full.chunks[0].text, text);
+  }
+});
+
+test('complete short paragraphs survive a dated auto budget even when some stay at L0', async (t) => {
+  const { page, sync, recall, expand } = await fixture(t);
+  const originals = new Map();
+  for (const text of [
+    'Ibis volunteers meet behind the library on Tuesday.',
+    'Ibis counts go in the narrow green notebook.',
+    'Ibis 的观察记录交给周老师存档。',
+    'Ibis 后山的观察点周五暂停开放。',
+    'Ibis 借来的望远镜放在木柜第二层。',
+  ]) {
+    const { p } = page('Day book', occurrence(day), text);
+    originals.set(p.id, text);
+  }
+  await sync();
+  const args = { query: 'Ibis', include_source_time: true };
+  const baseline = await recall({ ...args, detail_level: 'l0' });
+  const { hits } = await recall({
+    ...args,
+    detail_level: 'auto_budget',
+    max_tokens: baseline.tokens_used,
+  });
+  assert.equal(hits.length, originals.size);
+  assert.ok(hits.some((hit) => hit.detail_level === 'l0'));
+  for (const hit of hits) {
+    const source = originals.get(hit.page_id);
+    assert.ok(source && hit.excerpt.includes(source));
+    assert.equal(hit.source_occurred_at, day);
+    const checked = await expand({ ...hit.expand, verify_quote: source });
+    assert.equal(checked.quote_check.status, 'found');
+  }
+});

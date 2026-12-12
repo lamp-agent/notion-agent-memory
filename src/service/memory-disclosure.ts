@@ -69,20 +69,42 @@ function focusSummaries(
         .trim();
 }
 
+// Reclaim some of a displayed date's cost from text already clipped
+// at L0. Keep complete short notes, locators and higher levels intact.
+function datedHeader(
+  hit: SearchHit,
+  row: DisclosureRow,
+  locate: ReturnType<typeof createFocusLocator>,
+) {
+  if (!row.l0_abstract.startsWith(row.badge)) return;
+  const preview = row.l0_abstract.slice(row.badge.length);
+  const wide = Buffer.byteLength(preview) > preview.length * 1.6;
+  if (hit.excerpt.length <= (wide ? 24 : 88) || preview.length >= hit.excerpt.length) return;
+  const width = wide ? 12 : 32;
+  const at = locate(preview, width);
+  row.l0_abstract = row.badge + excerptAt(preview, Math.max(0, at), width);
+}
+
 /** Only native text may supplement a primary hit. Quote each source separately,
- * including its own anchor, even when the primary also has a trust envelope. */
+ * with its own locator, even when the primary also has a trust envelope. */
 type Expansion = ReturnType<ReturnType<typeof expansionFor>>;
-function supportingView({ hit, via }: Support, row: DisclosureRow, expand?: Expansion) {
+function supportingView(
+  { hit, via }: Support,
+  row: DisclosureRow,
+  expand?: Expansion,
+  full?: string,
+) {
   if (!hit.block_id || row.external_media) return;
+  const body = full ?? row.l1_overview;
   const protectedText =
     row.trust_tier === 'external_untrusted'
-      ? untrustedEnvelope(row.l1_overview, hit.url)
-      : { text: row.l1_overview, warnings: [] };
+      ? untrustedEnvelope(body, hit.url)
+      : { text: body, warnings: [] };
   return {
     page_id: hit.page_id,
     chunk_id: hit.chunk_id,
     block_id: hit.block_id,
-    detail_level: 'l1' as const,
+    detail_level: full === undefined ? ('l1' as const) : ('l2' as const),
     matched_via: via,
     trust_tier: row.trust_tier,
     excerpt: protectedText.text,
@@ -241,7 +263,7 @@ function shortMatch(candidate: Support) {
   return candidate.via === 'retrieval' && candidate.hit.excerpt.length < retrievalExcerptLength;
 }
 
-function nativeParagraph(h: MemoryHit) {
+function nativeParagraph(h: SearchHit) {
   return h.block_type === 'paragraph' && !h.modality && !h.external_media;
 }
 
@@ -300,6 +322,7 @@ export function packRecall(
   const compact = input.pin_sources === 'compact';
   const hitBytes = (hit: Passage) => bytes(compact ? compactHit(hit) : hit);
   const level = input.detail_level ?? 'l1';
+  const compactBudget = compact && level === 'auto_budget';
   if (!['l0', 'l1', 'l2', 'auto_budget'].includes(level))
     throw new Error('Invalid recall detail level');
   const budget = input.max_tokens ?? (level === 'auto_budget' ? 2000 : undefined);
@@ -364,7 +387,20 @@ export function packRecall(
   }
   const expand = expansionFor(store, input, undefined, occurrences);
   function viewOf(h: MemoryHit, detail: Level, needsExpansion = false, fullLimit = remainingFull) {
-    if (detail !== 'l2')
+    if (detail !== 'l2') {
+      const pin = needsExpansion || input.pin_sources ? expand(h) : undefined;
+      const time = occurrence(h.page_id);
+      const row = rows.get(h.chunk_id);
+      if (
+        detail === 'l0' &&
+        compactBudget &&
+        time &&
+        row &&
+        locate &&
+        h.retrieval?.lexical_rank &&
+        nativeParagraph(h)
+      )
+        datedHeader(h, row, locate);
       return display(
         h,
         detail,
@@ -373,9 +409,10 @@ export function packRecall(
         undefined,
         needsExpansion,
         input.include_compact_scores,
-        needsExpansion || input.pin_sources ? expand(h) : undefined,
-        occurrence(h.page_id),
+        pin,
+        time,
       );
+    }
     if (!rows.has(h.chunk_id)) return null;
     const body = store.full(h, Math.min(fullLimit, remainingFull), renderMemoryMarkdown);
     if (body === null) return null;
@@ -433,7 +470,6 @@ export function packRecall(
       })
       .slice(0, 2);
   });
-  const compactBudget = compact && level === 'auto_budget';
   function hasSupport(index: number, candidate: Support) {
     return result.hits[index]!.supporting_passages?.some(
       (s) => s.chunk_id === candidate.hit.chunk_id,
@@ -452,10 +488,25 @@ export function packRecall(
     const row = rows.get(candidate.hit.chunk_id);
     if (!row) return;
     if (locate) focusSummaries(store, candidate.hit, row, locate, 'l1');
+    // An exact short paragraph can be cheaper than its overview, which
+    // repeats the block anchor already present in the pinned selector.
+    let full: string | undefined;
+    if (
+      compactBudget &&
+      main.source_occurred_at &&
+      shortMatch(candidate) &&
+      nativeParagraph(candidate.hit) &&
+      !candidate.hit.heading_path.length
+    ) {
+      const body = store.full(candidate.hit, remainingFull, renderMemoryMarkdown);
+      if (body && row.l1_overview === row.badge + body + '\n#' + candidate.hit.block_id)
+        full = body;
+    }
     const view = supportingView(
       candidate,
       row,
       input.pin_sources ? expand(candidate.hit) : undefined,
+      full,
     );
     if (!view) return;
     const cost =
@@ -464,6 +515,7 @@ export function packRecall(
     if (budget === undefined && supportBytes + cost > 8192) return;
     if (!admit(cost)) return;
     (main.supporting_passages ??= []).push(view);
+    if (full) remainingFull -= Buffer.byteLength(view.excerpt);
     supportBytes += cost;
   }
   // A first-person lookup may match both a short personal statement and
@@ -483,10 +535,31 @@ export function packRecall(
     if (detail === 'l2') remainingFull -= Buffer.byteLength(view.excerpt);
     return true;
   }
-  // Within the first three pages, fit short statements before spending
-  // the rest of the budget on long replies. Every page retains its primary.
+  // A fact requested directly can occur at the end of the strongest
+  // lexical hit. Recommendation questions often need other context.
   const longer: [number, Support][] = [];
   const prioritize = level === 'auto_budget' && supplements.some(([s]) => s?.preferred);
+  const lead = included[0];
+  const directLead =
+    lead &&
+    nativeParagraph(lead) &&
+    lead.retrieval?.lexical_rank === 1 &&
+    lead.retrieval.mode === 'lexical' &&
+    lead.retrieval.rerank_score === null &&
+    lead.matched_via === 'retrieval' &&
+    lead.excerpt.length >= retrievalExcerptLength;
+  if (
+    compactBudget &&
+    directLead &&
+    !personal &&
+    !input.as_of_iso &&
+    !input.include_history &&
+    !input.include_superseded &&
+    /[?？]$/u.test(input.query?.trim() ?? '') &&
+    !/\b(?:suggest|recommend|recommendations?|suggestions?)\b|推荐|建议/iu.test(input.query ?? '')
+  )
+    upgrade(0, 'l2');
+  // Retain each primary while offering short statements on the leading pages.
   if (prioritize || compactBudget) {
     for (const [i, h] of included.slice(0, leadingPages).entries()) {
       const primary = result.hits[i]!;
@@ -509,14 +582,9 @@ export function packRecall(
     // When ranking and lexical search agree on a long lead, complete
     // it before spending on later pages. Keep competing short statements
     // on the same page eligible for the personal evidence pass.
-    const lead = included[0];
     const second = supplements[0]?.[1];
     if (
-      lead &&
-      nativeParagraph(lead) &&
-      lead.retrieval?.lexical_rank === 1 &&
-      lead.matched_via === 'retrieval' &&
-      lead.excerpt.length >= retrievalExcerptLength &&
+      directLead &&
       !(second && shortMatch(second) && personalStatement(second.hit.excerpt)) &&
       !supplements.slice(leadingPages).some(([s]) => s?.preferred && shortMatch(s)) &&
       result.hits[0]!.detail_level === 'l0'

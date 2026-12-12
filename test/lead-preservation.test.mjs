@@ -70,3 +70,40 @@ test('a second personal reading takes precedence over completing the same long l
   for (const text of [april, may])
     assert.ok(both.supporting_passages.some((p) => p.excerpt.includes(text)));
 });
+
+test('a nonpersonal lookup keeps the answer at the end of a long lexical lead', async (t) => {
+  const report =
+    'The kiln calibration certificate goes with the firing log. ' +
+    'The meter was checked, the readings compared and the difference recorded. '.repeat(18) +
+    'The original was filed in the red binder on shelf seven.';
+  const service = 'The kiln was serviced in May 2024.';
+  const manual = 'Routine kiln maintenance is recommended. '.repeat(14);
+  const other = 'The kiln needs a new gasket.';
+  // A short match can start in the first slot or move ahead of a longer one.
+  for (const [question, extras] of [
+    ['Where did you file the kiln calibration certificate?', [service]],
+    ['Where was the kiln calibration certificate filed?', [manual, service]],
+  ]) {
+    const read = notebook(t, [[report, ...extras], [other]]);
+    const [first, second] = await read(question, 2600);
+    assert.equal(first.detail_level, 'l2');
+    assert.ok(first.excerpt.includes(report));
+    assert.ok(second.excerpt.includes(other));
+    const [wide] = await read(question, 3400);
+    assert.deepEqual(first.expand, wide.expand);
+    assert.ok(wide.supporting_passages.some((part) => part.excerpt.includes(service)));
+  }
+});
+
+test('a recommendation keeps a short preference ahead of a long lexical match', async (t) => {
+  const guide =
+    'The kiln calibration workshop covers kiln calibration methods. ' +
+    'First check the meter against the readings in the maintenance guide. '.repeat(20);
+  const preference = 'I prefer a weekend kiln workshop.';
+  const read = notebook(t, [[guide, preference], ['The kiln needs a gasket.']]);
+  const [recommendation] = await read('Can you recommend a kiln calibration workshop?', 2600);
+  assert.notEqual(recommendation.detail_level, 'l2');
+  assert.ok(recommendation.supporting_passages.some((s) => s.excerpt.includes(preference)));
+  const [direct] = await read('What does the kiln calibration workshop cover?', 2600);
+  assert.equal(direct.detail_level, 'l2');
+});
