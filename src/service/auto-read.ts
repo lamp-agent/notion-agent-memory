@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { aliasCue } from '../search/alias-cues.js';
 import { subjectTerms, withoutLabel } from '../search/context-terms.js';
+import { questionTopics } from '../search/mention-rank.js';
 import { paragraphMatcher, paragraphPattern } from '../search/paragraph-match.js';
 import { untrustedEnvelope } from '../security/memory-trust.js';
 import { nativeId, pinnedBlocks } from './pinned-selector.js';
@@ -75,6 +76,13 @@ function parts(main: z.infer<typeof section>) {
   return group.map((part, i) => ({
     id: ids[i]!,
     full: part.detail_level === 'l2',
+    overview:
+      part.detail_level === 'l1' &&
+      part.excerpt.endsWith(
+        '\n#' +
+          ids[i]!.slice(6) +
+          (main.trust_tier === 'external_untrusted' ? '</untrusted_external_memory>' : ''),
+      ),
     view: inspect({ ...part, trust_tier: main.trust_tier }),
   }));
 }
@@ -122,24 +130,49 @@ function sharedName(question: string, text: string) {
   }
 }
 
-// A second grouped hit gives us a page and its anchor without guessing
-// missing IDs from text. Keep the recall order and require a complete group.
-function secondaryPage(hits: unknown[], lead: z.infer<typeof section>, skip: string[]) {
+// Keep the established full-group choice. When it is unavailable, an
+// overview can point to a pinned neighborhood, never supply a quoted name.
+// Prefer question subjects missing from the lead and rare across previews.
+function secondaryPage(
+  question: string,
+  hits: unknown[],
+  lead: z.infer<typeof section>,
+  skip: string[],
+  shown: string[],
+) {
   if (!lead.page_id) return;
+  const candidates: { hit: z.infer<typeof section>; texts: string[] }[] = [];
   for (const hit of hits.slice(1)) {
     const next = section.safeParse(hit).data;
-    if (
-      !next?.page_id ||
-      next.page_id === lead.page_id ||
-      next.trust_tier !== lead.trust_tier ||
-      next.expand.chunk_ids.length < 2
-    )
+    if (!next?.page_id || next.page_id === lead.page_id || next.trust_tier !== lead.trust_tier)
       continue;
     const group = parts(next);
-    if (!group?.every(({ id, full, view }) => full && view && !view.clipped && skip.includes(id)))
-      continue;
-    if (compatibleWindows(lead.expand, next.expand)) return next;
+    if (!group || (group.length === 1 && group[0]!.full)) continue;
+    const texts: string[] = [];
+    for (const { id, full, overview, view } of group) {
+      if (!view || view.clipped || !(full ? skip.includes(id) : overview)) break;
+      texts.push(view.text);
+    }
+    if (texts.length !== group.length || !compatibleWindows(lead.expand, next.expand)) continue;
+    if (group.every((p) => p.full)) return next;
+    candidates.push({ hit: next, texts });
   }
+  if (!candidates.length) return;
+  const body = (s: string) => withoutLabel(s.normalize('NFKC'));
+  const primary = shown.map(body);
+  const pages = candidates.map((c) => c.texts.map(body));
+  const scores = pages.map(() => 0);
+  for (const word of questionTopics(question)) {
+    const pattern = paragraphPattern(word);
+    if (primary.some((t) => pattern.test(t))) continue;
+    const counts = pages.map((texts) => texts.filter((t) => pattern.test(t)).length);
+    const frequency = counts.reduce((a, b) => a + b, 0);
+    if (!frequency) continue;
+    const weight = Math.min(8, [...word].length) / frequency;
+    for (const [i, count] of counts.entries()) if (count) scores[i] = scores[i]! + weight;
+  }
+  const best = Math.max(...scores);
+  if (best > 0) return candidates[scores.indexOf(best)]!.hit;
 }
 
 // Only the prompt's ordinary, visible first response may influence this
@@ -154,7 +187,13 @@ export function planSupplement(question: string, result: unknown) {
   if (!first?.view || !group || group.some((p) => !p.view)) return;
   const { expand } = lead;
   const skip = exclude(parsed.data, expand);
-  const secondary = secondaryPage(parsed.data.hits, lead, skip);
+  const secondary = secondaryPage(
+    question,
+    parsed.data.hits,
+    lead,
+    skip,
+    group.map((p) => p.view!.text),
+  );
   const restore = group.filter((p) => p.view?.clipped).map((p) => p.id);
   const sources = group.flatMap(({ id, full, view }) => {
     if (!view || !full || view.clipped) return [];

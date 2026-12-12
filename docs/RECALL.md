@@ -130,6 +130,23 @@ Each arm rebuilds the same in-memory indexes. Both request compact pins, automat
 
 The comparison rejects changed prior passages, reordered pages, more than two supplements per page or incomplete additions. It verifies every returned selector by reopening it after scoring the second preview. Expanded text earns no credit. Each `after` row lists added positions and how they were found. In `delta`, `addedPassages` counts new excerpts across requests, `addedMarkedTurns` counts those at annotated positions and `addedFullAll` counts newly complete questions. A complete question can require multiple additions. The annotations may omit other useful passages. These counts alone cannot measure answer accuracy or the relevance of every addition.
 
+## Measure automatic reading
+
+After building the project, use the pinned local files described above. Run from the source checkout.
+
+```sh
+npm run --silent bench:auto -- locomo /path/to/locomo10.json /path/to/LICENSE.txt > auto-locomo.json
+npm run --silent bench:auto -- mobilemem /path/to/mobilemem_data.json > auto-mobile.json
+node -p 'require("./auto-locomo.json").locomo.summary.delta.secondary'
+node -p 'require("./auto-mobile.json").temporal.summary.delta.auto'
+```
+
+The runner shares one grouped recall with clue following across three readings. `first` scores the original excerpts. `primary` adds one read with any second page removed from the plan. `auto` executes the complete plan under the same 3,072-byte result limit. Reopening a passage for verification earns no credit. Each track includes a summary, groups and per-question results. Compare `delta.primary` with `delta.secondary` to see what each step adds. `delta.auto` measures the total gain over the first display.
+
+For the strictest comparison, use `allTurnsFull`, which requires every marked turn in full. MobileMem's `fullAll` only requires one full marked turn per marked session. Keep the temporal and retrospective tracks separate because they overlap. These scores measure evidence coverage. The runner generates no answers.
+
+Request and response bytes for `primary` and `auto` count only their respective extra read. Add `first` once to get the total for either strategy. This excludes MCP transport framing and verification calls. `secondary.limited` counts requests with a second page and a limited result. `newlyLimited` counts only those where the primary read alone was unrestricted.
+
 ## Check answers and exact quotations
 
 The answer diagnostic uses 25 synthetic pages and 15 questions with 28 fields. The cases include changed decisions, different projects, insufficient evidence, external material and contradictory records. This is a small functional check. It does not estimate general question-answering accuracy.

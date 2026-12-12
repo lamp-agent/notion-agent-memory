@@ -26,8 +26,8 @@ function* hanFragments(question: string) {
   }
 }
 
-// The repeated phrase is already compulsory.
-function questionTopics(question: string | undefined, phrase: string) {
+// When tracing a name the repeated phrase is already compulsory.
+export function questionTopics(question: string | undefined, phrase = '') {
   if (!question) return [];
   const name = phrase.normalize('NFKC').toLowerCase().trim();
   const normalized = question.normalize('NFKC').toLowerCase();

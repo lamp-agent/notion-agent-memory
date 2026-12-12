@@ -348,3 +348,59 @@ test('a large secondary neighbor stops only its side, even if the next paragraph
   assert.equal(result.limited, true);
   assert.deepEqual(keys(result.secondary.chunks), [b[0], b[1]]);
 });
+
+test('a full primary read checks the second pin without opening an impossible neighborhood', async (t) => {
+  const {
+    store,
+    ids: [a, b],
+    pin,
+    around,
+    edit,
+    page,
+  } = fixture(
+    t,
+    ['Order', 'The pickup moved to Saturday.', '•'.repeat(1200)],
+    ['Details', 'Meet at the ferry.'],
+  );
+  const expand = await pin([a[0]], { scope: '', tiers: ['semantic'] });
+  const secondary = await pin([b[0]], { scope: '', tiers: ['semantic'] });
+  const probe = t.mock.method(store.retrieval, 'paragraphWindow');
+  const primary = await around({ expand, max_bytes: 1024 });
+  assert.equal(primary.limited, true);
+  assert.equal(primary.chunks.length, 1);
+  probe.mock.resetCalls();
+  const request = { expand, secondary, max_bytes: 1024 };
+  assert.deepEqual(await around(request), primary);
+  assert.deepEqual(
+    probe.mock.calls.map((c) => c.arguments[0]),
+    [page(0).source.page_id],
+  );
+  edit(1, ({ blocks }) => {
+    blocks[1].plain_text = blocks[1].markdown_fragment = 'Updated';
+  });
+  await assert.rejects(around(request), /changed since citation/);
+});
+
+test('the preflight respects the last byte of room for a secondary citation', async (t) => {
+  const {
+    store,
+    ids: [a, b],
+    pin,
+    around,
+    reader,
+  } = fixture(t, ['Project', 'A'.repeat(620), 'B'.repeat(4200)], ['Details', '!']);
+  const expand = await pin([a[0]]);
+  const secondary = await pin([b[0]]);
+  const request = { expand, secondary };
+  const result = await reader.expand({ read_around: { ...request, max_bytes: 3072 } });
+  const cost = bytes(result);
+  assert.ok(decode(result).limited);
+  assert.deepEqual(keys(decode(result).secondary.chunks), [b[1]]);
+  assert.ok(cost > 1024 && cost <= 3072);
+  assert.deepEqual(await around({ ...request, max_bytes: cost }), decode(result));
+  assert.equal((await around({ ...request, max_bytes: cost - 1 })).secondary, undefined);
+  const probe = t.mock.method(store.retrieval, 'paragraphWindow');
+  const tight = await around({ ...request, max_bytes: cost - 200 });
+  assert.equal(tight.secondary, undefined);
+  assert.equal(probe.mock.callCount(), 1);
+});

@@ -12,7 +12,8 @@ import {
 } from './native-paragraph.js';
 import type { MemoryFilter } from '../storage/memory-store.js';
 import type { SqliteStore } from '../storage/sqlite-store.js';
-import { editionTime, expansionFor, sourceVersion } from './evidence.js';
+import { untrustedEnvelope } from '../security/memory-trust.js';
+import { citation, editionTime, expansionFor, sourceVersion } from './evidence.js';
 import { chunkId, pinnedBlocks, skipBlocks, separateSkips } from './pinned-selector.js';
 
 type Selector = z.infer<typeof pinnedBlocks>;
@@ -199,7 +200,7 @@ export function readAround(
   const mentions: Mention[] = [];
   let limited = pool?.limited ?? false;
   const metadata = windowInfo(selected, anchor, expand.as_of_iso, trace?.from_chunk_id);
-  const result = () => ({
+  const result = (extra = secondary) => ({
     content: [
       {
         type: 'text' as const,
@@ -209,7 +210,7 @@ export function readAround(
           chunks,
           ...(restore_chunk_ids ? { restored } : {}),
           ...(pool ? { mentions } : {}),
-          ...(secondary?.chunks.length ? { secondary } : {}),
+          ...(extra?.chunks.length ? { secondary: extra } : {}),
         }),
       },
     ],
@@ -314,6 +315,25 @@ export function readAround(
     second.data_source_id === anchor.data_source_id &&
     second.trust_tier === anchor.trust_tier
   ) {
+    const pin = expansionFor(
+      store.disclosure,
+      { ...request.secondary, pin_sources: true },
+      new Map(other.editions),
+    );
+    const info = windowInfo(other, second, request.secondary.as_of_iso);
+    // Only shortcut an already limited response. Otherwise an empty or
+    // ineligible window must leave limited=false. Keep both version checks.
+    if (limited) {
+      // Underestimate every variable part of the smallest whole neighbor.
+      // A real block adds its ID, a nonempty body and possibly an URL suffix.
+      const text =
+        second.trust_tier === 'external_untrusted'
+          ? untrustedEnvelope('', citation(second.page_id)).text
+          : '';
+      const expand = { ...pin(second), chunk_ids: ['block:'] };
+      const lowerBound = result({ ...info, chunks: [{ offset: 1, text, expand }] });
+      if (Buffer.byteLength(JSON.stringify(lowerBound)) > max_bytes) return result();
+    }
     const window = store.retrieval.paragraphWindow(
       second.page_id,
       second.block_id,
@@ -323,12 +343,7 @@ export function readAround(
     );
     const center = window.get(0);
     if (center?.chunk_id === second.chunk_id && !oversized(center) && protectParagraph(center)) {
-      const pin = expansionFor(
-        store.disclosure,
-        { ...request.secondary, pin_sources: true },
-        new Map(other.editions),
-      );
-      secondary = { ...windowInfo(other, second, request.secondary.as_of_iso), chunks: [] };
+      secondary = { ...info, chunks: [] };
       for (const id of request.secondary.chunk_ids) sent.add(id);
       neighbors(window, second.page_id, pin, secondary.chunks, false);
     }
