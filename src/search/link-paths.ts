@@ -141,7 +141,11 @@ export function linkedPath(
         const score = strength + 2 * relevant + extra.filter((r) => early.has(r)).length;
         if (score > best) {
           best = score;
-          bundle = extra;
+          // A weak query match confined to an already visible paragraph
+          // can pull in an unrelated set of names. Require a direct match
+          // in a new passage or a full unit of topic support. If the best
+          // path fails, keep the normal order instead of trying weaker ones.
+          bundle = relevant >= 1 || extra.some((r) => focus(r) > 0) ? extra : [];
         }
       }
     }

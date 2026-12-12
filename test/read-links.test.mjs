@@ -673,7 +673,7 @@ function planTrail(seed, first, far, options = {}) {
     seeds,
     ranked,
     (text) => withoutLabel(text.normalize('NFKC')),
-    (r) => (r.text.includes('parcel') ? 1 : 0),
+    (r) => (r.text.includes('parcel') ? (options.support ?? 1) : 0),
   ).map((r) => r.id);
 }
 
@@ -828,4 +828,16 @@ test('a speaker exchange keeps its ranked replies without promoting a competing 
   assert.equal(reserved, 1);
   assert.equal(ranked[0], reply);
   assert.deepEqual(follow([reply]), []);
+});
+
+test('weak overlap confined to a displayed paragraph cannot pull in an unrelated chain', () => {
+  const seed = 'A parcel was left for Ember.';
+  const connector = 'Ember took the ferry to Apple Grove.';
+  const terminal = 'Apple Grove has a new crossing.';
+  assert.deepEqual(planTrail(seed, connector, terminal, { support: 0.35 }), []);
+  assert.deepEqual(planTrail(seed, connector, terminal), ['middle', 'late']);
+  assert.deepEqual(
+    planTrail(seed, connector, 'Apple Grove received the parcel.', { support: 0.35 }),
+    ['middle', 'late'],
+  );
 });
