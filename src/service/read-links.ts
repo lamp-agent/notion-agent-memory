@@ -165,8 +165,9 @@ export function readLinks(
   }
   const rank = linkRanker(question, seeds, nodes.values());
   probe(seeds);
-  const ranked = () => rank([...nodes.values()].filter((n) => !excluded.has(n.id)));
-  probe(ranked().slice(0, 6));
+  const candidates = () => [...nodes.values()].filter((n) => !excluded.has(n.id));
+  probe(rank(candidates()).ranked.slice(0, 6));
+  const { ranked, reserved, follow } = rank(candidates());
   const dates = new Map(selections.flatMap((s) => s.occurrences));
   const pin = expansionFor(
     store.disclosure,
@@ -188,10 +189,10 @@ export function readLinks(
   const smallest = { text: '', expand: { ...pin(first), chunk_ids: ['block:'] }, same_page_as: 0 };
   const minimum = Buffer.byteLength(JSON.stringify(JSON.stringify(smallest))) - 2;
   let remaining = max_bytes - size();
-  for (const id of [...restore, ...ranked().map((n) => n.id)]) {
+  function append(id: string) {
     if (remaining < minimum) {
       limited = true;
-      break;
+      return false;
     }
     const item = rows.get(id);
     if (!item || minimum + Buffer.byteLength(item.text) > remaining) {
@@ -199,7 +200,7 @@ export function readLinks(
         limited = true;
         remaining = max_bytes - size();
       }
-      continue;
+      return false;
     }
     const { row, text } = item;
     // pin() also records occurrence dates for newly found pages.
@@ -222,10 +223,27 @@ export function readLinks(
       passages.pop();
       limited = true;
       remaining = max_bytes - size();
-      continue;
+      return false;
     }
     if (key !== undefined && origin === undefined) origins.set(key, passages.length - 1);
     remaining = max_bytes - used;
+    return true;
+  }
+  for (const id of restore) append(id);
+  const replies = ranked.slice(0, reserved).filter((row) => append(row.id));
+  const trail = remaining >= minimum ? follow(replies) : [];
+  // Try one chain within the actual escaped wire budget. A partial chain
+  // must not displace other evidence or leave a dangling same_page_as.
+  const start = passages.length;
+  const before = { remaining, limited };
+  const complete = trail.every((row) => append(row.id));
+  if (!complete) {
+    passages.length = start;
+    for (const [key, index] of origins) if (index >= start) origins.delete(key);
+    ({ remaining, limited } = before);
+  }
+  for (const row of ranked.slice(reserved)) {
+    if (!complete || !trail.includes(row)) append(row.id);
   }
   return result();
 }

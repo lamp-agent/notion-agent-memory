@@ -1,3 +1,4 @@
+import { linkedPath } from './link-paths.js';
 import { turnLabel } from './speaker-label.js';
 import { aliasCue } from './alias-cues.js';
 import { paragraphMatcher } from './paragraph-match.js';
@@ -263,7 +264,7 @@ export function linkRanker(question: string, seeds: LinkNode[], checked: Iterabl
       .slice(0, 8)
       .map((x) => ({ ...x, words: new Set(topics(x.row).filter((w) => !query.has(w))) }));
     const pair = complementaryPair(base, (n) => features(n).subjects, query, weight);
-    return base
+    const ranked = base
       .map(({ row, score, bridge }) => {
         let via = 0;
         for (const next of frontier) {
@@ -281,5 +282,18 @@ export function linkRanker(question: string, seeds: LinkNode[], checked: Iterabl
           (priority.get(a.row.id) ?? 8) - (priority.get(b.row.id) ?? 8) || b.score - a.score,
       )
       .map((x) => x.row);
+    // Only the final packer follows chains. A protected reply can serve
+    // as an anchor once it has actually fit into this result.
+    function follow(replies: LinkNode[]) {
+      if (dialogue) return [];
+      return linkedPath(
+        question,
+        [...seeds, ...replies],
+        ranked.slice(priority.size),
+        content,
+        (row) => matches(row, query),
+      );
+    }
+    return { ranked, reserved: priority.size, follow };
   };
 }

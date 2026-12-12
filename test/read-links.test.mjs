@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { linkedPath } from '../dist/search/link-paths.js';
+import { withoutLabel } from '../dist/search/context-terms.js';
 import { linkRanker } from '../dist/search/link-rank.js';
 import { turnLabel } from '../dist/search/speaker-label.js';
 import { canonicalHash } from '../dist/domain/types.js';
@@ -635,7 +637,7 @@ test('a copied template cannot stand in for distinct clues on two pinned pages',
   };
   const copy = { id: 'd', page: 'd', text: repeated, neighbors: [] };
   const rank = linkRanker('Which carpet invoice?', seeds, [...seeds, next, copy]);
-  assert.equal(rank([copy, next])[0], next);
+  assert.equal(rank([copy, next]).ranked[0], next);
 });
 
 test('overlapping fragments of one place name cannot promote a pair of pages', () => {
@@ -653,5 +655,177 @@ test('overlapping fragments of one place name cannot promote a pair of pages', (
     neighbors: [],
   }));
   const rank = linkRanker('What are the entrance and schedule?', [lead], [lead, next, ...matches]);
-  assert.equal(rank([...matches, next])[0], next);
+  assert.equal(rank([...matches, next]).ranked[0], next);
+});
+
+function planTrail(seed, first, far, options = {}) {
+  const row = (id, text) => ({ id, page: id, text, neighbors: [] });
+  const seeds = [row('anchor', seed)];
+  const middle = row('middle', first);
+  const last = row('late', far);
+  if (options.samePage) last.page = middle.page;
+  const rest = (options.others ?? ['Rain overnight.', 'Fold the spare.', 'Hot tea.']).map(
+    (text, i) => row(String(i), text),
+  );
+  const ranked = [middle, ...rest, last];
+  return linkedPath(
+    options.query ?? 'Which parcel?',
+    seeds,
+    ranked,
+    (text) => withoutLabel(text.normalize('NFKC')),
+    (r) => (r.text.includes('parcel') ? 1 : 0),
+  ).map((r) => r.id);
+}
+
+test('two independent headings can meet a pin at either end and tolerate distinct Han suffixes', () => {
+  assert.deepEqual(
+    planTrail(
+      'My parcel got １９.',
+      '19 was handed to Cedar Hall.',
+      'Cedar hall, locker seventeen.',
+    ),
+    ['middle', 'late'],
+  );
+  assert.deepEqual(
+    planTrail('春风在七号仓库。', '莲字二十领到的 parcel 名为春风。', '存单编号是莲字二十。', {
+      others: ['莲字十二是另一批。', '路上有雨。', '早安。'],
+    }),
+    ['late', 'middle'],
+  );
+  assert.deepEqual(
+    planTrail(
+      'The parcel went to Juniper.',
+      'Juniper chose Blue Door.',
+      'Blue doors will be painted.',
+    ),
+    [],
+  );
+});
+
+test('a repeated key, a single page, a speaker or an explicit query term cannot create a chain', () => {
+  const inputs = ['The parcel went to Blaise.', 'Blaise chose Orion.', 'Orion took the bus.'];
+  assert.deepEqual(planTrail(...inputs), ['middle', 'late']);
+  assert.deepEqual(planTrail(...inputs, { samePage: true }), []);
+  assert.deepEqual(planTrail(...inputs, { query: 'Parcel: did Blaise come?' }), []);
+  assert.deepEqual(planTrail(inputs[0], 'Blaise: I chose Orion.', inputs[2]), []);
+  assert.deepEqual(
+    planTrail(
+      'The parcel went to Cedar Hall.',
+      'Cedar Hall relayed to Cedar Hall.',
+      'Cedar Hall is open.',
+    ),
+    [],
+  );
+  assert.deepEqual(planTrail('The parcel went to 219.', '19 chose Orion.', inputs[2]), []);
+  assert.deepEqual(
+    planTrail('The parcel went to 19.', '19 chose Orion.', inputs[2], {
+      query: 'Where is parcel 219?',
+    }),
+    ['middle', 'late'],
+  );
+});
+
+test('a popular heading, repeated boilerplate and chains remote from the question stay in ordinary order', () => {
+  const inputs = ['The parcel went to Blaise.', 'Blaise chose Orion.', 'Orion took the bus.'];
+  const others = Array(6).fill('Send everything to Blaise.');
+  assert.deepEqual(planTrail(...inputs, { others }), []);
+  assert.deepEqual(planTrail(...inputs, { others: Array(3).fill('Blaise took a break.') }), []);
+  assert.deepEqual(planTrail('I saw Blaise.', inputs[1], inputs[2]), []);
+  assert.deepEqual(
+    planTrail('I lost the parcel.', inputs[1], inputs[2], {
+      others: ['Ask Blaise.', 'A walk.', 'Lunch.'],
+    }),
+    [],
+  );
+});
+
+test('try a complete cross-page chain after the reply and roll back metadata if it cannot fit', async (t) => {
+  const { ids, pin, read } = fixture(
+    t,
+    [
+      'Which parcel needs the key?',
+      'The parcel goes to Marigold.',
+      'The spare parcel key was copied.',
+      'Two parcel labels printed.',
+      'Spare parcel keys arrived.',
+    ],
+    [
+      'Marigold sent the spare parcel key to Birch Hill.',
+      'The spare key to the parcel office is missing.',
+    ],
+    ['Birch hill, use the bottom drawer. ' + '“木” & "A". '.repeat(49)],
+    ['I collected the spare parcel key from the drawer.', 'Check parcel office hours.'],
+  );
+  const sources = [await pin([ids[0][0]]), await pin([ids[3][0]])];
+  const options = { question: 'Which parcel needs the key?', share_page_metadata: true };
+  const wide = await read(sources, { ...options, max_bytes: 7000 });
+  const tight = await read(sources, { ...options, max_bytes: 3000 });
+  const skipped = await read(sources, { ...options, max_bytes: 3000, skip_chunk_ids: [ids[2][0]] });
+  assert.deepEqual(keys(wide).slice(0, 3), [ids[0][1], ids[1][0], ids[2][0]]);
+  assert.deepEqual(tight.passages, skipped.passages);
+  assert.ok(tight.limited);
+  assert.ok(!keys(tight).includes(ids[2][0]));
+  assert.ok(keys(tight).includes(ids[1][0]));
+  assert.equal(
+    tight.passages[keys(tight).indexOf(ids[1][0])].same_page_as,
+    keys(tight).indexOf(ids[1][1]),
+  );
+  const restored = await read(sources, {
+    ...options,
+    restore_chunk_ids: [ids[0][0]],
+    max_bytes: 7000,
+  });
+  assert.deepEqual(keys(restored).slice(0, 4), [ids[0][0], ids[0][1], ids[1][0], ids[2][0]]);
+  for (const [i, p] of tight.passages.entries()) {
+    if (p.same_page_as === undefined) continue;
+    assert.ok(p.same_page_as < i);
+    assert.ok(tight.passages[p.same_page_as].page_id);
+  }
+});
+
+test('an interior name may be short, but both ends of the path need stronger support', () => {
+  const steps = [
+    'Marigold called Calder about the delivery.',
+    'Rain overnight.',
+    'Tea ready.',
+    'A spare seat.',
+  ];
+  const lead = 'I sent a parcel to Marigold.';
+  assert.deepEqual(
+    planTrail(lead, 'Calder switched to Upper Dock.', 'Upper dock by the ferry.', {
+      others: steps,
+    }),
+    ['0', 'middle', 'late'],
+  );
+  assert.deepEqual(
+    planTrail(
+      'The parcel reached Marigold on Tuesday.',
+      'Calder switched to Upper Dock.',
+      'Upper dock by the ferry.',
+      { others: steps },
+    ),
+    [],
+  );
+});
+
+test('a speaker exchange keeps its ranked replies without promoting a competing chain', () => {
+  const lead = { id: 'q', page: 'one', text: 'Jules: Which parcel needs the key?', neighbors: [] };
+  const reply = {
+    id: 'r',
+    page: 'one',
+    text: 'Mira: The parcel goes to Marigold.',
+    neighbors: [{ id: 'q', offset: 1 }],
+  };
+  const others = [
+    'Marigold put the spare parcel key under Birch Hill.',
+    'The parcel desk closed.',
+    'Check the parcel label.',
+    'Parcel keys copied.',
+    'Birch Hill by the lake.',
+  ].map((text, i) => ({ id: String(i), page: String(i), neighbors: [], text }));
+  const rank = linkRanker('Which parcel needs the key?', [lead], [lead, reply, ...others]);
+  const { ranked, reserved, follow } = rank([reply, ...others]);
+  assert.equal(reserved, 1);
+  assert.equal(ranked[0], reply);
+  assert.deepEqual(follow([reply]), []);
 });
