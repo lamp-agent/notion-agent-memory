@@ -1,7 +1,8 @@
 // One grouped recall per question. Only the question and that response reach the planner.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { planRead } from '../dist/service/auto-read.js';
+import { canonicalHash } from '../dist/domain/types.js';
+import { planLinks, planRead } from '../dist/service/auto-read.js';
 import { MemoryExpansion } from '../dist/service/memory-expansion.js';
 import { ParagraphUnavailable } from '../dist/service/native-paragraph.js';
 import { scoringCopy, verifyPins } from './bench-groups.mjs';
@@ -34,7 +35,7 @@ function receipt(request, wire) {
 
 async function read(reader, request) {
   if (!request) return { cost: receipt() };
-  assert.equal(request.read_around.max_bytes, maxReadBytes);
+  assert.equal((request.read_around ?? request.read_links).max_bytes, maxReadBytes);
   let result;
   try {
     result = await reader.expand(request);
@@ -62,10 +63,13 @@ function comparePrimary(primary, auto) {
   if (extra !== undefined) assert.ok(Array.isArray(extra?.chunks) && extra.chunks.length);
 }
 
-// Both arms share the identical primary payload. Reopen each delivered paragraph once,
-// including restorations and remote mentions. Only return its original position.
-async function audit(reader, positions, request, body) {
-  const result = { restored: [], chunks: [], mentions: [], secondary: [] };
+// Primary and auto share the identical primary payload. A linked read is checked
+// independently. Only the positions of the original, reopened passages are scored.
+async function audit(reader, positions, plan, body) {
+  const linked = plan?.read_links;
+  const result = linked
+    ? { linked: [] }
+    : { restored: [], chunks: [], mentions: [], secondary: [] };
   if (!body) return result;
   const seen = new Set();
   const source = (id) => {
@@ -96,7 +100,34 @@ async function audit(reader, positions, request, body) {
     assert.equal(chunk.next_text_offset, null);
     assert.ok(chunk.text === part.text, 'Supplement text changed');
     result[kind].push([pos.session, pos.turn]);
+    return chunk;
   }
+  if (linked) {
+    assert.equal(body.selection, canonicalHash(linked), 'Linked request changed');
+    assert.ok(Array.isArray(body.passages));
+    const selected = new Set(linked.sources.flatMap((pin) => pin.chunk_ids));
+    for (const item of body.passages) {
+      const [id] = item.expand.chunk_ids;
+      assert.ok(!linked.skip_chunk_ids?.includes(id), 'Returned a skipped passage');
+      assert.ok(
+        !selected.has(id) || linked.restore_chunk_ids?.includes(id),
+        'Repeated a selected passage',
+      );
+      const chunk = await check('linked', item, item.page_id);
+      assert.equal(item.trust_tier, chunk.content_trust_tier);
+      for (const key of [
+        'epistemic_status',
+        'valid_from',
+        'valid_until',
+        'page_last_edited_time',
+        'source_occurred_at',
+      ]) {
+        assert.equal(item[key], chunk[key], 'Linked metadata changed: ' + key);
+      }
+    }
+    return result;
+  }
+  const request = plan.read_around;
   async function window(kind, data, pin) {
     assert.ok(pin, 'Unrequested window');
     assert.equal(data.source_version, pin.expected_version);
@@ -127,11 +158,30 @@ async function audit(reader, positions, request, body) {
   return result;
 }
 
-async function collect({ engine, positions }, query) {
+function checkSources(hits, query, links) {
+  assert.equal(links.question, query.trim());
+  let prior = -1;
+  for (const source of links.sources) {
+    const index = hits.findIndex((h) => h.expand.chunk_ids[0] === source.chunk_ids[0]);
+    assert.ok(index > prior, 'Unseen or reordered linked source');
+    assert.deepEqual(source, hits[index].expand, 'Incomplete linked source');
+    prior = index;
+  }
+  const selected = new Set(links.sources.flatMap((pin) => pin.chunk_ids));
+  for (const id of links.restore_chunk_ids ?? []) assert.ok(selected.has(id));
+  const full = hits
+    .flatMap((h) => [h, ...(h.supporting_passages ?? [])])
+    .filter((p) => p.detail_level === 'l2')
+    .map((p) => p.chunk_id);
+  for (const id of links.skip_chunk_ids ?? []) assert.ok(!selected.has(id) && full.includes(id));
+}
+
+async function collect({ engine, positions }, query, linked) {
   const request = { query, ...settings };
   const wire = JSON.stringify(await engine.recall(request));
-  // scoringCopy adds hidden locators for the scorer, which must never reach planRead.
+  // Both planners see the raw wire, before scoringCopy adds hidden locators.
   const plan = planRead(query, JSON.parse(wire));
+  const linkPlan = linked ? planLinks(query, JSON.parse(wire)) : undefined;
   const copy = scoringCopy(wire);
   const { hits, bytes, responseSha256 } = await observe(
     { engine: { recall: async () => copy }, positions },
@@ -151,8 +201,14 @@ async function collect({ engine, positions }, query) {
   const primary = await read(reader, plan && { read_around: lead });
   const auto = secondary ? await read(reader, plan) : primary;
   comparePrimary(primary, auto);
+  if (linkPlan) checkSources(copy.hits, query, linkPlan.read_links);
+  const linkRead = linked && (await read(reader, linkPlan));
   await verifyPins(engine, copy);
-  const supplied = await audit(reader, positions, plan?.read_around, auto.body);
+  const supplied = await audit(reader, positions, plan, auto.body);
+  if (linked)
+    supplied.linked = linkPlan
+      ? (await audit(reader, positions, linkPlan, linkRead.body)).linked
+      : [];
   const measured = (arm) => ({
     ...arm.cost,
     unavailable: !!arm.unavailable,
@@ -165,6 +221,7 @@ async function collect({ engine, positions }, query) {
     first: receipt(request, wire),
     primary: measured(primary),
     auto: measured(auto),
+    ...(linked && { linked: measured(linkRead) }),
     secondary: {
       requested: !!secondary,
       returned: !!auto.body?.secondary,
@@ -195,10 +252,10 @@ function score(row, mobile) {
   const pairs = (full) => views.filter((v) => v.full === full).map((v) => [v.session, v.turn]);
   const positions = { full: pairs(true), partial: pairs(false), ...supplied };
   const seen = new Set(positions.full.map(String));
-  const measure = (cost) => ({
+  const measure = (cost, visible = seen) => ({
     ...cost,
-    ...coverage(expected, seen, mobile),
-    ...(earlier && { earlier: coverage(earlier.expected, seen, mobile) }),
+    ...coverage(expected, visible, mobile),
+    ...(earlier && { earlier: coverage(earlier.expected, visible, mobile) }),
   });
   const base = measure(first);
   assert.equal(base.fullTurns, row.fullTurns);
@@ -214,6 +271,10 @@ function score(row, mobile) {
   const lead = measure(primary);
   for (const pair of supplied.secondary) seen.add(String(pair));
   const complete = measure(auto);
+  // Start again from first. The linked reader cannot inherit an auto-only passage.
+  const alternate = row.linked && new Set([...positions.full, ...supplied.linked].map(String));
+  const linked = alternate && measure(row.linked, alternate);
+  const difference = (a, b) => expected.filter((p) => a.has(String(p)) && !b.has(String(p))).length;
   function gain(a, b) {
     const diff = (x, y) => ({
       fullTurns: y.fullTurns - x.fullTurns,
@@ -237,11 +298,21 @@ function score(row, mobile) {
     first: base,
     primary: lead,
     auto: complete,
+    ...(linked && {
+      linked,
+      linkedVsAuto: {
+        wins: linked.allTurnsFull && !complete.allTurnsFull,
+        losses: complete.allTurnsFull && !linked.allTurnsFull,
+        addedTurns: difference(alternate, seen),
+        lostTurns: difference(seen, alternate),
+      },
+    }),
     secondary,
     delta: {
       primary: gain(base, lead),
       secondary: gain(lead, complete),
       auto: gain(base, complete),
+      ...(linked && { linked: gain(base, linked), linkedVsAuto: gain(complete, linked) }),
     },
   };
 }
@@ -252,6 +323,7 @@ function summarize(rows) {
     return Object.fromEntries(keys.map((key) => [key, sum((row) => select(row)[key])]));
   }
   const temporal = !!rows[0].earlier;
+  const linked = !!rows[0].linked;
   function scores(select) {
     const keys = ['fullTurns', 'fullAll', 'allTurnsFull'];
     return {
@@ -275,12 +347,16 @@ function summarize(rows) {
     first: arm('first'),
     primary: arm('primary'),
     auto: arm('auto'),
+    ...(linked && {
+      linked: arm('linked'),
+      linkedVsAuto: totals((r) => r.linkedVsAuto, ['wins', 'losses', 'addedTurns', 'lostTurns']),
+    }),
     secondary: totals(
       (r) => r.secondary,
       ['requested', 'returned', 'chunks', 'limited', 'newlyLimited'],
     ),
     delta: Object.fromEntries(
-      ['primary', 'secondary', 'auto'].map((k) => [k, scores((r) => r.delta[k])]),
+      Object.keys(rows[0].delta).map((k) => [k, scores((r) => r.delta[k])]),
     ),
   };
 }
@@ -295,9 +371,14 @@ function report(raw, mobile) {
   return { summary: summarize(results), groups, results };
 }
 
-export async function compareAuto(dataset, worlds) {
+export async function compareAuto(dataset, worlds, linked = false) {
   assert.ok(['locomo', 'mobilemem'].includes(dataset));
-  const adapter = { buildStore, observe: collect, options: settings };
+  assert.equal(typeof linked, 'boolean');
+  const adapter = {
+    buildStore,
+    observe: (handle, query) => collect(handle, query, linked),
+    options: settings,
+  };
   const meta = { options: settings, maxReadBytes };
   if (dataset === 'locomo') {
     const raw = await evaluateLocomo(worlds, adapter);
@@ -313,10 +394,13 @@ export async function compareAuto(dataset, worlds) {
 }
 
 if (import.meta.main) {
-  const [dataset, path, license, ...extra] = process.argv.slice(2);
+  const linked = process.argv[2] === '--linked';
+  const [dataset, path, license, ...extra] = process.argv.slice(linked ? 3 : 2);
   const locomo = dataset === 'locomo';
   if (!path || extra.length || !(locomo ? license : dataset === 'mobilemem' && !license))
-    throw new Error('Expected locomo locomo10.json LICENSE.txt or mobilemem mobilemem_data.json');
+    throw new Error(
+      'Expected [--linked] locomo locomo10.json LICENSE.txt or [--linked] mobilemem mobilemem_data.json',
+    );
   const data = readFileSync(path);
   const datasetSha256 = sha(data);
   const licenseSha256 = locomo ? sha(readFileSync(license)) : undefined;
@@ -327,7 +411,7 @@ if (import.meta.main) {
     assert.equal(datasetSha256, '73977e068030cee506c32b4cd01cdec788938777450a57312b5f27ce136745b1');
   const engineSha256 = buildDigest(),
     runnerSha256 = digest();
-  const result = await compareAuto(dataset, JSON.parse(data));
+  const result = await compareAuto(dataset, JSON.parse(data), linked);
   if (locomo) {
     const { scored, markedTurns } = result.locomo.summary;
     assert.deepEqual([result.locomo.groups.length, scored, markedTurns], [10, 1527, 2329]);
@@ -351,7 +435,7 @@ if (import.meta.main) {
   assert.equal(digest(), runnerSha256, 'Runner changed during run');
   console.log(
     JSON.stringify({
-      protocol: 'grouped-auto-v1',
+      protocol: linked ? 'grouped-auto-linked-v1' : 'grouped-auto-v1',
       dataset,
       datasetSha256,
       datasetRevision: locomo

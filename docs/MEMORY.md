@@ -161,6 +161,38 @@ Read `supplement.evidence.secondary.chunks` against the second page’s own anch
 
 The automatic reader looks for English and Chinese naming, labeling and renaming phrases. It skips marked-up or multiline sources, clipped text and passages longer than 1,024 UTF-16 units when choosing a name. It checks for proposals, withdrawals and competing names. When the cues tie, the reader falls back to the shared question terms or ordinary neighbors. These are language heuristics. They can miss an alias or pick an unrelated namesake. The prompt does not decide whether the additional context answers the question. Check each claim against its source, including the identity, project and date. Use `follow_clues: "true"` to choose your own next read. Both modes require omitting `as_of_iso`. The lower-level `memory_recall` tool still accepts a boolean only.
 
+### Follow leads across several pages
+
+When a question depends on more than one note, try the optional `linked` mode of `answer-from-memory`.
+
+```json
+{
+  "question": "Where do we collect the festival banners and who has the key?",
+  "follow_clues": "linked"
+}
+```
+
+This mode uses the same first recall as `auto`, including grouped pins by default. Both modes allow one additional local read with a 3,072-byte tool result. Choose `auto` to keep the first conversation together. Choose `linked` to let paragraphs from several pages compete for that space. A useful reply can be displaced. Neither mode runs for an `as_of_iso` request.
+
+The fourth message contains `supplement.status`. When it is `read`, inspect `supplement.evidence.passages`. Each row contains the original paragraph with any external text wrapping, a single-block `expand` selector, the page ID, trust, validity and edition metadata. Order reflects the search, never chronology. Check each passage in context with its own selector. An inferred connection between notes is only a lead. In particular, a common name cannot establish identity and a proposal cannot establish a final decision.
+
+To run the same type of search directly, supply only `read_links` to `memory_expand`. Here `hits` are native paragraph hits from a pinned recall.
+
+```js
+const request = {
+  read_links: {
+    question: 'Who has the festival key?',
+    sources: [hits[0].expand, hits[1].expand],
+    max_bytes: 3072,
+  },
+};
+```
+
+- Copy one to ten **complete** selectors with identical filters for the current view. Use distinct blocks, at most 48 in total. The server checks all pins in one SQLite snapshot. Even a stale last pin fails the request. The lead establishes the project, data source and trust tier. The first block in each of the first two selectors gets extra weight for nearby replies. The prompt moves the second page preferred by `auto` into that slot when available. A later group from another boundary cannot contribute search terms. A missing or ineligible lead can cause the automatic prompt to skip the read.
+- The reader looks up to two sibling positions on each side of each eligible block. A missing, oversized, flagged or non-paragraph block stops that direction. It can also find independent matches through up to two local full-text searches, each retaining at most 48 candidates. The second search can use words introduced by a reply. Nearby answers, uncommon terms shared across pages and connections to the lead affect ranking. The search needs no model or network call.
+- Selected blocks are omitted by default. Use `restore_chunk_ids` to request selected blocks in full before ranked additions. The automatic prompt requests restorations for likely clipped previews in the first group. To omit other displayed blocks, pass up to 64 distinct native IDs in `skip_chunk_ids`. No ID may be both skipped and selected.
+- `max_bytes` accepts 1,024 through 8,192 and defaults to 3,072. The limit includes the serialized tool envelope and escaping. It excludes requests, prompt framing and subsequent verification. More selectors increase the local request size. `selection` is the canonical hash of the parsed request body inside `read_links`. Reopen each passage with its own version. A result marked `limited` can reflect the search cap or omitted paragraphs. Even an empty result with `limited: false` cannot establish absence.
+
 ### Include neighbors from a second page
 
 When two hits describe different parts of a decision, pass both original selectors to one `memory_expand` call.

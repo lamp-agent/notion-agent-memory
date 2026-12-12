@@ -147,6 +147,16 @@ For the strictest comparison, use `allTurnsFull`, which requires every marked tu
 
 Request and response bytes for `primary` and `auto` count only their respective extra read. Add `first` once to get the total for either strategy. This excludes MCP transport framing and verification calls. `secondary.limited` counts requests with a second page and a limited result. `newlyLimited` counts only those where the primary read alone was unrestricted.
 
+### Compare multi-page reading under the same result limit
+
+```sh
+npm run --silent bench:auto -- --linked locomo /path/to/locomo10.json /path/to/LICENSE.txt > linked-locomo.json
+npm run --silent bench:auto -- --linked mobilemem /path/to/mobilemem_data.json > linked-mobile.json
+node -p 'require("./linked-locomo.json").locomo.summary.linkedVsAuto'
+```
+
+`--linked` preserves all three original readings and adds a fourth, using the same first display and a separate 3,072-byte read. In each track, compare `linked` to `auto` using `allTurnsFull`. Inspect both `linkedVsAuto.wins` and `linkedVsAuto.losses`. Even with identical totals, the two strategies can miss different questions. The same applies to `addedTurns` and `lostTurns`. Per-question `positions.linked` contains the extra passages only. Add the first display once for total service bytes.
+
 ## Check answers and exact quotations
 
 The answer diagnostic uses 25 synthetic pages and 15 questions with 28 fields. The cases include changed decisions, different projects, insufficient evidence, external material and contradictory records. This is a small functional check. It does not estimate general question-answering accuracy.

@@ -6,6 +6,7 @@ import { paragraphMatcher, paragraphPattern } from '../search/paragraph-match.js
 import { untrustedEnvelope } from '../security/memory-trust.js';
 import { nativeId, pinnedBlocks } from './pinned-selector.js';
 import { aroundRequest, compatibleWindows, type AroundRequest } from './read-around.js';
+import { linkRequest, type LinkRequest } from './read-links.js';
 
 const preview = z.object({
   detail_level: z.enum(['l0', 'l1', 'l2']),
@@ -75,6 +76,8 @@ function parts(main: z.infer<typeof section>) {
   if (group.length !== ids.length || !ids.every((id) => nativeId.safeParse(id).success)) return;
   return group.map((part, i) => ({
     id: ids[i]!,
+    level: part.detail_level,
+    tier: part.trust_tier ?? main.trust_tier,
     full: part.detail_level === 'l2',
     overview:
       part.detail_level === 'l1' &&
@@ -87,7 +90,7 @@ function parts(main: z.infer<typeof section>) {
   }));
 }
 
-function exclude(result: z.infer<typeof views>, expand: Selector) {
+function exclude(result: z.infer<typeof views>, selected: ReadonlySet<string>) {
   const ids = new Set<string>();
   for (const hit of result.hits) {
     const related = supporting.safeParse(hit);
@@ -95,7 +98,7 @@ function exclude(result: z.infer<typeof views>, expand: Selector) {
       const main = section.safeParse(item);
       if (!main.success) continue;
       for (const { id, view, full } of parts(main.data) ?? []) {
-        if (full && view && !view.clipped && !expand.chunk_ids.includes(id)) ids.add(id);
+        if (full && view && !view.clipped && !selected.has(id)) ids.add(id);
         if (ids.size === 64) return [...ids];
       }
     }
@@ -105,7 +108,7 @@ function exclude(result: z.infer<typeof views>, expand: Selector) {
 
 export function seenBlocks(result: unknown, expand: Selector) {
   const parsed = views.safeParse(result);
-  return parsed.success ? exclude(parsed.data, expand) : [];
+  return parsed.success ? exclude(parsed.data, new Set(expand.chunk_ids)) : [];
 }
 
 // Prefer shared identifiers, then named subjects. Avoid spending the
@@ -186,7 +189,7 @@ export function planSupplement(question: string, result: unknown) {
   const first = group?.[0];
   if (!first?.view || !group || group.some((p) => !p.view)) return;
   const { expand } = lead;
-  const skip = exclude(parsed.data, expand);
+  const skip = exclude(parsed.data, new Set(expand.chunk_ids));
   const secondary = secondaryPage(
     question,
     parsed.data.hits,
@@ -235,4 +238,68 @@ export function planSupplement(question: string, result: unknown) {
 // Page IDs belong to the observed response, never to the expansion request.
 export function planRead(question: string, result: unknown): AroundRequest | undefined {
   return planSupplement(question, result)?.request;
+}
+
+// Anchor on the first hit. Keep each subsequent page's selector intact so
+// that the expansion can validate every edition and the order of its blocks.
+export function planLinkedSupplement(question: string, result: unknown) {
+  const parsed = views.safeParse(result);
+  if (!parsed.success) return;
+  const lead = section.safeParse(parsed.data.hits[0]).data;
+  if (!lead?.page_id || !lead.trust_tier || lead.expand.as_of_iso || lead.expand.include_history)
+    return;
+  const sources: Selector[] = [];
+  const selected = new Set<string>();
+  const pages = new Set<string>();
+  const restore: string[] = [];
+  for (const [index, hit] of parsed.data.hits.entries()) {
+    if (sources.length === 10 || selected.size === 48) break;
+    const item = index ? section.safeParse(hit).data : lead;
+    if (!item?.page_id || item.trust_tier !== lead.trust_tier || pages.has(item.page_id)) continue;
+    const { expand } = item;
+    if (
+      (index && !compatibleWindows(lead.expand, expand)) ||
+      selected.size + expand.chunk_ids.length > 48 ||
+      expand.chunk_ids.some((id) => selected.has(id))
+    )
+      continue;
+    const group = parts(item);
+    if (
+      !group ||
+      group.some((p) => !p.view || p.tier !== lead.trust_tier || (p.level === 'l1' && !p.overview))
+    ) {
+      if (!index) return;
+      continue;
+    }
+    pages.add(item.page_id);
+    sources.push(expand);
+    for (const { id, view } of group) {
+      selected.add(id);
+      if (view?.clipped && index === 0) restore.push(id);
+    }
+  }
+  // Retain the strongest alternate conversation as the second anchor.
+  // Keep each selector's member order, including the versioned lead.
+  const preferred = planRead(question, result)?.read_around.secondary;
+  const position = sources.findIndex(
+    (s) =>
+      s.chunk_ids[0] === preferred?.chunk_ids[0] &&
+      s.expected_version === preferred?.expected_version,
+  );
+  if (position > 1) sources.splice(1, 0, ...sources.splice(position, 1));
+  const skip = exclude(parsed.data, selected);
+  const choice = linkRequest.safeParse({
+    read_links: {
+      sources,
+      question,
+      max_bytes: 3072,
+      ...(restore.length ? { restore_chunk_ids: restore } : {}),
+      ...(skip.length ? { skip_chunk_ids: skip } : {}),
+    },
+  });
+  if (choice.success) return { request: choice.data, tier: lead.trust_tier };
+}
+
+export function planLinks(question: string, result: unknown): LinkRequest | undefined {
+  return planLinkedSupplement(question, result)?.request;
 }

@@ -11,6 +11,7 @@ import {
 import { externalEmbedUrl } from '../service/media-ingestion.js';
 import { mentionOptions } from '../service/find-mentions.js';
 import { aroundOptions } from '../service/read-around.js';
+import { linkOptions } from '../service/read-links.js';
 import { quoteGroups } from '../service/quote-batch.js';
 import { validQuote } from '../service/evidence.js';
 
@@ -115,6 +116,11 @@ const expandInput = z
       .describe(
         'Use alone to look up an exact name or phrase from a pinned paragraph across the same scope, data source and trust tier. Prioritizes a nearby repeat and a match on a different page when they fit. Add context_query to rank namesakes by the question or anchor_quote to use verified wording. skip_chunk_ids excludes other already displayed blocks. source_version belongs to the input. Check each match with its own expand. An empty result is inconclusive.',
       ),
+    read_links: linkOptions
+      .exactOptional()
+      .describe(
+        'Use alone to find missing evidence across current notes. Pass the question and up to ten complete pinned block selectors in sources. Keep their order and filters. Include clipped blocks in restore_chunk_ids and omit other displayed blocks with skip_chunk_ids. Check each returned passage with its own expand. A shared term does not prove identity.',
+      ),
     read_around: aroundOptions
       .exactOptional()
       .describe(
@@ -141,10 +147,11 @@ const expandInput = z
     (input) =>
       input.verify_quotes === undefined &&
       input.read_around === undefined &&
+      input.read_links === undefined &&
       input.find_mentions === undefined
         ? input.page_id !== undefined || input.chunk_ids !== undefined
         : Object.keys(input).length === 1,
-    'Provide a page ID or one or more chunk IDs, or use verify_quotes, read_around or find_mentions alone',
+    'Provide a page ID or one or more chunk IDs, or use verify_quotes, read_around, read_links or find_mentions alone',
   )
   .refine(
     (input) =>
@@ -294,7 +301,7 @@ export function registerMemoryTools(
     'memory_expand',
     {
       description:
-        'Read a page or chunks. Pass the complete expand object from recall. Keep expected_version when paging. For missing context around a pinned paragraph, use read_around alone. To trace a specific name across pages, use find_mentions alone. For one or more pinned block quotes, use verify_quotes alone with the original selectors. Check each quote_checks entry against its returned chunk. A stale selector fails the whole call. A match alone cannot establish a claim. include_visual_base64 can return vault images or video frames as native MCP image blocks.',
+        'Read a page or chunks. Pass the complete expand object from recall. Keep expected_version when paging. For missing context around a pinned paragraph, use read_around alone. To combine clues from several current notes, use read_links alone. To trace a specific name across pages, use find_mentions alone. For one or more pinned block quotes, use verify_quotes alone with the original selectors. Check each quote_checks entry against its returned chunk. A stale selector fails the whole call. A match alone cannot establish a claim. include_visual_base64 can return vault images or video frames as native MCP image blocks.',
       inputSchema: expandInput,
       annotations: { readOnlyHint: true },
     },

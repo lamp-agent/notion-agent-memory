@@ -1,0 +1,191 @@
+import { aliasCue } from './alias-cues.js';
+import { paragraphMatcher } from './paragraph-match.js';
+import { alternate } from '../storage/recall-query.js';
+import { noise, withoutLabel } from './context-terms.js';
+import { questionTopics } from './mention-rank.js';
+
+export interface LinkNode {
+  id: string;
+  page: string;
+  text: string;
+  neighbors: { id: string; offset: number }[];
+}
+
+function content(text: string) {
+  // A time or ratio does not introduce a speaker. Strip only the transcript label.
+  return withoutLabel(
+    text
+      .slice(0, 768)
+      .normalize('NFKC')
+      .replace(/(?<=\p{Nd}):(?=\p{Nd})/gu, ' '),
+  );
+}
+function concepts(text: string) {
+  const body = content(text);
+  const words = new Set(questionTopics(body));
+  // Segmentation can split a Chinese name differently in a reply. Use
+  // overlapping pairs for matching only, not as standalone FTS clauses.
+  for (const [run] of body.matchAll(/\p{Script=Han}{2,}/gu)) {
+    const chars = [...run];
+    for (let i = 1; i < chars.length && words.size < 48; i++) {
+      const pair = chars[i - 1]! + chars[i]!;
+      if (!noise.has(pair)) words.add(pair);
+    }
+  }
+  return words;
+}
+
+// A small round-robin shortlist prevents a verbose first page from
+// crowding out clues supplied by the other pinned pages.
+export function linkTerms(question: string, nodes: LinkNode[], used: Set<string>) {
+  const excluded = concepts(question);
+  const lists = nodes.map((n) =>
+    questionTopics(content(n.text)).filter((t) => !excluded.has(t) && !used.has(t)),
+  );
+  const terms = new Set<string>();
+  for (let i = 0; i < 16; i++) {
+    for (const words of lists) {
+      const word = words[i];
+      if (!word) continue;
+      used.add(word);
+      terms.add(word);
+      if (terms.size === 32) return [...terms];
+    }
+  }
+  return [...terms];
+}
+
+// Give singular and plural forms one vote, even when both occur.
+function key(term: string) {
+  const other = alternate(term);
+  return other && other.length < term.length ? other : term;
+}
+
+const promptWords = new Set(
+  'exactly finally want decide need supposed put time someone anyone somewhere told asked says said from about 最后 具体 现在 我想 哪儿 哪种 哪位'.split(
+    ' ',
+  ),
+);
+
+// Compute note features once per request, including across both FTS passes.
+export function linkRanker(question: string, seeds: LinkNode[]) {
+  const query = new Set([...concepts(question)].map(key));
+  const cache = new Map<string, string[]>();
+  const topics = (n: LinkNode) => {
+    const prev = cache.get(n.id);
+    if (prev) return prev;
+    const words = [...new Set([...concepts(n.text)].map(key).filter((t) => !promptWords.has(t)))];
+    cache.set(n.id, words);
+    return words;
+  };
+  const anchor = seeds[0]!;
+  const first = new Set(topics(anchor));
+  const alias = aliasCue(
+    question,
+    seeds.filter((n) => n.page === anchor.page && n.text.length <= 1024),
+  );
+  const named = alias && paragraphMatcher(alias.find);
+  const second = seeds.find((row) => row.page !== anchor.page);
+  const source = new Map(seeds.map((n) => [n.id, n]));
+  const order = new Map([...new Set(seeds.map((n) => n.page))].map((p, i) => [p, i]));
+  return (candidates: LinkNode[]) => {
+    const frequency = new Map<string, number>();
+    for (const row of [...seeds, ...candidates]) {
+      for (const word of topics(row)) frequency.set(word, (frequency.get(word) ?? 0) + 1);
+    }
+    const weight = (t: string) =>
+      Math.min(1, Buffer.byteLength(t) / 5) / Math.sqrt(frequency.get(t) ?? 1);
+    const matches = (row: LinkNode, words: Set<string>) => {
+      let score = 0;
+      for (const word of topics(row)) if (words.has(word)) score += weight(word);
+      return score;
+    };
+    // A repeated topic across lower-ranked pages is weak evidence unless
+    // it also connects to the question or to the leading passage.
+    const strength = new Map<string, number>(),
+      pages = new Map<string, number>();
+    for (const row of seeds) {
+      const rank = order.get(row.page)!;
+      const prior = 1 / (1 + rank);
+      const focus = matches(row, query) + matches(row, first);
+      const score = 0.6 * prior + Math.min(1.5, focus) * (0.45 + 0.55 * prior);
+      strength.set(row.id, score);
+      pages.set(row.page, Math.max(pages.get(row.page) ?? 0, score));
+    }
+
+    const related = new Map<string, Map<string, number>>();
+    for (const seed of seeds) {
+      for (const word of topics(seed)) {
+        if (query.has(word)) continue;
+        const links = related.get(word) ?? new Map<string, number>();
+        links.set(seed.page, Math.max(links.get(seed.page) ?? 0, strength.get(seed.id)!));
+        related.set(word, links);
+      }
+    }
+    // Protect the closest exchange on the two preferred pages. A reply
+    // may have no lexical overlap with the question ("Yes, at noon.").
+    const adjacent = new Map<string, number>();
+    for (const start of [anchor, second]) {
+      if (!start) continue;
+      for (const sign of [1, -1]) {
+        for (const d of [1, 2]) {
+          const item = candidates.find((n) =>
+            n.neighbors.some((v) => v.id === start.id && v.offset === sign * d),
+          );
+          if (!item) continue;
+          adjacent.set(item.id, (sign === 1 ? 3 : 2.25) / (d === 1 ? 1 : 1.25));
+          break;
+        }
+      }
+    }
+    const base = candidates
+      .map((row) => {
+        const support = new Map<string, number>();
+        for (const word of topics(row)) {
+          for (const [page, value] of related.get(word) ?? []) {
+            support.set(page, (support.get(page) ?? 0) + weight(word) * value);
+          }
+        }
+        const [best = 0, other = 0] = [...support.values()].sort((a, b) => b - a);
+        const page = pages.get(row.page) ?? 0;
+        let near = 0;
+        for (const { id, offset } of row.neighbors) {
+          const seed = source.get(id)!;
+          const reply =
+            offset === 1 &&
+            /[?？]\s*$|\b(?:asked|whether|wondering)\b|问(?:她|他|了|过|我)/iu.test(seed.text);
+          const gain = reply ? 4 : offset === 1 ? 1 : offset === -1 ? 0.75 : 0.3;
+          near = Math.max(near, gain * (0.35 * page + 0.65 * strength.get(id)!));
+        }
+        // A missing line between displayed siblings can connect both sides.
+        if (row.neighbors.some((n) => n.offset === 1) && row.neighbors.some((n) => n.offset === -1))
+          near += page * 1.6;
+        const topical = matches(row, query);
+        const local = Math.max(near, adjacent.get(row.id) ?? 0);
+        const name = named?.(row.text) ? 3 : 0;
+        const score = local + topical + Math.min(2, best) + Math.min(1.5, other) + name;
+        return { row, score };
+      })
+      .sort((a, b) => b.score - a.score);
+    // Follow evidence introduced by a likely reply. Discount links
+    // confined to a single page and terms already in the question.
+    const frontier = base
+      .slice(0, 8)
+      .map((x) => ({ ...x, words: new Set(topics(x.row).filter((w) => !query.has(w))) }));
+    return base
+      .map(({ row, score }) => {
+        let via = 0;
+        for (const next of frontier) {
+          if (next.row.page === row.page) continue;
+          via = Math.max(
+            via,
+            Math.min(1.2, matches(row, next.words)) * Math.min(1, next.score / 3),
+          );
+        }
+        return { row, score: score + via };
+      })
+      .filter((x) => x.score > 0)
+      .sort((a, b) => b.score - a.score)
+      .map((x) => x.row);
+  };
+}

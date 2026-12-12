@@ -208,6 +208,8 @@ notion-agent-memory doctor
 
 想让智能体自动补读一次，可以向 MCP 提示词 `answer-from-memory` 传入 `{"question":"青松项目的验收改到哪天？","follow_clues":"auto"}`。它会先按页召回，再从首段出发，尝试补全被截断的文字、查看相邻回复，还会尝试追踪同组段落里新出现的代号或明确改用的名称。例如问题只问展板怎么领取，回复里说“这批展板的代号是银杏”，就能用“银杏”去查另一页的领取记录。若还有空间，系统会在另一页已命中的段落附近查找补充说明。即使首轮只显示了带原文定位的摘要，也可以用它找到旁边的回复。可用 [`npm run bench:auto`](docs/RECALL.md#measure-automatic-reading) 在本地比较补读前后的证据覆盖和传输量。两页共用 3,072 字节的补读上限，分别保留出处。第四条消息说明本次读到了什么或为何跳过。同名记录可能属于不同事项，仍需[核对每条引文](docs/MEMORY.md#ask-for-one-automatic-read)。此选项只适用于当前记忆。
 
+如果线索分散在几页笔记里，可以把上面的参数改为 `"follow_clues":"linked"`，尝试[多页补读](docs/MEMORY.md#follow-leads-across-several-pages)。例如一页写着要领横幅，旁边的回复里才提到寄存处的名称，系统可以用这个名称去找另一页的取件说明。补读仍限一次、3,072 字节。不同页面的段落会竞争这些空间，可能漏掉相邻对话。请按每段自己的出处核实身份、日期和结论。
+
 如果已经找到讨论方案的段落，却缺少最后拍板的那句话，可让智能体调用一次 `memory_expand` [补读上下文](docs/MEMORY.md#read-around-a-paragraph)。传入 `read_around: { expand: hit.expand, direction: "after" }`，保留完整版本和筛选条件。它只读同一层级相邻的原文，最多向后四段，默认返回上限为 3,072 字节。每段都有可单独核对的引用。页面有改动时需重新召回，找不到决定时仍应明确说明。
 
 如果首轮摘要被截断，可以在 `read_around` 里用 `restore_chunk_ids` 指定要补全的已选段落。若下一句省略了主语、另一页又记录了时间，可同时加上 `trace: { find: "青松集市", context_query: "青松集市的货几点到，用哪个门禁码？" }`。名称须来自起始段落。工具在[一次补读](docs/MEMORY.md#restore-a-preview-and-follow-a-name)里分别返回补全原文、相邻段落和同名记录，三者共用字节上限。请核对每条记录的来源和日期。

@@ -1,0 +1,195 @@
+import { z } from 'zod';
+import { canonicalHash } from '../domain/types.js';
+import { linkTerms, linkRanker, type LinkNode } from '../search/link-rank.js';
+import type { MemoryFilter } from '../storage/memory-store.js';
+import type { ExpansionRow } from '../storage/retrieval.js';
+import type { SqliteStore } from '../storage/sqlite-store.js';
+import { editionTime, expansionFor } from './evidence.js';
+import { mentionQuestion, type Mention } from './find-mentions.js';
+import {
+  native,
+  oversized,
+  protectParagraph,
+  paragraphBudget,
+  ParagraphUnavailable,
+  type ParagraphSelection,
+} from './native-paragraph.js';
+import { nativeId, pinnedBlocks, skipBlocks } from './pinned-selector.js';
+import { compatibleWindows } from './read-around.js';
+
+export const linkOptions = z
+  .strictObject({
+    sources: z.array(pinnedBlocks).min(1).max(10),
+    question: mentionQuestion,
+    restore_chunk_ids: z.array(nativeId).min(1).max(48).exactOptional(),
+    skip_chunk_ids: skipBlocks,
+    max_bytes: paragraphBudget,
+  })
+  .refine(({ sources, restore_chunk_ids: restore = [], skip_chunk_ids: skip = [] }) => {
+    const ids = sources.flatMap((s) => s.chunk_ids);
+    return (
+      ids.length <= 48 &&
+      ids.every((id) => nativeId.safeParse(id).success) &&
+      new Set(ids).size === ids.length &&
+      new Set(restore).size === restore.length &&
+      restore.every((id) => ids.includes(id)) &&
+      skip.every((id) => !ids.includes(id)) &&
+      sources.every(
+        (s, i) =>
+          !s.include_history &&
+          s.as_of_iso === undefined &&
+          (i === 0 || compatibleWindows(sources[0]!, s)),
+      )
+    );
+  }, 'Use distinct current native selectors with identical filters and at most 48 blocks. Restore only selected IDs and skip only other IDs.');
+export const linkRequest = z.strictObject({ read_links: linkOptions });
+export type LinkRequest = z.infer<typeof linkRequest>;
+
+type Row = ExpansionRow & { original?: string };
+
+// The caller verifies every ordered selector in one read snapshot before entering here.
+// Additional sources can only narrow the lead's project and trust boundary.
+export function readLinks(
+  store: SqliteStore,
+  args: LinkRequest['read_links'],
+  selections: ParagraphSelection[],
+  filter: MemoryFilter,
+) {
+  const {
+    sources,
+    question,
+    restore_chunk_ids: restore = [],
+    skip_chunk_ids: skip = [],
+    max_bytes = 3072,
+  } = args;
+  const first = selections[0]!.rows[0]!;
+  const compatible = (r: Row) =>
+    r.scope === first.scope &&
+    r.data_source_id === first.data_source_id &&
+    r.trust_tier === first.trust_tier;
+  const ids = sources.flatMap((s) => s.chunk_ids);
+  const excluded = new Set([...ids, ...skip]);
+  const pages = new Set<string>();
+  const nodes = new Map<string, LinkNode>();
+  const rows = new Map<string, { row: Row; text: string }>();
+  function add(row: Row) {
+    const prior = nodes.get(row.chunk_id);
+    if (prior) return prior;
+    if (!compatible(row) || oversized(row)) return;
+    const text = protectParagraph(row);
+    if (!text) return;
+    rows.set(row.chunk_id, { row, text });
+    const node: LinkNode = { id: row.chunk_id, page: row.page_id, text: row.text, neighbors: [] };
+    nodes.set(row.chunk_id, node);
+    return node;
+  }
+  const seeds: LinkNode[] = [];
+  for (const [i, group] of selections.entries()) {
+    const page = group.rows[0]!.page_id;
+    if (
+      group.editions.length !== 1 ||
+      !group.rows.every((r) => native(r) && compatible(r)) ||
+      pages.has(page)
+    ) {
+      if (!i)
+        throw new ParagraphUnavailable('Choose visible paragraphs from a single page for the lead');
+      continue;
+    }
+    pages.add(page);
+    const selected = store.retrieval.paragraphRows(sources[i]!.chunk_ids, filter, true, page);
+    if (
+      selected.length !== group.rows.length ||
+      selected.some((r) => oversized(r) || !protectParagraph(r))
+    ) {
+      if (!i) throw new ParagraphUnavailable('Choose complete, unflagged paragraphs for the lead');
+      continue;
+    }
+    for (const row of selected) seeds.push(add(row)!);
+  }
+  // A window stops independently on either side at any missing or unsafe row.
+  // Visit each admitted anchor once. An independently found text match never
+  // inherits the position of a physical neighbor across a gap.
+  for (const seed of seeds) {
+    const r = rows.get(seed.id)!.row;
+    const window = store.retrieval.paragraphWindow(
+      r.page_id,
+      r.block_id!,
+      'both',
+      filter,
+      'checked',
+    );
+    for (const sign of [1, -1]) {
+      for (let d = 1; d <= 2; d++) {
+        const row = window.get(sign * d);
+        if (!row || row.page_id !== seed.page) break;
+        const node = add(row);
+        if (!node) break;
+        node.neighbors.push({ id: seed.id, offset: sign * d });
+      }
+    }
+  }
+  // Two bounded FTS probes. The second can follow a new clue in a reply or
+  // a remote paragraph. Only original note text contributes search terms.
+  const used = new Set<string>();
+  let limited = false;
+  function probe(from: LinkNode[]) {
+    const words = linkTerms(question, from, used);
+    if (!words.length) return;
+    const found = store.retrieval.lexical(
+      {
+        query: words.join(' '),
+        scope: first.scope,
+        data_source_id: first.data_source_id,
+        clueTier: first.trust_tier,
+        memory: filter,
+      },
+      49,
+    );
+    if (found.length > 48) limited = true;
+    const extra = found
+      .slice(0, 48)
+      .map((h) => h.chunk_id)
+      .filter((id) => !excluded.has(id) && !nodes.has(id));
+    if (extra.length)
+      for (const row of store.retrieval.paragraphRows(extra, filter, true)) add(row);
+  }
+  probe(seeds);
+  const rank = linkRanker(question, seeds);
+  const ranked = () => rank([...nodes.values()].filter((n) => !excluded.has(n.id)));
+  probe(ranked().slice(0, 6));
+  const dates = new Map(selections.flatMap((s) => s.occurrences));
+  const pin = expansionFor(
+    store.disclosure,
+    { ...sources[0]!, pin_sources: true },
+    new Map(selections.flatMap((s) => s.editions)),
+    dates,
+  );
+  const selection = canonicalHash(args);
+  const passages: Mention[] = [];
+  const result = () => ({
+    content: [{ type: 'text' as const, text: JSON.stringify({ selection, limited, passages }) }],
+  });
+  for (const id of [...restore, ...ranked().map((n) => n.id)]) {
+    const item = rows.get(id);
+    if (!item) {
+      limited = true;
+      continue;
+    }
+    const { row, text } = item;
+    passages.push({
+      page_id: row.page_id,
+      text,
+      expand: pin(row),
+      ...editionTime(row.page_edited, undefined, dates.get(row.page_id)),
+      trust_tier: row.trust_tier,
+      epistemic_status: row.epistemic_status,
+      valid_from: row.valid_from,
+      valid_until: row.valid_until,
+    });
+    if (Buffer.byteLength(JSON.stringify(result())) > max_bytes) {
+      passages.pop();
+      limited = true;
+    }
+  }
+  return result();
+}

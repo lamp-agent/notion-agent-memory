@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { MemoryRanking } from '../dist/search/memory-ranking.js';
-import { planRead } from '../dist/service/auto-read.js';
+import { planLinks, planRead } from '../dist/service/auto-read.js';
 import { MemoryExpansion } from '../dist/service/memory-expansion.js';
 import { compareAuto } from '../scripts/bench-auto.mjs';
 import { options, sha } from '../scripts/evidence-utils.mjs';
@@ -166,7 +166,16 @@ test('MobileMem preserves cutoffs, earlier sessions and both definitions of comp
     sessions: [{ messages: [a, b] }, { messages: [c, d] }],
     question_type_toolbook: { question_types: [{ qa_pairs: [item] }] },
   };
-  const { temporal, retrospective } = await compareAuto('mobilemem', [world]);
+  const { temporal, retrospective } = await compareAuto('mobilemem', [world], true);
+  assert.equal(
+    temporal.summary.linked.earlier.fullTurns,
+    temporal.results[0].linked.earlier.fullTurns,
+  );
+  assert.equal(
+    temporal.summary.delta.linkedVsAuto.earlier.fullTurns,
+    temporal.summary.linked.earlier.fullTurns - temporal.summary.auto.earlier.fullTurns,
+  );
+  assert.equal(retrospective.summary.linked.earlier, undefined);
   const [prefix] = temporal.results;
   const [history] = retrospective.results;
   assert.equal(prefix.turns, 3);
@@ -207,6 +216,141 @@ test('invalid primary preservation, altered evidence, stale pins and oversize re
   await assert.rejects(run, /changed since citation/);
   change = (body) => {
     body.secondary.chunks[0].text += '岸'.repeat(100);
+  };
+  await assert.rejects(run, /Read exceeds budget/);
+});
+
+test('linked runs once on the same recall, preserves the original arms and reopens every returned pin', async (t) => {
+  const world = fixture([[question, question + ' long'.repeat(150)]]);
+  const before = await compareAuto('locomo', [world]);
+  const recall = t.mock.method(MemoryRanking.prototype, 'recall');
+  const expand = t.mock.method(MemoryExpansion.prototype, 'expand');
+  const after = await compareAuto('locomo', [world], true);
+  assert.equal(recall.mock.callCount(), 1);
+  const initial = await recall.mock.calls[0].result;
+  const calls = expand.mock.calls.filter((call) => call.arguments[0].read_links);
+  assert.equal(calls.length, 1);
+  const [call] = calls;
+  const plan = planLinks(question, JSON.parse(JSON.stringify(initial)));
+  assert.deepEqual(call.arguments, [plan]);
+  const response = await call.result;
+  const body = JSON.parse(response.content[0].text);
+  const {
+    summary,
+    results: [row],
+  } = after.locomo;
+  assert.deepEqual(row.positions.linked, [[0, 1]]);
+  assert.equal(row.linked.fullTurns, 2);
+  assert.equal(row.linked.requestBytes, bytes(plan));
+  assert.equal(row.linked.responseBytes, bytes(response));
+  assert.equal(row.linked.requestSha256, hash(plan));
+  assert.equal(row.linked.responseSha256, hash(response));
+  assert.equal(summary.linked.limited, Number(body.limited));
+  assert.deepEqual(summary.delta.linked, { fullTurns: 1, fullAll: 1, allTurnsFull: 1 });
+  assert.deepEqual(
+    expand.mock.calls.slice(-body.passages.length).map((c) => c.arguments[0]),
+    body.passages.map((p) => p.expand),
+  );
+  assert.doesNotMatch(JSON.stringify(after), /Cobalt|Keeper|private|long/u);
+  // Removing just the optional arm recovers the entire legacy report.
+  assert.deepEqual(
+    JSON.parse(
+      JSON.stringify(after, (k, v) => (['linked', 'linkedVsAuto'].includes(k) ? undefined : v)),
+    ),
+    before,
+  );
+});
+
+test('linked and auto score separate evidence even when annotation changes cancel in the total', async () => {
+  const world = fixture([page, second, page.map((text) => text + ' More!')]);
+  // Derive two opposing annotations from actual returned positions. Neither
+  // the order of the ranked passages nor a particular answer is hardcoded.
+  const {
+    locomo: {
+      results: [sample],
+    },
+  } = await compareAuto('locomo', [world], true);
+  const p = sample.positions;
+  const auto = new Set(
+    [...p.full, ...p.chunks, ...p.restored, ...p.mentions, ...p.secondary].map(String),
+  );
+  const linked = new Set([...p.full, ...p.linked].map(String));
+  const added = linked.difference(auto);
+  const lost = auto.difference(linked);
+  assert.ok(added.size && lost.size);
+  assert.equal(sample.linkedVsAuto.addedTurns, added.size);
+  assert.equal(sample.linkedVsAuto.lostTurns, lost.size);
+  world.qa = [added, lost].map((items) => ({
+    question,
+    category: 1,
+    evidence: ['private-' + items.values().next().value.replace(',', '-')],
+  }));
+  const {
+    locomo: {
+      summary,
+      groups,
+      results: [a, b],
+    },
+  } = await compareAuto('locomo', [world], true);
+  for (const row of [a, b]) {
+    for (const arm of ['linked', 'auto']) {
+      assert.equal(row[arm].requestSha256, sample[arm].requestSha256);
+      assert.equal(row[arm].responseSha256, sample[arm].responseSha256);
+    }
+  }
+  assert.equal(a.linkedVsAuto.wins, true);
+  assert.equal(b.linkedVsAuto.losses, true);
+  assert.deepEqual(summary.linkedVsAuto, { wins: 1, losses: 1, addedTurns: 1, lostTurns: 1 });
+  assert.deepEqual(groups[0].linkedVsAuto, summary.linkedVsAuto);
+  assert.deepEqual(summary.delta.linkedVsAuto, { fullTurns: 0, fullAll: 0, allTurnsFull: 0 });
+});
+
+test('no linked plan has zero supplement cost and no borrowed positions', async () => {
+  const {
+    locomo: {
+      summary,
+      results: [row],
+    },
+  } = await compareAuto('locomo', [fixture([['No overlap.']])], true);
+  assert.equal(summary.linked.requested, 0);
+  assert.equal(summary.linked.returned, 0);
+  assert.equal(row.linked.requestBytes + row.linked.responseBytes, 0);
+  assert.deepEqual(row.positions.linked, []);
+  assert.equal(row.linked.unavailable, false);
+});
+
+test('linked rejects a mismatched plan, repeated source, altered date, original or oversized envelope', async (t) => {
+  const expand = MemoryExpansion.prototype.expand;
+  let change;
+  t.mock.method(MemoryExpansion.prototype, 'expand', async function (request) {
+    const result = await expand.call(this, request);
+    if (request.read_links) {
+      const body = JSON.parse(result.content[0].text);
+      change(body, request.read_links);
+      result.content[0].text = JSON.stringify(body);
+    }
+    return result;
+  });
+  const run = () =>
+    compareAuto('locomo', [fixture([[question, question + ' long'.repeat(150)]])], true);
+  change = (body) => {
+    body.selection = 'x';
+  };
+  await assert.rejects(run, /Linked request changed/);
+  change = (body, links) => {
+    body.passages[0].expand.chunk_ids = [links.sources[0].chunk_ids[0]];
+  };
+  await assert.rejects(run, /Repeated a selected passage/);
+  change = (body) => {
+    body.passages[0].valid_from = '2023-01-01';
+  };
+  await assert.rejects(run, /Linked metadata changed/);
+  change = (body) => {
+    body.passages[0].text += 'x';
+  };
+  await assert.rejects(run, /Supplement text changed/);
+  change = (body) => {
+    body.passages[0].text += '岸'.repeat(1024);
   };
   await assert.rejects(run, /Read exceeds budget/);
 });

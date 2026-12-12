@@ -1,5 +1,6 @@
 import { findMentions, mentionRequest, type MentionRequest } from './find-mentions.js';
 import { aroundRequest, readAround, type AroundRequest } from './read-around.js';
+import { linkRequest, readLinks, type LinkRequest } from './read-links.js';
 import { quoteBatch, type QuoteBatch } from './quote-batch.js';
 import type { MediaToolOptions } from '../ai/media-tools.js';
 import type { AssetVault } from '../assets/vault.js';
@@ -31,11 +32,17 @@ export interface ExpandInput extends EvidenceSelection {
 // Preserve the existing single-read interface for callers that extend it.
 // A batch carries all filters and offsets inside its own selectors and quotes.
 type NoWindow = { [K in keyof ExpandInput]?: never };
+type ReadMode = 'verify_quotes' | 'read_around' | 'find_mentions' | 'read_links';
+type Exclusive<T> = T & { [K in Exclude<ReadMode, keyof T>]?: never };
 export type ExpandRequest =
-  | (ExpandInput & { verify_quotes?: never; read_around?: never; find_mentions?: never })
-  | (QuoteBatch & NoWindow & { read_around?: never; find_mentions?: never })
-  | (AroundRequest & NoWindow & { verify_quotes?: never; find_mentions?: never })
-  | (MentionRequest & NoWindow & { verify_quotes?: never; read_around?: never });
+  | Exclusive<ExpandInput>
+  | (NoWindow &
+      (
+        | Exclusive<QuoteBatch>
+        | Exclusive<AroundRequest>
+        | Exclusive<MentionRequest>
+        | Exclusive<LinkRequest>
+      ));
 
 function integer(value: number, min: number, max: number) {
   if (!Number.isSafeInteger(value) || value < min || value > max)
@@ -309,6 +316,18 @@ export class MemoryExpansion {
   }
 
   async expand(input: ExpandRequest) {
+    if (input.read_links !== undefined) {
+      const { read_links } = linkRequest.parse(input);
+      return this.store.retrieval.withSnapshot(() => {
+        const now = new Date().toISOString();
+        // All sources must still be current, even those ranked below the byte limit.
+        const sources = read_links.sources.map((selector) =>
+          this.prepare({ ...selector, limit: 16 }, now, true),
+        );
+        const selections = sources.map((source) => source.read());
+        return readLinks(this.store, read_links, selections, sources[0]!.filter);
+      });
+    }
     if (input.read_around !== undefined || input.find_mentions !== undefined) {
       const query =
         input.find_mentions !== undefined
