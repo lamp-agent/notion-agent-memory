@@ -1,7 +1,7 @@
 import { McpServer, ResourceTemplate } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import { packageVersion } from '../version.js';
-import { planRead } from '../service/auto-read.js';
+import { planSupplement } from '../service/auto-read.js';
 import { ParagraphUnavailable } from '../service/native-paragraph.js';
 import { answerRecall } from '../service/evidence.js';
 import type { Toolset } from '../config.js';
@@ -67,9 +67,10 @@ const target = {
 };
 
 async function supplement(memory: MemoryTools, question: string, evidence: unknown) {
-  const request = planRead(question, evidence);
-  if (!request) return { status: 'skipped', reason: 'no_eligible_lead' };
-  const { expand, anchor_chunk_id, max_bytes } = request.read_around;
+  const plan = planSupplement(question, evidence);
+  if (!plan) return { status: 'skipped', reason: 'no_eligible_lead' };
+  const { request } = plan;
+  const { expand, anchor_chunk_id, max_bytes, secondary } = request.read_around;
   try {
     const result = await memory.expand(request);
     const [part] = result.content;
@@ -85,6 +86,15 @@ async function supplement(memory: MemoryTools, question: string, evidence: unkno
       out?.source_version !== expand.expected_version ||
       out.anchor_chunk_id !== anchor_chunk_id ||
       out.trace_from_chunk_id !== request.read_around.trace?.from_chunk_id ||
+      (out.secondary !== undefined &&
+        (!secondary ||
+          out.secondary?.source_version !== secondary.expected_version ||
+          out.secondary.anchor_chunk_id !== secondary.chunk_ids[0] ||
+          out.page_id !== plan.page ||
+          out.secondary.page_id !== plan.secondaryPage ||
+          out.secondary.page_id === out.page_id ||
+          !Array.isArray(out.secondary.chunks) ||
+          !out.secondary.chunks.length)) ||
       !Array.isArray(out.chunks) ||
       typeof out.limited !== 'boolean'
     )

@@ -12,14 +12,36 @@ import {
 } from './native-paragraph.js';
 import type { MemoryFilter } from '../storage/memory-store.js';
 import type { SqliteStore } from '../storage/sqlite-store.js';
-import { editionTime, expansionFor } from './evidence.js';
+import { editionTime, expansionFor, sourceVersion } from './evidence.js';
 import { chunkId, pinnedBlocks, skipBlocks, separateSkips } from './pinned-selector.js';
+
+type Selector = z.infer<typeof pinnedBlocks>;
+
+export function compatibleWindows(first: Selector, second: Selector) {
+  if (first.chunk_ids.some((id) => second.chunk_ids.includes(id))) return false;
+  // Refinements can still run after a failed timestamp format check.
+  if (
+    [first, second].some(
+      (x) => x.as_of_iso !== undefined && !Number.isFinite(Date.parse(x.as_of_iso)),
+    )
+  )
+    return false;
+  // Use the same scope, time, history and tier normalization as source pins.
+  const filters = ({ chunk_ids: _ids, expected_version: _version, ...rest }: Selector) =>
+    sourceVersion(rest, []);
+  return filters(first) === filters(second);
+}
 
 export const aroundOptions = z
   .strictObject({
     expand: pinnedBlocks.describe(
       'Copy the complete pinned block selector, including filters and order.',
     ),
+    secondary: pinnedBlocks
+      .exactOptional()
+      .describe(
+        'Optional second pinned page with identical filters. Use remaining space for neighbors of its first block, under secondary.chunks. Requires both directions without find.',
+      ),
     anchor_chunk_id: chunkId
       .exactOptional()
       .describe('A member of expand.chunk_ids. Defaults to the first.'),
@@ -62,6 +84,14 @@ export const aroundOptions = z
     direction: z.enum(['before', 'after', 'both']).exactOptional(),
     max_bytes: paragraphBudget,
   })
+  .refine(
+    (x) =>
+      !x.secondary ||
+      (x.find === undefined &&
+        (x.direction ?? 'both') === 'both' &&
+        compatibleWindows(x.expand, x.secondary)),
+    'Use disjoint selections with matching filters, both directions and no find for a second page.',
+  )
   .refine(separateSkips, 'Exclude only IDs outside the original selection.')
   .refine(
     (x) => x.anchor_chunk_id === undefined || x.expand.chunk_ids.includes(x.anchor_chunk_id),
@@ -88,6 +118,30 @@ export const aroundOptions = z
 export const aroundRequest = z.strictObject({ read_around: aroundOptions });
 export type AroundRequest = z.infer<typeof aroundRequest>;
 
+type Neighbor = {
+  offset: number;
+  text: string;
+  expand: ReturnType<ReturnType<typeof expansionFor>>;
+};
+function windowInfo(
+  selected: ParagraphSelection,
+  anchor: ParagraphSelection['rows'][number],
+  asOf?: string,
+  traceFrom?: string,
+) {
+  return {
+    page_id: anchor.page_id,
+    anchor_chunk_id: anchor.chunk_id,
+    ...(traceFrom !== undefined ? { trace_from_chunk_id: traceFrom } : {}),
+    source_version: selected.version,
+    ...editionTime(anchor.page_edited, asOf, new Map(selected.occurrences).get(anchor.page_id)),
+    trust_tier: anchor.trust_tier,
+    epistemic_status: anchor.epistemic_status,
+    valid_from: anchor.valid_from,
+    valid_until: anchor.valid_until,
+  };
+}
+
 // Called only inside the snapshot where the complete source version was checked.
 // The result is an addition to the cited excerpts, never a new page selector.
 export function readAround(
@@ -95,6 +149,7 @@ export function readAround(
   request: AroundRequest['read_around'],
   selected: ParagraphSelection,
   filter: MemoryFilter,
+  other?: ParagraphSelection,
 ) {
   const {
     expand,
@@ -138,21 +193,12 @@ export function readAround(
   const original = rows.get(0);
   if (!original || oversized(original) || original.page_id !== page || !protectParagraph(original))
     throw new ParagraphUnavailable('Choose a complete, unflagged paragraph as the anchor');
-  const chunks: { offset: number; text: string; expand: ReturnType<typeof narrow> }[] = [];
+  const chunks: Neighbor[] = [];
+  let secondary: (ReturnType<typeof windowInfo> & { chunks: Neighbor[] }) | undefined;
   const restored: { text: string; expand: ReturnType<typeof narrow> }[] = [];
   const mentions: Mention[] = [];
   let limited = pool?.limited ?? false;
-  const metadata = {
-    page_id: page,
-    anchor_chunk_id,
-    ...(trace?.from_chunk_id !== undefined ? { trace_from_chunk_id: trace.from_chunk_id } : {}),
-    source_version: selected.version,
-    ...editionTime(anchor.page_edited, expand.as_of_iso, new Map(selected.occurrences).get(page)),
-    trust_tier: anchor.trust_tier,
-    epistemic_status: anchor.epistemic_status,
-    valid_from: anchor.valid_from,
-    valid_until: anchor.valid_until,
-  };
+  const metadata = windowInfo(selected, anchor, expand.as_of_iso, trace?.from_chunk_id);
   const result = () => ({
     content: [
       {
@@ -163,6 +209,7 @@ export function readAround(
           chunks,
           ...(restore_chunk_ids ? { restored } : {}),
           ...(pool ? { mentions } : {}),
+          ...(secondary?.chunks.length ? { secondary } : {}),
         }),
       },
     ],
@@ -205,42 +252,86 @@ export function readAround(
     }
   }
 
-  // At equal distance prefer the following reply. If one side cannot fit a
-  // whole paragraph, keep the opposite side eligible but stop along that path.
-  const sides = new Set([1, -1]);
-  const radius = matches ? 32 : 4;
-  for (let distance = 1; distance <= radius; distance++) {
-    // Preserve the immediate exchange. Only a relevant independent match
-    // can take space before more distant neighbors.
-    if (distance === 2) offerMentions(true);
-    if (!sides.size) break;
-    for (const sign of sides) {
-      const offset = distance * sign;
-      const row = rows.get(offset);
-      if (!row || oversized(row)) {
-        if (row) limited = true;
-        sides.delete(sign);
-        continue;
+  function neighbors(
+    window: typeof rows,
+    owner: string,
+    pin: typeof narrow,
+    target: Neighbor[],
+    primary: boolean,
+  ) {
+    // At equal distance prefer the following reply. If one side cannot fit a
+    // whole paragraph, keep the opposite side eligible but stop along that path.
+    const sides = new Set([1, -1]);
+    const radius = primary && matches ? 32 : 4;
+    for (let distance = 1; distance <= radius; distance++) {
+      // Preserve the immediate exchange. Only a relevant independent match
+      // can take space before more distant neighbors.
+      if (primary && distance === 2) offerMentions(true);
+      if (!sides.size) break;
+      for (const sign of sides) {
+        const offset = distance * sign;
+        const row = window.get(offset);
+        if (!row || oversized(row)) {
+          if (row) limited = true;
+          sides.delete(sign);
+          continue;
+        }
+        const text = row.page_id === owner ? protectParagraph(row) : undefined;
+        if (!text) {
+          sides.delete(sign);
+          continue;
+        }
+        if (sent.has(row.chunk_id)) continue;
+        // Check the original strings, never the escaped wrapper or link target.
+        if (
+          primary &&
+          matches &&
+          (!matches(row.text) ||
+            !row.original ||
+            (row.original !== row.text && !matches(row.original)))
+        )
+          continue;
+        pending.delete(row.chunk_id);
+        if (!fit(target, { offset, text, expand: pin(row) })) sides.delete(sign);
       }
-      const text = row.page_id === page ? protectParagraph(row) : undefined;
-      if (!text) {
-        sides.delete(sign);
-        continue;
-      }
-      if (sent.has(row.chunk_id)) continue;
-      // Check the original strings, never the escaped wrapper or link target.
-      if (
-        matches &&
-        (!matches(row.text) ||
-          !row.original ||
-          (row.original !== row.text && !matches(row.original)))
-      )
-        continue;
-      pending.delete(row.chunk_id);
-      if (!fit(chunks, { offset, text, expand: narrow(row) })) sides.delete(sign);
+    }
+    target.sort((a, b) => a.offset - b.offset);
+  }
+  neighbors(rows, page, narrow, chunks, true);
+  offerMentions(false);
+
+  // The second page never competes with the lead, including exact mentions.
+  // Its metadata is charged only if at least one whole paragraph fits.
+  const second = other?.rows[0];
+  if (
+    other &&
+    request.secondary &&
+    second?.block_id &&
+    other.editions.length === 1 &&
+    other.rows.every(native) &&
+    second.page_id !== page &&
+    second.scope === anchor.scope &&
+    second.data_source_id === anchor.data_source_id &&
+    second.trust_tier === anchor.trust_tier
+  ) {
+    const window = store.retrieval.paragraphWindow(
+      second.page_id,
+      second.block_id,
+      'both',
+      filter,
+      'checked',
+    );
+    const center = window.get(0);
+    if (center?.chunk_id === second.chunk_id && !oversized(center) && protectParagraph(center)) {
+      const pin = expansionFor(
+        store.disclosure,
+        { ...request.secondary, pin_sources: true },
+        new Map(other.editions),
+      );
+      secondary = { ...windowInfo(other, second, request.secondary.as_of_iso), chunks: [] };
+      for (const id of request.secondary.chunk_ids) sent.add(id);
+      neighbors(window, second.page_id, pin, secondary.chunks, false);
     }
   }
-  offerMentions(false);
-  chunks.sort((a, b) => a.offset - b.offset);
   return result();
 }

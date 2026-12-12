@@ -152,7 +152,30 @@ The server recalls once without reinforcement, using grouped pins by default. Yo
 
 The first displayed block anchors the read. The server tries to restore likely clipped previews and look for replies. For a project lookup it prefers a reference code shared by the question and the lead. It can also follow a name introduced by a complete L2 passage in that first selection. A reply such as “We filed it under Copper Beech” can connect a collection question to a packing note on another page. A separately pinned hit cannot supply that name.
 
+Some questions depend on two conversations. The first page might name a supplier while the reply below a matching paragraph on another page gives the collection time. After the first read has allocated space for restorations, replies and mentions, the server can use the remaining bytes for the second conversation. It considers the other page hits in recall order and chooses the first compatible group of at least two fully displayed L2 paragraphs with no warnings. The group must have its own page ID, the same trust tier and filters, and all of its IDs must already be in the skip list. This is a heuristic. A highly ranked page may concern a different task.
+
+Read `supplement.evidence.secondary.chunks` against the second page’s own anchor, dates and source version. These replies do not continue the first conversation. No second section appears if no additional paragraph fits or qualifies. This can increase the size of both the internal request and the result while keeping the same 3,072-byte result ceiling.
+
 The automatic reader looks for English and Chinese naming, labeling and renaming phrases. It skips marked-up or multiline sources, clipped text and passages longer than 1,024 UTF-16 units when choosing a name. It checks for proposals, withdrawals and competing names. When the cues tie, the reader falls back to the shared question terms or ordinary neighbors. These are language heuristics. They can miss an alias or pick an unrelated namesake. The prompt does not decide whether the additional context answers the question. Check each claim against its source, including the identity, project and date. Use `follow_clues: "true"` to choose your own next read. Both modes require omitting `as_of_iso`. The lower-level `memory_recall` tool still accepts a boolean only.
+
+### Include neighbors from a second page
+
+When two hits describe different parts of a decision, pass both original selectors to one `memory_expand` call.
+
+```js
+const args = {
+  read_around: {
+    expand: firstHit.expand,
+    secondary: secondHit.expand,
+    direction: 'both',
+    max_bytes: 3072,
+  },
+};
+```
+
+The two selectors must be disjoint and use the same scope, tiers, history setting and validity instant. Both complete selections are checked together, including the order of IDs. A stale or unavailable selection fails the request even if one window would fill the budget. The second page must belong to the same project, data source and trust tier. A valid but ineligible second page contributes nothing.
+
+The first block in `secondary.chunk_ids` anchors the second window. Its offsets count up to four sibling positions in each direction, with the same boundaries as the first window. Read `secondary.source_version` with the group selector, and each returned paragraph with its own `expand`. Use both directions and omit `find`. A `trace` still searches from the primary group. If those matches should omit full paragraphs already shown on the second page, include their IDs in `skip_chunk_ids`. The secondary window skips its selected members, skipped IDs and already returned mentions. The top-level `limited` flag covers both windows.
 
 ### Read around a paragraph
 

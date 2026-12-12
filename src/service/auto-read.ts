@@ -4,7 +4,7 @@ import { subjectTerms, withoutLabel } from '../search/context-terms.js';
 import { paragraphMatcher, paragraphPattern } from '../search/paragraph-match.js';
 import { untrustedEnvelope } from '../security/memory-trust.js';
 import { nativeId, pinnedBlocks } from './pinned-selector.js';
-import { aroundRequest, type AroundRequest } from './read-around.js';
+import { aroundRequest, compatibleWindows, type AroundRequest } from './read-around.js';
 
 const preview = z.object({
   detail_level: z.enum(['l0', 'l1', 'l2']),
@@ -16,6 +16,7 @@ const preview = z.object({
   trust_tier: z.string().optional(),
 });
 const section = preview.extend({
+  page_id: z.string().optional(),
   expand: pinnedBlocks,
   grouped_passages: z.array(preview).max(15).optional(),
 });
@@ -121,9 +122,29 @@ function sharedName(question: string, text: string) {
   }
 }
 
+// A second grouped hit gives us a page and its anchor without guessing
+// missing IDs from text. Keep the recall order and require a complete group.
+function secondaryPage(hits: unknown[], lead: z.infer<typeof section>, skip: string[]) {
+  if (!lead.page_id) return;
+  for (const hit of hits.slice(1)) {
+    const next = section.safeParse(hit).data;
+    if (
+      !next?.page_id ||
+      next.page_id === lead.page_id ||
+      next.trust_tier !== lead.trust_tier ||
+      next.expand.chunk_ids.length < 2
+    )
+      continue;
+    const group = parts(next);
+    if (!group?.every(({ id, full, view }) => full && view && !view.clipped && skip.includes(id)))
+      continue;
+    if (compatibleWindows(lead.expand, next.expand)) return next;
+  }
+}
+
 // Only the prompt's ordinary, visible first response may influence this
 // single optional request. The expansion layer independently rechecks it.
-export function planRead(question: string, result: unknown): AroundRequest | undefined {
+export function planSupplement(question: string, result: unknown) {
   const parsed = views.safeParse(result);
   if (!parsed.success) return;
   const lead = section.safeParse(parsed.data.hits[0]).data;
@@ -133,6 +154,7 @@ export function planRead(question: string, result: unknown): AroundRequest | und
   if (!first?.view || !group || group.some((p) => !p.view)) return;
   const { expand } = lead;
   const skip = exclude(parsed.data, expand);
+  const secondary = secondaryPage(parsed.data.hits, lead, skip);
   const restore = group.filter((p) => p.view?.clipped).map((p) => p.id);
   const sources = group.flatMap(({ id, full, view }) => {
     if (!view || !full || view.clipped) return [];
@@ -158,6 +180,7 @@ export function planRead(question: string, result: unknown): AroundRequest | und
   const choice = aroundRequest.safeParse({
     read_around: {
       expand,
+      ...(secondary ? { secondary: secondary.expand } : {}),
       anchor_chunk_id: first.id,
       direction: 'both',
       max_bytes: 3072,
@@ -166,5 +189,11 @@ export function planRead(question: string, result: unknown): AroundRequest | und
       ...(trace ? { trace } : {}),
     },
   });
-  return choice.success ? choice.data : undefined;
+  if (choice.success)
+    return { request: choice.data, page: lead.page_id, secondaryPage: secondary?.page_id };
+}
+
+// Page IDs belong to the observed response, never to the expansion request.
+export function planRead(question: string, result: unknown): AroundRequest | undefined {
+  return planSupplement(question, result)?.request;
 }

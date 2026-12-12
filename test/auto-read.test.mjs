@@ -344,3 +344,123 @@ test('a narrow prefix in a wide bilingual note can be truncated without ellipses
   const reply = await messages(auto);
   assert.match(json(reply[3]).supplement.evidence.restored[0].text, /岸/);
 });
+
+async function grouped(t) {
+  const pages = [
+    ['At the lantern studio, which order is ready?', 'The first one.', 'Lantern studio orders.'],
+    ['Blue notebook', 'Use the river entrance.', 'Packing notes.'],
+    ['Extra details', 'Try Monday.', 'An unrelated note.'],
+  ];
+  const { engine, close, positions } = buildStore(pages);
+  t.after(close);
+  const reader = new MemoryExpansion(engine.store, {}, 1024);
+  const hits = [];
+  for (let i = 0; i < pages.length; i++) {
+    const chunk_ids = [...positions]
+      .filter(([, p]) => p.session === i && p.turn !== 1)
+      .map(([id]) => 'block:' + id);
+    const {
+      source_version,
+      chunks: [head, tail],
+    } = decode(await reader.expand({ chunk_ids }));
+    const part = (x) => ({ detail_level: 'l2', excerpt: x.text });
+    hits.push({
+      page_id: head.page_id,
+      trust_tier: head.trust_tier,
+      ...part(head),
+      grouped_passages: [part(tail)],
+      expand: { chunk_ids, expected_version: source_version },
+    });
+  }
+  return { reader, hits };
+}
+
+test('auto keeps both page identities and reply windows in one supplemental result', async (t) => {
+  const { hits, reader } = await grouped(t);
+  const { messages, expand } = await prompt(
+    t,
+    () => ({ hits }),
+    (args) => reader.expand(args),
+  );
+  const reply = await messages(auto);
+  const { evidence } = json(reply[3]).supplement;
+  assert.equal(expand.callCount(), 1);
+  const { read_around } = expand.calls[0].arguments[0];
+  assert.deepEqual(read_around.expand, hits[0].expand);
+  assert.deepEqual(read_around.secondary, hits[1].expand);
+  assert.deepEqual(
+    read_around.skip_chunk_ids,
+    hits.slice(1).flatMap((x) => x.expand.chunk_ids),
+  );
+  assert.equal(evidence.page_id, hits[0].page_id);
+  assert.equal(evidence.secondary.page_id, hits[1].page_id);
+  assert.match(evidence.chunks[0].text, /The first one/);
+  assert.match(evidence.secondary.chunks[0].text, /river entrance/);
+  const extra = evidence.secondary.chunks[0];
+  const check = decode(await reader.expand({ ...extra.expand, verify_quote: 'river entrance' }));
+  assert.equal(check.chunks[0].page_id, hits[1].page_id);
+  assert.equal(check.chunks[0].text, extra.text);
+});
+
+test('secondary planning skips incomplete or mismatched groups without changing the primary', async (t) => {
+  const {
+    hits: [lead, b, c],
+  } = await grouped(t);
+  const { planRead } = await import('../dist/service/auto-read.js');
+  const pick = (...rest) => planRead(question, { hits: [lead, ...rest] }).read_around;
+  for (const change of [
+    { page_id: lead.page_id },
+    { page_id: '' },
+    { page_id: undefined },
+    { trust_tier: 'internal' },
+    { warnings: ['review'] },
+    { has_more: true },
+    { grouped_passages: [] },
+    { grouped_passages: [{ ...b.grouped_passages[0], warnings: ['review'] }] },
+    { grouped_passages: [{ ...b.grouped_passages[0], detail_level: 'l1' }] },
+    { expand: { ...b.expand, scope: 'other' } },
+    { expand: { ...b.expand, include_history: true } },
+    { expand: { ...b.expand, chunk_ids: [b.expand.chunk_ids[0], lead.expand.chunk_ids[1]] } },
+  ]) {
+    const amended = { ...b, ...change };
+    assert.equal(pick(amended).secondary, undefined);
+    const chosen = pick(amended, c);
+    assert.deepEqual(chosen.expand, lead.expand);
+    assert.deepEqual(chosen.secondary, c.expand);
+  }
+});
+
+test('auto rejects unrequested, empty, wrong-page or mismatched secondary receipts', async (t) => {
+  const { hits, reader } = await grouped(t);
+  for (const change of [
+    { page_id: hits[2].page_id },
+    { page_id: '' },
+    { page_id: hits[0].page_id },
+    { anchor_chunk_id: hits[1].expand.chunk_ids[1] },
+    { source_version: 'x'.repeat(43) },
+    { chunks: [] },
+    null,
+  ]) {
+    const { ask, expand } = await prompt(
+      t,
+      () => ({ hits: change ? hits : [hits[0]] }),
+      async (args) => {
+        const value = decode(await reader.expand(args));
+        value.secondary = { ...value.secondary, ...change };
+        return { content: [{ type: 'text', text: JSON.stringify(value) }] };
+      },
+    );
+    assert.ok((await ask(auto)).error, JSON.stringify(change));
+    assert.equal(expand.callCount(), 1);
+  }
+});
+
+test('invalid secondary dates produce ordinary schema failures', async () => {
+  const { aroundRequest } = await import('../dist/service/read-around.js');
+  const pin = (x) => ({ chunk_ids: [x], expected_version: 'a'.repeat(43) });
+  for (const field of ['expand', 'secondary']) {
+    const read_around = { expand: pin('a'), secondary: pin('b') };
+    read_around[field].as_of_iso = 'n/a';
+    assert.equal(aroundRequest.safeParse({ read_around }).success, false);
+  }
+});

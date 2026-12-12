@@ -316,15 +316,16 @@ export class MemoryExpansion {
           : aroundRequest.parse(input);
       const request = 'find_mentions' in query ? query.find_mentions : query.read_around;
       return this.store.retrieval.withSnapshot(() => {
-        const { read, filter } = this.prepare(
-          { ...request.expand, limit: 16 },
-          new Date().toISOString(),
-          true,
-        );
-        // Check the full ordered selector before selecting a single anchor.
-        return 'find_mentions' in query
-          ? findMentions(this.store, query.find_mentions, read(), filter)
-          : readAround(this.store, query.read_around, read(), filter);
+        const now = new Date().toISOString();
+        const { read, filter } = this.prepare({ ...request.expand, limit: 16 }, now, true);
+        // Validate both complete ordered selectors in this snapshot, even when
+        // the first page later consumes all the space in the response.
+        const primary = read();
+        if ('find_mentions' in query)
+          return findMentions(this.store, query.find_mentions, primary, filter);
+        const { secondary } = query.read_around;
+        const other = secondary && this.prepare({ ...secondary, limit: 16 }, now, true).read();
+        return readAround(this.store, query.read_around, primary, filter, other);
       });
     }
     if (input.verify_quotes !== undefined) return this.verifyBatch(quoteBatch.parse(input));

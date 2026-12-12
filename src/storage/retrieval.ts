@@ -196,6 +196,7 @@ function hit(row: Row, terms: readonly string[]) {
 export type SearchHit = ReturnType<typeof hit>;
 
 export interface ExpansionRow {
+  data_source_id: string;
   block_type: string | null;
   scope: string;
   trust_tier: import('../security/memory-trust.js').TrustTier;
@@ -309,7 +310,7 @@ export class RetrievalStore {
       ? 'json_each(?) ids JOIN content_chunks u ON u.chunk_id=ids.value'
       : 'content_chunks u';
     return this.stmt(
-      `SELECT u.page_id,s.trust_tier,s.sync_revision,s.content_hash AS page_hash,s.last_edited_time AS page_edited,
+      `SELECT u.page_id,s.data_source_id,s.trust_tier,s.sync_revision,s.content_hash AS page_hash,s.last_edited_time AS page_edited,
       s.scope,s.epistemic_status,s.valid_from,s.valid_until,
       u.chunk_id,u.block_id,b.block_type,u.chunk_kind AS kind,u.content_hash AS chunk_hash,s.title,u.heading_path,u.speaker,
       substr(${fullChunkText},?,?) AS text,length(${fullChunkText}) AS text_length,m.asset_id,m.modality,m.hosting_type,
