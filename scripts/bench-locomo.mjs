@@ -93,6 +93,8 @@ export async function evaluateLocomo(worlds, adapter = { buildStore, observe }) 
           group,
           index,
           requestSha256,
+          category: q.category,
+          expected: expected.map(({ session, turn }) => [session, turn]),
           ...observation,
           ...score(expected, observation.hits),
         });

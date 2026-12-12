@@ -60,6 +60,11 @@ test('LoCoMo sends only speaker text and queries, separates localization from co
   const query = ['Which color?'];
   assert.deepEqual(requests, [source, query, query, 'closed', source, query, 'closed']);
   assert.ok(!JSON.stringify(report).includes(canary));
+  assert.deepEqual(report.results[0].expected, [
+    [0, 0],
+    [0, 1],
+  ]);
+  assert.equal(report.results[0].category, 1);
   assert.ok(!JSON.stringify(report).includes('Which color?'));
   assert.ok(!JSON.stringify(report).includes('Keeper'));
   const { summary, groupMacro } = report;
