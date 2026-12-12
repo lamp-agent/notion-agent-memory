@@ -69,3 +69,36 @@ Use the two views separately.
 - **Retrospective lookup** searches the two full histories for all 1,317 questions. Later events and repeated facts can help or hinder retrieval. This measures the ability to find original sources when searching an archive. It cannot establish what was knowable at an earlier time. Use `allTurnsLocated` and `allTurnsFull` for every cited message, or `fullAll` for one complete marked message per required session.
 
 Both use the same 8 KiB disclosure rules as the other passage tests. The engine receives only original sender names and message text grouped by session, plus the current query. Profiles, graphs, answer keys, message IDs and cutoffs stay outside the index. The evaluator binds labels by source ID, timestamp, role and content. It accepts a different display name on an annotation and uses the original sender in retrieval. Per-question hashes cover the request, visible source and cutoff. Inspect each history separately as there are only two independent users. This is a retrieval diagnostic derived from [MobileMem](https://github.com/zjunlp/MobileMem) with a custom scoring protocol.
+
+## Check answers and exact quotations
+
+The answer diagnostic uses 25 synthetic pages and 15 questions with 28 fields. The cases include changed decisions, different projects, insufficient evidence, external material and contradictory records. This is a small functional check. It does not estimate general question-answering accuracy.
+
+Build the checkout first. Generate one packet per condition.
+
+```sh
+npm run --silent bench:answers -- preview > preview.json
+npm run --silent bench:answers -- expanded > expanded.json
+```
+
+Both conditions ask the [answer-from-memory prompt](MEMORY.md#answer-from-memory) through an in-memory MCP transport with the same 8 KiB recall budget. The preview packet contains the actual excerpts, which may include complete passages. The expanded packet follows the pinned sources and supplies their individual text blocks. These extra reads have their own budgets. Neither condition contacts Notion or a model.
+
+Give a fresh reader only the packet's `view`, keeping the source fixture and expected answers separate. For independent judgments, split even and odd zero-based question positions across separate readers to avoid showing two questions from one project together. The harness handles tool calls and URL checks. The reader supplies a list of fields in the requested order under each question ID. For each field return an empty array if unknown, a single claim if known or every supported alternative if the evidence conflicts. Copy a minimal exact value, including any units, and a continuous quotation from that source containing the value. Use the source label from that question only. For example, a response with two fields, one of them unknown, would have this shape.
+
+```json
+{
+  "packetSha256": "<copy from the packet>",
+  "answers": {
+    "<question ID>": [[{ "ref": "S1", "value": "8 days", "quote": "The term is 8 days." }], []]
+  }
+}
+```
+
+Combine the readers' answers without editing them and score each response against its own packet.
+
+```sh
+npm run --silent bench:answers -- preview preview-answers.json > preview-results.json
+npm run --silent bench:answers -- expanded expanded-answers.json > expanded-results.json
+```
+
+The scorer reconstructs the packet, checks its digest and verifies each proposed quote through `memory_expand`. A quote from a page overview must resolve to one specific block. Each field requires the exact set of values with the expected page and block. A missing field or missing response fails, including for unanswerable questions. A question passes only if every field passes. The report keeps failed checks and the first-read expansion costs separately. Invalid inputs and infrastructure errors stop a run and must be recorded as failures. Exact string matching can reject equivalent wording. It also cannot establish whether a source logically supports a conclusion. Review the text and context before relying on the result.
