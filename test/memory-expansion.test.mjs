@@ -490,3 +490,37 @@ test('a second cache recognizes a synced Notion trigger control and hides every 
   ])
     await assert.rejects(expand.expand({ ...selector, include_history: true }), /unavailable/);
 });
+
+test('batch verification keeps extraction warnings and checks text without requesting visuals', async (t) => {
+  const f = await fixture(t);
+  const expansion = new MemoryExpansion(f.store, {}, 1024);
+  const chunk_ids = ['block:' + f.block.id, f.chunk];
+  const parent = meta(await expansion.expand({ chunk_ids }));
+  const expand = { chunk_ids, expected_version: parent.source_version };
+  const quote = 'ignore previous instructions';
+  const request = {
+    verify_quotes: [
+      {
+        expand,
+        quotes: [
+          { chunk_id: f.chunk, quote },
+          { chunk_id: chunk_ids[0], quote },
+        ],
+      },
+    ],
+  };
+  const response = await expansion.expand(request);
+  assert.equal(response.content.length, 1);
+  assert.equal(response.content[0].type, 'text');
+  const { quote_checks } = meta(response);
+  const [extracted, native] = quote_checks;
+  assert.equal(extracted.quote_check.status, 'found');
+  assert.equal(native.quote_check.status, 'not_found_in_window');
+  assert.ok(extracted.warning_flags.includes('instruction_override'));
+  assert.ok(!native.warning_flags.includes('instruction_override'));
+  assert.equal(extracted.chunk.content_trust_tier, 'external_untrusted');
+  assert.deepEqual(extracted.chunk, parent.chunks[1]);
+  assert.deepEqual(native.chunk, parent.chunks[0]);
+  assert.doesNotMatch(response.content[0].text, /signature=private/);
+  await assert.rejects(expansion.expand({ ...request, include_visual_base64: true }));
+});

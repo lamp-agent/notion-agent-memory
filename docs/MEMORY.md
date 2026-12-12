@@ -65,13 +65,44 @@ const args = { ...passage.expand, verify_quote: 'Fail over after 15 minutes' };
 - **Continue reading.** Keep the same selection and pass `source_version` back as `expected_version`. Use `next_offset` as `offset` for more chunks, or the relevant body's `next_text_offset` as `text_offset` for more text. To cite one block from a page or batch, switch to that block's `chunks[i].expand`, which has its own version. If a version check fails, repeat the pinned recall with the original filters. The version includes the ordered selection, normalized time, history, scope, tiers, local page revision, validity, trust and media bindings. A resync can conservatively invalidate a version. Reading a page never bypasses the current registry and visibility checks.
 - **Check the meaning.** Read the surrounding text before citing `quote_check.url`. An exact match alone cannot establish a claim. If only the delay is documented, cite it and say the approver is unknown. Cite both sides of unresolved conflicts and report read failures separately.
 
+### Verify multiple quotes
+
+Send `memory_expand` a single `verify_quotes` argument to check several pinned block quotes together. For example, suppose the main paragraph of a grouped hit describes a delay, the first supplement identifies an approver and a separate note sets the deadline. Build the arguments from the selectors you received.
+
+```js
+const args = {
+  verify_quotes: [
+    {
+      expand: hit.expand,
+      quotes: [
+        { chunk_id: hit.expand.chunk_ids[0], quote: 'Fail over after 15 minutes' },
+        { chunk_id: hit.expand.chunk_ids[1], quote: 'Approved by Lena' },
+      ],
+    },
+    {
+      expand: note.expand,
+      quotes: [{ chunk_id: note.expand.chunk_ids[0], quote: 'before Friday' }],
+    },
+  ],
+};
+```
+
+Copy each complete selector, including `expected_version`, the ordered `chunk_ids` and any filters. For a grouped hit, index 0 is the main block and index i + 1 belongs to `grouped_passages[i]`. A page selector without chunk IDs needs one ordinary expansion first. Use the relevant `chunks[i].expand` from that result. Choose a continuous phrase from the source. Exclude preview labels, clipping ellipses and wrappers. Decode XML escapes once when quoting wrapped text.
+
+The response contains a flat `quote_checks` array in group order, then quote order. Each item contains the parent `source_version`, selected `chunk`, `quote_check`, `text_offset` and `warning_flags`. The chunk has a separate single-block `expand` selector for follow-up reads. Check its meaning, scope, source date and warnings before citing the URL. A matching phrase can occur in a denial or a question.
+
+- **No exact match.** Only that item returns `not_found_in_window`. When its `quote_check.next_text_offset` is present, repeat that quote with the suggested `text_offset` inside the quote entry. Each window covers up to 16,000 Unicode code points.
+- **Invalid or changed source.** The server checks every complete selector in one read snapshot, including its uncited members. An unavailable chunk, changed edition or invalid selector fails the request as a whole. Recall again with the original filters before retrying.
+- **Limits.** The batch accepts up to 16 quotes, each up to 4,096 UTF-16 code units, and up to 64 selected IDs total with at most 16 per selector. The serialized group list must fit in 128 KiB. The tool result must fit in 1 MiB. Split large requests into smaller batches. Each batch gets its own snapshot. For images or video frames use a separate ordinary expansion.
+
 ### Choose a source format
 
-`memory_recall` accepts three `pin_sources` settings. Version checks count toward the recall budget.
+`memory_recall` accepts four `pin_sources` settings. Version checks count toward the recall budget.
 
 - `false` (default) leaves sources unpinned.
 - `true` keeps the usual response fields and adds a complete `.expand` object to each primary and supporting passage.
 - `"compact"` keeps that same `.expand` object, `page_id`, `trust_tier`, `detail_level` and `excerpt`. It preserves L1 anchors, external XML wrappers and media locators. It omits empty `warnings` and the default `matched_via: "retrieval"`, while retaining other values such as `"adjacent"`. It keeps available `asset_id`, `start_ms`, `end_ms` and `page_number` locators. It omits titles, separate URLs, speakers, ranking details and `additional_citations` even without a byte limit. Use `true` with unbudgeted L1 or L2 for the detailed view.
+- `"grouped"` requires `auto_budget` and can [group paragraphs by page](#group-passages-by-page) under one ordered selector.
 
 For `auto_budget` with compact pins, a direct question can reserve the complete leading paragraph when it also ranks first lexically. The first three pages otherwise give short matching paragraphs a chance to fit early. A recommendation may depend on preferences elsewhere, so requests such as “Can you recommend a workshop?” still give short matches priority. A primary abstract can therefore have a directly matched supporting passage, with a separate version check for each.
 
@@ -99,7 +130,7 @@ notion-agent-memory recall "Where did we move the mural after the rain?" --group
 
 The server first packs the usual compact response, including any requested clue lookup. On eligible pages, a single versioned `expand` selector covers the main block and its supplements. This frees space for up to six additional complete paragraphs across the first three pages, with at most seven blocks in any group. They can be direct matches or nearby paragraphs up to two sibling positions away. The server keeps the original excerpts, warnings and order. New paragraphs may only provide context. Check who is speaking, especially after a topic change. History, explicit time filters and modality filters skip this extra lookup.
 
-For a hit with `grouped_passages`, use the following steps.
+For a hit with `grouped_passages`, you can [verify multiple quotes](#verify-multiple-quotes) directly. To inspect the whole group before choosing a quote, use the following steps.
 
 1. Pass the hit's entire `expand` object to `memory_expand` without `verify_quote`. Preserve the ID list and its order. Each member inherits the page ID, trust tier and any page date. It keeps its own excerpt, detail level, warnings and match label when present.
 2. Read the main paragraph in `chunks[0]`. For `grouped_passages[i]`, use `chunks[i+1]`. The order reflects selection priority. Do not assume that it gives a timeline.

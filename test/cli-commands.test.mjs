@@ -376,6 +376,76 @@ test('grouped recall shares CLI and MCP selectors and verifies quotes with per-b
   assert.equal(f.calls.writes.length, 0);
 });
 
+test('MCP checks selected quotes in request order across grouped CLI results', async (t) => {
+  const f = await fixture(t, false);
+  function pair(title, question, answer) {
+    const page = f.page(title);
+    return [question, answer].map((text) =>
+      f.append(page, { type: 'paragraph', paragraph: { rich_text: rich(text) } }),
+    );
+  }
+  const [where, room] = pair('Itinerary', 'Where is the Vesper workshop?', 'Room 805.');
+  const [when, time] = pair('Calendar', 'When is the Vesper workshop?', 'Tuesday at noon.');
+  await f.json('sync', '--mode', 'full');
+  const { hits } = await f.json(
+    'recall',
+    'Vesper',
+    '--scope',
+    'project',
+    '--grouped',
+    '--max-tokens',
+    '8192',
+  );
+  const id = (block) => 'block:' + block.id;
+  const group = (block) => hits.find((h) => h.expand.chunk_ids?.includes(id(block))).expand;
+  const place = group(room);
+  const schedule = group(time);
+  assert.deepEqual(place.chunk_ids, [id(where), id(room)]);
+  assert.deepEqual(schedule.chunk_ids, [id(when), id(time)]);
+
+  const app = await f.launch({ models: false, writes: false, toolset: 'memory' });
+  const verify_quotes = [
+    {
+      expand: place,
+      quotes: [
+        { chunk_id: id(room), quote: '805' },
+        { chunk_id: id(where), quote: 'Room 805.' },
+      ],
+    },
+    { expand: schedule, quotes: [{ chunk_id: id(time), quote: 'Tuesday' }] },
+  ];
+  const result = await app.call('memory_expand', { verify_quotes });
+  assert.deepEqual(
+    result.quote_checks.map(({ source_version, chunk, quote_check }) => [
+      source_version,
+      chunk.chunk_id,
+      quote_check.status,
+    ]),
+    [
+      [place.expected_version, id(room), 'found'],
+      [place.expected_version, id(where), 'not_found_in_window'],
+      [schedule.expected_version, id(time), 'found'],
+    ],
+  );
+  assert.doesNotMatch(JSON.stringify(result), /When is the Vesper workshop/);
+  const requests = verify_quotes.flatMap((group) => group.quotes);
+  for (const [
+    i,
+    { chunk, quote_check, warning_flags, text_offset },
+  ] of result.quote_checks.entries()) {
+    assert.deepEqual(chunk.expand.chunk_ids, [requests[i].chunk_id]);
+    assert.equal(chunk.expand.scope, 'project');
+    const single = await app.call('memory_expand', {
+      ...chunk.expand,
+      verify_quote: requests[i].quote,
+    });
+    assert.deepEqual(quote_check, single.quote_check);
+    assert.deepEqual(warning_flags, single.warning_flags);
+    assert.equal(text_offset, 0);
+  }
+  assert.equal(f.calls.writes.length, 0);
+});
+
 test('CLI and MCP follow local clues only on request and return the same related citation', async (t) => {
   const f = await fixture(t, false);
   const add = (title, text) =>

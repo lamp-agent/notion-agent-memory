@@ -63,8 +63,8 @@ Clients: claude-code, codex, cursor, windsurf, claude-desktop, antigravity, open
   --compact       Keep versioned source selectors in a shorter response
   --grouped       Share a versioned selector across same-page passages. May add
                   nearby text for current queries. Implies --detail auto_budget.
-                  To verify quotes, use --json, pass the full expand object to
-                  memory_expand, then use each chunks[i].expand with verify_quote.
+                  Use --json to get full selectors. For multiple quotes pass
+                  verify_quotes to the memory_expand tool.
   --follow-clues  Look for related evidence in the remaining budget. Uses
                   --detail auto_budget and defaults to --compact unless --grouped
                   is set. Excludes --as-of and --history.`,

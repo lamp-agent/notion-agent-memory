@@ -9,6 +9,7 @@ import {
   NOTION_ID_PATTERN,
 } from '../domain/types.js';
 import { externalEmbedUrl } from '../service/media-ingestion.js';
+import { quoteGroups } from '../service/quote-batch.js';
 import { validQuote } from '../service/evidence.js';
 
 const id = z.string().regex(NOTION_ID_PATTERN);
@@ -107,6 +108,11 @@ const expandInput = z
       .regex(/^[A-Za-z0-9_-]{43}$/)
       .exactOptional()
       .describe('Copy the pinned version from recall or source_version from the previous window.'),
+    verify_quotes: quoteGroups
+      .exactOptional()
+      .describe(
+        'Use alone. Verify up to 16 exact quotes across versioned chunk selectors. Each group has expand and quotes. Each quote has chunk_id, quote and optional text_offset. Results follow request order.',
+      ),
     verify_quote: z
       .string()
       .min(1)
@@ -120,8 +126,11 @@ const expandInput = z
     limit: z.number().int().min(1).max(16).exactOptional(),
   })
   .refine(
-    (input) => input.page_id !== undefined || input.chunk_ids !== undefined,
-    'Provide a page ID or one or more chunk IDs',
+    (input) =>
+      input.verify_quotes === undefined
+        ? input.page_id !== undefined || input.chunk_ids !== undefined
+        : Object.keys(input).length === 1,
+    'Provide a page ID or one or more chunk IDs, or use verify_quotes alone',
   )
   .refine(
     (input) =>
@@ -271,7 +280,7 @@ export function registerMemoryTools(
     'memory_expand',
     {
       description:
-        'Read a page or chunks. Pass the complete expand object from recall. Keep expected_version when paging. For grouped passages, expand the whole group first, then call memory_expand with chunks[i].expand and verify_quote for each exact quote. A match alone cannot establish a claim. include_visual_base64 can return vault images or video frames as native MCP image blocks.',
+        'Read a page or chunks. Pass the complete expand object from recall. Keep expected_version when paging. For one or more pinned block quotes, use verify_quotes alone with the original selectors. Check each quote_checks entry against its returned chunk. A stale selector fails the whole call. A match alone cannot establish a claim. include_visual_base64 can return vault images or video frames as native MCP image blocks.',
       inputSchema: expandInput,
       annotations: { readOnlyHint: true },
     },

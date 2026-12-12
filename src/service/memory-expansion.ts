@@ -1,3 +1,4 @@
+import { quoteBatch, type QuoteBatch } from './quote-batch.js';
 import type { MediaToolOptions } from '../ai/media-tools.js';
 import type { AssetVault } from '../assets/vault.js';
 import { visualContent } from '../assets/visual-content.js';
@@ -23,6 +24,11 @@ export interface ExpandInput extends EvidenceSelection {
   limit?: number;
   text_offset?: number;
 }
+
+// Preserve the existing single-read interface for callers that extend it.
+// A batch carries all filters and offsets inside its own selectors and quotes.
+export type ExpandRequest =
+  (ExpandInput & { verify_quotes?: never }) | (QuoteBatch & { [K in keyof ExpandInput]?: never });
 
 function integer(value: number, min: number, max: number) {
   if (!Number.isSafeInteger(value) || value < min || value > max)
@@ -58,7 +64,9 @@ export class MemoryExpansion {
     private readonly mediaTools: MediaToolOptions = {},
   ) {}
 
-  async expand(input: ExpandInput) {
+  // Ordinary expansion may cross an asynchronous visual read. Batch checks
+  // instead use the same selector and renderer synchronously in one snapshot.
+  private prepare(input: ExpandInput, at?: string, metadataOnly = false) {
     const pageId = input.page_id === undefined ? undefined : normalizeId(input.page_id);
     const ids = input.chunk_ids;
     if (
@@ -86,6 +94,7 @@ export class MemoryExpansion {
       Math.floor(96000 / (Math.min(ids?.length ?? limit, limit) + (pageId && !ids ? 1 : 0))),
     );
     const filter: MemoryFilter = {
+      ...(at === undefined ? {} : { as_of_iso: at }),
       ...(input.scope === undefined ? {} : { scope: input.scope }),
       ...(input.as_of_iso === undefined ? {} : { as_of_iso: input.as_of_iso }),
       ...(input.include_history === undefined ? {} : { include_history: input.include_history }),
@@ -103,7 +112,7 @@ export class MemoryExpansion {
           limit: ids?.length ?? limit + 1,
           offset: ids ? 0 : offset,
           textOffset,
-          textLimit,
+          textLimit: metadataOnly ? 0 : textLimit,
         },
         filter,
       );
@@ -154,35 +163,22 @@ export class MemoryExpansion {
         more: rows.length > (ids ? offset : 0) + limit,
       };
     };
-    const selected = this.store.retrieval.withSnapshot(read);
-    const occurrences = new Map(selected.occurrences);
-    const warnings = new Set<string>();
-    const protect = (value: string, external: boolean, source: string) => {
-      if (!external) return value;
-      const quoted = untrustedEnvelope(value, source);
-      for (const flag of quoted.warnings) warnings.add(flag);
-      return quoted.text;
-    };
-    const pageWindow = (id: string, hash: string, edited: string) => {
-      const page = this.store.getPage(id);
-      if (!page || page.source.content_hash !== hash || page.source.last_edited_time !== edited)
-        throw new Error('Memory changed during expansion; retry');
-      return textWindow(renderMemoryMarkdown(page.blocks), textOffset, textLimit);
-    };
-    const label = (value: string) => textWindow(value, 0, 256).text;
-    const { images, visuals } = input.include_visual_base64
-      ? await visualContent(
-          selected.rows,
-          this.store.assets,
-          this.vault,
-          this.maxBytes,
-          this.mediaTools,
-        )
-      : { images: [], visuals: [] };
-    // Pin text rendering and the authorization decision to the same post-I/O snapshot.
-    const { pageBody, chunks, quoteCheck } = this.store.retrieval.withSnapshot(() => {
-      if (canonicalHash(read()) !== canonicalHash(selected))
-        throw new Error('Memory changed during expansion; retry');
+    const render = (selected: ReturnType<typeof read>) => {
+      const occurrences = new Map(selected.occurrences);
+      const warnings = new Set<string>();
+      const protect = (value: string, external: boolean, source: string) => {
+        if (!external) return value;
+        const quoted = untrustedEnvelope(value, source);
+        for (const flag of quoted.warnings) warnings.add(flag);
+        return quoted.text;
+      };
+      const pageWindow = (id: string, hash: string, edited: string) => {
+        const page = this.store.getPage(id);
+        if (!page || page.source.content_hash !== hash || page.source.last_edited_time !== edited)
+          throw new Error('Memory changed during expansion; retry');
+        return textWindow(renderMemoryMarkdown(page.blocks), textOffset, textLimit);
+      };
+      const label = (value: string) => textWindow(value, 0, 256).text;
       let pageBody;
       let quoteCheck: ReturnType<typeof checkQuote> | undefined;
       const locateQuote = (
@@ -268,7 +264,69 @@ export class MemoryExpansion {
           url,
         };
       });
-      return { pageBody, chunks, quoteCheck };
+      return { pageBody, chunks, quoteCheck, warnings };
+    };
+    return { read, render, offset, limit, textOffset };
+  }
+
+  private verifyBatch(input: QuoteBatch) {
+    // Never narrow a caller's selector before checking its complete version,
+    // including members the caller does not plan to cite.
+    const quote_checks = this.store.retrieval.withSnapshot(() => {
+      const at = new Date().toISOString();
+      return input.verify_quotes.flatMap(({ expand, quotes }) => {
+        const selection = this.prepare({ ...expand, limit: 16 }, at, true).read();
+        const byId = new Map(selection.rows.map((row) => [row.chunk_id, row]));
+        const narrow = expansionFor(
+          this.store.disclosure,
+          { ...expand, pin_sources: true },
+          new Map(selection.editions),
+        );
+        return quotes.map(({ chunk_id, quote, text_offset = 0 }) => {
+          const row = byId.get(chunk_id);
+          if (!row?.block_id)
+            throw new Error('Verify a source block or use verify_quote for a page');
+          const pin = narrow(row);
+          const target = this.prepare({ ...pin, text_offset, verify_quote: quote }, at);
+          const { chunks, quoteCheck, warnings } = target.render(target.read());
+          const chunk = chunks[0];
+          if (!chunk || chunk.chunk_id !== chunk_id || !quoteCheck)
+            throw new Error('Missing quote target');
+          return {
+            source_version: selection.version,
+            text_offset,
+            chunk: { ...chunk, expand: pin },
+            quote_check: quoteCheck,
+            warning_flags: [...warnings],
+          };
+        });
+      });
+    });
+    const text = JSON.stringify({ quote_checks });
+    const result = { content: [{ type: 'text' as const, text }] };
+    if (Buffer.byteLength(JSON.stringify(result)) > 1024 * 1024)
+      throw new Error('Quote verification exceeds the response limit; use a smaller batch');
+    return result;
+  }
+
+  async expand(input: ExpandRequest) {
+    if (input.verify_quotes !== undefined) return this.verifyBatch(quoteBatch.parse(input));
+    const { read, render, offset, limit, textOffset } = this.prepare(input);
+    const selected = this.store.retrieval.withSnapshot(read);
+    const { images, visuals } = input.include_visual_base64
+      ? await visualContent(
+          selected.rows,
+          this.store.assets,
+          this.vault,
+          this.maxBytes,
+          this.mediaTools,
+        )
+      : { images: [], visuals: [] };
+    // Pin text rendering and the authorization decision to the same post-I/O snapshot.
+    const { pageBody, chunks, quoteCheck, warnings } = this.store.retrieval.withSnapshot(() => {
+      if (canonicalHash(read()) !== canonicalHash(selected))
+        throw new Error('Memory changed during expansion; retry');
+      return render(selected);
     });
     for (;;) {
       const text = JSON.stringify({

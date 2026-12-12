@@ -184,6 +184,89 @@ test('page and block expansion always expose their own native dates outside quot
   assert.equal((await expand({ page_id: other.p.id })).source_occurred_at, day);
 });
 
+test('batch checks retain each source date and reject the whole request after a date edit', async (t) => {
+  const { recall, expand, entry, other, sync } = await ledger(t);
+  const { hits } = await recall({
+    query: 'ledger',
+    scope: '',
+    as_of_iso: from,
+    pin_sources: 'grouped',
+    detail_level: 'auto_budget',
+    max_tokens: 4096,
+  });
+  const notebook = hits.find((h) => h.page_id === other.p.id).expand;
+  const almanac = hits.find((h) => h.page_id === entry.p.id).expand;
+  const chunk_id = 'block:' + entry.blocks[1].id;
+  const first = { expand: notebook, quotes: [{ chunk_id: notebook.chunk_ids[0], quote: 'desk' }] };
+  const second = {
+    expand: almanac,
+    quotes: [
+      { chunk_id, quote: event },
+      { chunk_id, quote: 'shelf B9', text_offset: 6 },
+    ],
+  };
+  const request = { verify_quotes: [first, second] };
+  const { quote_checks } = await expand(request);
+  assert.deepEqual(
+    quote_checks.map(({ chunk, quote_check, text_offset }) => [
+      chunk.source_occurred_at,
+      quote_check.status,
+      text_offset,
+    ]),
+    [
+      [day, 'found', 0],
+      [event, 'not_found_in_window', 0],
+      [event, 'found', 6],
+    ],
+  );
+  const last = quote_checks[2];
+  assert.equal(last.quote_check.start, 6);
+  assert.equal(last.chunk.text, 'shelf B9');
+  assert.equal(last.chunk.edited_after_as_of, true);
+  assert.equal(last.chunk.expand.as_of_iso, from);
+  assert.equal(last.chunk.expand.scope, '');
+  assert.deepEqual(last.chunk.expand.chunk_ids, [chunk_id]);
+  assert.notEqual(last.chunk.expand.expected_version, almanac.expected_version);
+
+  for (const override of [{ scope: 'elsewhere' }, { chunk_ids: almanac.chunk_ids.toReversed() }]) {
+    const altered = { ...second, expand: { ...almanac, ...override } };
+    await assert.rejects(expand({ verify_quotes: [first, altered] }), /unavailable|changed/i);
+  }
+  Object.assign(entry.p.properties, occurrence(day));
+  entry.p.last_edited_time = '2020-07-01T00:00:00.000Z';
+  await sync(entry.p);
+  await assert.rejects(expand(request), /unavailable|changed/i);
+  assert.deepEqual((await expand({ verify_quotes: [first] })).quote_checks, [quote_checks[0]]);
+});
+
+test('MCP requires exclusive, pinned chunk requests and caps quotes across groups', async (t) => {
+  const { recall, expand } = await ledger(t);
+  const [title] = (await recall({ query: 'Almanac' })).hits;
+  const [main] = (await recall()).hits;
+  const [reply] = main.supporting_passages;
+  const item = { chunk_id: reply.expand.chunk_ids[0], quote };
+  const group = { expand: reply.expand, quotes: [item] };
+  for (const bad of [
+    { ...group, expand: title.expand },
+    { ...group, expand: { chunk_ids: reply.expand.chunk_ids } },
+    { ...group, expand: main.expand },
+    { ...group, quotes: [] },
+    { ...group, quotes: [{ ...item, text_offset: -1 }] },
+    { ...group, quotes: [{ ...item, quote: '  ' }] },
+  ])
+    await assert.rejects(expand({ verify_quotes: [bad] }));
+  for (const extra of [{ verify_quote: quote }, { offset: 0 }, reply.expand]) {
+    await assert.rejects(expand({ verify_quotes: [group], ...extra }));
+  }
+  const first = {
+    expand: main.expand,
+    quotes: [{ chunk_id: main.expand.chunk_ids[0], quote: 'Tern' }],
+  };
+  const many = (n) => ({ ...group, quotes: Array(n).fill(item) });
+  assert.equal((await expand({ verify_quotes: [first, many(15)] })).quote_checks.length, 16);
+  await assert.rejects(expand({ verify_quotes: [first, many(16)] }));
+});
+
 test('missing, cleared or invalid event properties never borrow a creation, edit or validity date', async (t) => {
   const { page, sync, recall, expand } = await fixture(t);
   const cases = [
@@ -490,6 +573,11 @@ test('the optional grouped answer prompt preserves source dates and distinguishe
   const plain = (await ask(args)).messages;
   const grouped = (await ask({ ...args, pin_sources: 'grouped' })).messages;
   assert.equal(grouped[1].content.text, plain[1].content.text);
+  for (const messages of [plain, grouped]) {
+    assert.match(messages[0].content.text, /\bverify_quotes\b/);
+    assert.match(messages[0].content.text, /clipping ellipses/);
+    assert.match(messages[0].content.text, /\bverify_quote\b/);
+  }
   assert.match(grouped[0].content.text, /grouped_passages\[i\]/);
   assert.match(grouped[0].content.text, /chunks\[i\+1\]/);
   assert.deepEqual((await ask({ ...args, pin_sources: 'compact' })).messages, plain);
