@@ -210,7 +210,7 @@ notion-agent-memory doctor
 
 讨论隔了很多段才回到同一件事时，可以[按原词查找](docs/MEMORY.md#find-a-repeated-name-or-phrase)。例如前文给一只木模起名叫“月牙”，后文只提别称。传入 `read_around: { expand: hit.expand, find: "月牙" }`，就会在同一小节内向前、向后各查最多 32 个位置，只返回包含该词且未选中的完整段落。若下一句可能只写“就这么定了”，省略 `find` 直接读相邻段落更合适。
 
-如果收件人的姓名和包装要求分在两页，可传入 `find_mentions: { expand: hit.expand, find: "Etta Mills" }` [跨页查找](docs/MEMORY.md#trace-a-name-across-pages)。姓名必须出现在选中段落的原文中。工具只检查同一项目、数据源和信任级别下符合原筛选的段落，按页轮流返回，每条都有自己的日期、版本和引文入口。遇到同名要核对上下文。只有问题里出现过的词，或需要查同义说法时，请带原筛选条件重新调用 `memory_recall`。
+如果收件人的姓名和包装要求分在两页，可传入 `find_mentions: { expand: hit.expand, find: "Etta Mills" }` [跨页查找](docs/MEMORY.md#trace-a-name-across-pages)。姓名必须出现在选中段落的原文中。工具只检查同一项目、数据源和信任级别下符合原筛选的段落，先保留本页附近能放下的一条原文，再尝试返回另一页的匹配。若同名较多，可在 `find_mentions` 内加入 `context_query`，传入原问题来排序。每条结果都有独立的日期、版本和引文入口，仍要核对上下文。只有问题里出现过的词，或需要查同义说法时，请带原筛选条件重新调用 `memory_recall`。
 
 当答案分散在多篇笔记中时，可在当前时点的 `memory_recall` 请求中同时设置 `follow_clues: true`、`pin_sources: "compact"` 和 `detail_level: "auto_budget"`。[跨页查找线索](docs/MEMORY.md#follow-clues-across-notes)默认关闭。它只在本地利用剩余预算补充原文，保留原有结果。标有 `related` 的段落可能只是同名，引用前请核实上下文。
 

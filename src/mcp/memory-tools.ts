@@ -113,7 +113,7 @@ const expandInput = z
     find_mentions: mentionOptions
       .exactOptional()
       .describe(
-        'Use alone to look up an exact name or phrase from a pinned paragraph across the same scope, data source and trust tier. May include other paragraphs on the original page. source_version belongs to the input. Check each match with its own expand. An empty result is inconclusive.',
+        'Use alone to look up an exact name or phrase from a pinned paragraph across the same scope, data source and trust tier. Prioritizes a nearby repeat and a match on a different page when they fit. Add context_query to rank namesakes by the question. source_version belongs to the input. Check each match with its own expand. An empty result is inconclusive.',
       ),
     read_around: aroundOptions
       .exactOptional()

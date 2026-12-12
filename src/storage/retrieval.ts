@@ -1,4 +1,5 @@
 import type { DatabaseSync, SQLInputValue, StatementSync, SQLOutputValue } from 'node:sqlite';
+import { mentionScore, mentionTopics } from '../search/mention-rank.js';
 import { paragraphMatcher } from '../search/paragraph-match.js';
 import { untrustedEnvelope, type TrustTier } from '../security/memory-trust.js';
 import { formatTimeRange } from '../ai/segments.js';
@@ -263,6 +264,20 @@ export class RetrievalStore {
         return 1;
       },
     );
+    let previousTopics: string | undefined, score: ReturnType<typeof mentionScore>;
+    db.function(
+      'kb_mention_score',
+      { deterministic: true, directOnly: true },
+      (topics, plain, rendered) => {
+        if (typeof topics !== 'string' || typeof plain !== 'string' || typeof rendered !== 'string')
+          return 0;
+        if (topics !== previousTopics) {
+          score = mentionScore(JSON.parse(topics) as string[]);
+          previousTopics = topics;
+        }
+        return score(plain, rendered);
+      },
+    );
   }
   private stmt(sql: string) {
     let stmt = this.statements.get(sql);
@@ -378,10 +393,19 @@ export class RetrievalStore {
     return result;
   }
 
-  /** Scan only the eligible project. Literal filtering and the first
-   * occurrence on each page precede the cap, even for an unscoped pin. */
-  mentionCandidates(page: string, selected: string[], phrase: string, memory: MemoryFilter) {
+  /** Select within the visible project. Rank before the cap so a frequent
+   * name cannot crowd out a nearby paragraph or a relevant page. */
+  mentionCandidates(
+    page: string,
+    selected: string[],
+    phrase: string,
+    memory: MemoryFilter,
+    nearby: string[],
+    question?: string,
+  ) {
     const filter = memoryWhere(memory);
+    const topics = mentionTopics(question, phrase);
+    const context = topics.length ? JSON.stringify(topics) : null;
     const hits = this.stmt(
       `WITH visible AS MATERIALIZED (
          SELECT s.page_id FROM sources s JOIN active_data_sources d USING(data_source_id)
@@ -389,21 +413,42 @@ export class RetrievalStore {
            AND s.scope=anchor.scope AND s.trust_tier=anchor.trust_tier
          WHERE s.status='active' ${filter.sql}
        ), matched AS MATERIALIZED (
-         SELECT b.block_id,b.page_id,b.position FROM visible v JOIN blocks b ON b.page_id=v.page_id
+         SELECT b.block_id,b.page_id,b.position,
+           CASE WHEN ? IS NULL THEN 0 ELSE kb_mention_score(?,b.plain_text,
+             coalesce(nullif(b.markdown_fragment,''),b.plain_text)) END AS relevance
+         FROM visible v JOIN blocks b ON b.page_id=v.page_id
          WHERE b.block_type='paragraph'
            AND CASE WHEN NOT instr(b.plain_text,char(0)) AND NOT instr(b.markdown_fragment,char(0))
              AND length(b.plain_text)<=8192 AND length(b.markdown_fragment)<=8192
              THEN kb_mention(?,b.plain_text,coalesce(nullif(b.markdown_fragment,''),b.plain_text)) END
        ), ranked AS (
-         SELECT u.chunk_id,u.page_id,
-           row_number() OVER (PARTITION BY u.page_id ORDER BY b.position,b.block_id) AS occurrence
+         SELECT u.chunk_id,u.page_id,b.relevance,n.key AS proximity,
+           row_number() OVER (PARTITION BY u.page_id
+             ORDER BY b.relevance DESC,n.key NULLS LAST,b.position,b.block_id) AS occurrence
          FROM matched b JOIN content_chunks u ON u.chunk_id='block:'||b.block_id AND u.page_id=b.page_id
+         LEFT JOIN json_each(?) n ON n.value=u.chunk_id
          WHERE u.chunk_kind='text_block' AND u.asset_id IS NULL
            AND NOT EXISTS (SELECT 1 FROM media_assets m WHERE m.block_id=b.block_id)
            AND u.chunk_id NOT IN (SELECT value FROM json_each(?))
+       ), prioritized AS (
+         SELECT *,row_number() OVER (ORDER BY page_id=?,relevance DESC,occurrence,page_id) AS remote_rank
+         FROM ranked
        )
-       SELECT chunk_id FROM ranked ORDER BY occurrence,page_id=?,page_id LIMIT 65`,
-    ).all(page, ...filter.params, phrase, JSON.stringify(selected), page);
+       SELECT chunk_id FROM prioritized
+       ORDER BY CASE WHEN proximity=0 THEN 0 WHEN remote_rank=1 AND page_id<>? THEN 1 ELSE 2 END,
+         relevance DESC,proximity NULLS LAST,occurrence,page_id=?,page_id LIMIT 65`,
+    ).all(
+      page,
+      ...filter.params,
+      context,
+      context,
+      phrase,
+      JSON.stringify(nearby.slice(0, 32)),
+      JSON.stringify(selected),
+      page,
+      page,
+      page,
+    );
     const ids = hits.slice(0, 64).map((r) => String(r.chunk_id));
     return { limited: hits.length > 64, rows: this.paragraphRows(ids, memory, true) };
   }

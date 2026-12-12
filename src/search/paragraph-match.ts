@@ -11,12 +11,17 @@ export function validFind(value: string) {
   );
 }
 
-export function paragraphMatcher(value: string) {
+// Callers scoring several terms can normalize a paragraph once.
+export function paragraphPattern(value: string) {
   const term = normalize(value).trim();
   const letters = [...term];
   const start = edge.test(letters[0]!) ? '(?<!' + edge.source + ')' : '';
   const end = edge.test(letters.at(-1)!) ? '(?!' + edge.source + ')' : '';
   const literal = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const pattern = new RegExp(start + literal + end, 'iu');
+  return new RegExp(start + literal + end, 'iu');
+}
+
+export function paragraphMatcher(value: string) {
+  const pattern = paragraphPattern(value);
   return (text: string) => pattern.test(normalize(text));
 }

@@ -191,6 +191,7 @@ const args = {
   find_mentions: {
     expand: hit.expand,
     find: 'Etta Mills',
+    context_query: 'How should the workshop pack the account books?',
     max_bytes: 3072,
   },
 };
@@ -200,7 +201,11 @@ Copy the entire versioned selector for native paragraphs on one page. The phrase
 
 The search stays within the source paragraph’s **scope, data source and trust tier**, even when recall searched all projects. It applies the original validity and tier filters. It can return independent paragraphs in another section or on another page. Selected blocks, media, flagged text, incomplete blocks and paragraphs over 8,192 code points are excluded. To stay within one section or read a reply that omits the name, use `read_around`.
 
-The local scan checks visible native paragraphs before selecting up to 64 matches. It gives each page a turn, starting with other pages. Work grows with project size. No provider is called. The result budget is 1,024 to 8,192 UTF-8 bytes, default 3,072, including JSON escaping. A paragraph that does not fit is skipped so a shorter one may still fit. `limited` flags the match cap or byte limit. An empty result cannot establish absence.
+If a name occurs in multiple projects or notes, add the original question as `context_query` inside `find_mentions`. This optional field accepts 1 to 2,048 UTF-16 units after trimming. Only exact matches to `find` qualify. The reader uses up to 16 other subject words from the question to rank them. A word in a hidden link target, page title or tag cannot promote a paragraph. A question about a workshop cannot expand the search into another scope.
+
+The first eligible selected paragraph containing the phrase anchors the local search. The reader checks 32 sibling positions per side, with the same barriers as `read_around`. Ties favor the following paragraph. Up to 32 nearby matches receive priority within the 64-candidate limit. Other pages get a turn in order of their best match to the question. The reader first tries to fit a whole nearby match, then a whole match from another page, then fills the remaining budget by topic overlap. Ties favor nearby passages before cycling through pages. It may return evidence from only one page if the other matches cannot fit. Position and rank do not establish chronology.
+
+The scan runs locally over visible paragraphs. Work grows with project size. No provider is called. The result budget is 1,024 to 8,192 UTF-8 bytes, default 3,072, including JSON escaping. A paragraph that does not fit is skipped so a shorter one may still fit. `limited` flags the match cap or byte limit. An empty result cannot establish absence.
 
 The outer `source_version` describes the input selection only. Each returned chunk has its own page, date, validity, trust tier and `expand`. Check both ends of a proposed link with [verify_quotes](#verify-multiple-quotes). Matching names alone cannot establish identity. Cite only what the passages establish. For example, “delivered by” leaves ownership and donation status open.
 

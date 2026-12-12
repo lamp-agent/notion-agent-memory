@@ -15,8 +15,12 @@ export function withoutLabel(text: string) {
   return text.replace(/^[\p{L}\p{M}\d_. -]{1,48}[:：]\s*/u, '');
 }
 export function terms(text: string, excluded: ReadonlySet<string>, includeCodes = false) {
+  return subjectTerms(withoutLabel(text), excluded, includeCodes);
+}
+
+export function subjectTerms(text: string, excluded: ReadonlySet<string>, includeCodes = false) {
   return new Set(
-    tokenize(withoutLabel(text)).filter(
+    tokenize(text).filter(
       (t) =>
         isSubject(t) &&
         !noise.has(t) &&
