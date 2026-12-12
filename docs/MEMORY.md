@@ -69,6 +69,8 @@ const args = { ...passage.expand, verify_quote: 'Fail over after 15 minutes' };
 
 For `auto_budget` with compact pins, the first three pages give short matching paragraphs a chance to fit before longer passages use up the budget. A primary abstract can therefore have a directly matched supporting passage, with a separate version check for each.
 
+For a personal lookup such as “How many visits did I make?”, compact automatic recall also tries to fit short first-person observations from later pages. When several paragraphs on a page match, a statement mentioning the subject alongside a quantity or date can take a supporting slot. The original page order and primary passage stay intact. First-person wording is a relevance signal only. Check the speaker, date and meaning before attributing a statement or adding quantities together.
+
 Both pinned formats include `expected_version`, applicable filters and either `page_id` or `chunk_ids` inside `.expand`. Agents can copy it directly without parsing IDs. Compact passages omit the separate `chunk_id` and omit `block_id` when `expand.chunk_ids[0] === 'block:' + block_id`.
 
 ### Expand visual evidence

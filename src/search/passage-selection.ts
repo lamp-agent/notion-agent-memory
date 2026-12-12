@@ -26,7 +26,7 @@ function paragraph(h: SearchHit) {
 }
 
 const sentences = new Intl.Segmenter('zh', { granularity: 'sentence' });
-function personalStatement(text: string) {
+export function personalStatement(text: string) {
   for (const { segment } of sentences.segment(text)) {
     if (/[?？][”’"']?\s*$/u.test(segment)) continue;
     if (/\b(?:i|my|mine|we|our)\b|我/iu.test(segment)) return true;

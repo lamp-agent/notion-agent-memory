@@ -1,5 +1,6 @@
 import type { SourcePins } from '../service/evidence.js';
 import { selectPassages } from './passage-selection.js';
+import { orderSupport } from './support-order.js';
 import { MEMORY_TIERS, type MemoryTier, type Modality } from '../domain/types.js';
 import { memoryActivation } from './memory-activation.js';
 import type { BootstrapRow, MemoryFilter, MemoryRecord } from '../storage/memory-store.js';
@@ -170,6 +171,7 @@ export class MemoryRanking {
         history,
         input.as_of_iso !== undefined,
         !history && input.detail_level !== 'l0' && input.detail_level !== 'l2',
+        input.pin_sources === 'compact' && input.detail_level === 'auto_budget',
       );
       const result = packRecall(ranked, this.store.disclosure, input, fire);
       const delivered = new Set(result.hits.map((h) => h.page_id));
@@ -209,6 +211,7 @@ export class MemoryRanking {
     history: boolean,
     historical: boolean,
     includeSupport: boolean,
+    compactBudget: boolean,
   ) {
     const { retrieval } = this.store;
     const pages = new Map(
@@ -427,15 +430,12 @@ export class MemoryRanking {
       !history && !search.modality && !reranked
         ? selectPassages(search.query, ranked, verified)
         : undefined;
-    const support: PageSupport = includeSupport
-      ? supportingPassages(
-          ranked,
-          verified.map((v) => v.h),
-          retrieval,
-          search,
-          alternatives,
-        )
-      : new Map();
+    let support: PageSupport = new Map();
+    if (includeSupport) {
+      const texts = verified.map((v) => v.h);
+      support = supportingPassages(ranked, texts, retrieval, search, alternatives);
+      if (compactBudget && !reranked) support = orderSupport(search.query, ranked, texts, support);
+    }
     return {
       hits: ranked,
       support,

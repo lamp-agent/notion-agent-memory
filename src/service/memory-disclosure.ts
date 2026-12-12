@@ -1,4 +1,4 @@
-import { personalLookup } from '../search/passage-selection.js';
+import { personalLookup, personalStatement } from '../search/passage-selection.js';
 import { MemoryInputError } from '../domain/types.js';
 import type { PageSupport, Support } from '../search/supporting-passages.js';
 import type { SearchHit } from '../storage/retrieval.js';
@@ -231,6 +231,53 @@ function wireSize(payload: number) {
   }
 }
 
+const leadingPages = 3;
+const personalParagraphBytes = 1024;
+
+function shortMatch(candidate: Support) {
+  return candidate.via === 'retrieval' && candidate.hit.excerpt.length < retrievalExcerptLength;
+}
+
+function nativeParagraph(h: MemoryHit) {
+  return h.block_type === 'paragraph' && !h.modality && !h.external_media;
+}
+
+// Offer evidence in priority order. The caller checks the actual serialized
+// cost, keeps the original primary on every page and rejects duplicates.
+function prioritizePersonalEvidence(
+  pages: readonly MemoryHit[],
+  candidates: readonly Support[][],
+  offer: (index: number, candidate: Support) => void,
+  upgrade: (index: number, detail: 'l1' | 'l2', limit?: number) => void,
+) {
+  // A direct match may supply the missing half of a leading paragraph.
+  for (const [i, [first]] of candidates.slice(0, leadingPages).entries()) {
+    if (first && shortMatch(first)) offer(i, first);
+  }
+  // Retrieval excerpts can be clipped even for a modestly sized note.
+  // Try a bounded full read before dedicating space to secondary details.
+  for (const [i, h] of pages.slice(0, leadingPages).entries()) {
+    if (nativeParagraph(h) && personalStatement(h.excerpt))
+      upgrade(i, 'l2', personalParagraphBytes);
+  }
+  for (const [i, [, second]] of candidates.slice(0, 2).entries()) {
+    if (second && shortMatch(second) && personalStatement(second.hit.excerpt)) offer(i, second);
+  }
+  // Give later pages a chance to contribute a specific fact before
+  // returning to the normal expansion of longer matches.
+  for (let i = leadingPages; i < pages.length; i++) {
+    const h = pages[i]!;
+    if (
+      nativeParagraph(h) &&
+      h.excerpt.length < retrievalExcerptLength &&
+      personalStatement(h.excerpt)
+    )
+      upgrade(i, 'l1');
+    const first = candidates[i]![0];
+    if (first?.preferred && shortMatch(first)) offer(i, first);
+  }
+}
+
 /** Used inside the final ranking snapshot. A prospective one-shot is consumed only
  * after reserving enough of this response to carry the complete alert. */
 export function packRecall(
@@ -306,7 +353,7 @@ export function packRecall(
   }
   let remainingFull = budget ?? explicitFullLimit;
   const expand = expansionFor(store, input);
-  function viewOf(h: MemoryHit, detail: Level, needsExpansion = false) {
+  function viewOf(h: MemoryHit, detail: Level, needsExpansion = false, fullLimit = remainingFull) {
     if (detail !== 'l2')
       return display(
         h,
@@ -319,7 +366,7 @@ export function packRecall(
         needsExpansion || input.pin_sources ? expand(h) : undefined,
       );
     if (!rows.has(h.chunk_id)) return null;
-    const body = store.full(h, remainingFull, renderMemoryMarkdown);
+    const body = store.full(h, Math.min(fullLimit, remainingFull), renderMemoryMarkdown);
     if (body === null) return null;
     return display(
       h,
@@ -374,15 +421,18 @@ export function packRecall(
       })
       .slice(0, 2);
   });
-  const compactBudget = compact && level === 'auto_budget' && budget !== undefined;
-  function shortMatch(candidate: Support) {
-    return candidate.via === 'retrieval' && candidate.hit.excerpt.length < retrievalExcerptLength;
+  const compactBudget = compact && level === 'auto_budget';
+  function hasSupport(index: number, candidate: Support) {
+    return result.hits[index]!.supporting_passages?.some(
+      (s) => s.chunk_id === candidate.hit.chunk_id,
+    );
   }
   function addSupport(index: number, candidate: Support) {
     const main = result.hits[index]!;
     if (
+      hasSupport(index, candidate) ||
       (main.detail_level === 'l0' &&
-        !(compactBudget && index < 3 && shortMatch(candidate)) &&
+        !(compactBudget && index < leadingPages && shortMatch(candidate)) &&
         (level !== 'auto_budget' || !candidate.preferred)) ||
       (main.detail_level === 'l2' && !included[index]!.block_id)
     )
@@ -409,9 +459,9 @@ export function packRecall(
   // expanding the reply. Never infer authorship or change a page score.
   const personal = personalLookup(input.query ?? '');
   const deferred: number[] = [];
-  function upgrade(i: number, detail: Level) {
+  function upgrade(i: number, detail: Level, fullLimit?: number) {
     const original = result.hits[i]!;
-    const view = viewOf(included[i]!, detail);
+    const view = viewOf(included[i]!, detail, false, fullLimit);
     if (!view) return false;
     const updated = original.supporting_passages
       ? { ...view, supporting_passages: original.supporting_passages }
@@ -426,7 +476,7 @@ export function packRecall(
   const longer: [number, Support][] = [];
   const prioritize = level === 'auto_budget' && supplements.some(([s]) => s?.preferred);
   if (prioritize || compactBudget) {
-    for (const [i, h] of included.slice(0, 3).entries()) {
+    for (const [i, h] of included.slice(0, leadingPages).entries()) {
       const primary = result.hits[i]!;
       const first = supplements[i]![0];
       if (
@@ -436,24 +486,30 @@ export function packRecall(
       )
         addSupport(i, first);
       if (
-        h.block_type === 'paragraph' &&
-        !h.modality &&
-        !h.external_media &&
+        nativeParagraph(h) &&
         h.excerpt.length < retrievalExcerptLength &&
         primary.detail_level === 'l0'
       )
         upgrade(i, 'l2');
     }
   }
+  if (compactBudget && personal)
+    prioritizePersonalEvidence(included, supplements, addSupport, (i, detail, limit) => {
+      if (result.hits[i]!.detail_level === 'l0') upgrade(i, detail, limit);
+    });
   for (const [i, h] of included.entries()) {
     const first = supplements[i]![0];
     if (level === 'auto_budget' && result.hits[i]!.detail_level === 'l0') {
       const pair =
-        i < 3 && personal && first && h.block_id && h.excerpt.length >= retrievalExcerptLength;
+        i < leadingPages &&
+        personal &&
+        first &&
+        h.block_id &&
+        h.excerpt.length >= retrievalExcerptLength;
       if (pair) deferred.push(i);
-      if (i >= 3 || pair || !upgrade(i, 'l2')) upgrade(i, 'l1');
+      if (i >= leadingPages || pair || !upgrade(i, 'l2')) upgrade(i, 'l1');
     }
-    if (!first || result.hits[i]!.supporting_passages) continue;
+    if (!first || hasSupport(i, first)) continue;
     if (level === 'auto_budget' && first.hit.excerpt.length >= retrievalExcerptLength)
       longer.push([i, first]);
     else addSupport(i, first);
