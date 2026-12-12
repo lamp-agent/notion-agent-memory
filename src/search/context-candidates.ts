@@ -6,18 +6,21 @@ import { literalIdentifier, retrievalExcerptLength, tokenize } from '../storage/
 import { eligibleParagraph } from '../service/compact-recovery.js';
 
 import { label as speaker, named as mentions, prefix } from './speaker-label.js';
+import { contextLinks, type Link } from './context-links.js';
+
 const question = /[?？]/u;
-type Offer = { hit: SearchHit; via: 'retrieval' | 'nearby'; score: number };
+type Offer = Link & { via: 'retrieval' | 'nearby'; linked?: boolean };
 
 // A nearby continuation may have no words in common with the question.
 // Weigh proximity, topical overlap, replies and bridges between two hits.
-// Speaker labels only affect ordering, including in multi-party exchanges.
+// Speaker labels are local context, never a source of identity or trust.
 export function contextCandidates(
   leads: MemoryHit[],
   support: PageSupport,
   shown: ReadonlySet<string>,
   retrieval: RetrievalStore,
   search: RetrievalInput,
+  canLink?: (hit: SearchHit) => boolean,
 ): Offer[] {
   const query = search.query.normalize('NFKC').toLowerCase();
   if (query.length > 1024 || literalIdentifier(search.query)) return [];
@@ -32,6 +35,7 @@ export function contextCandidates(
     search,
   );
   const offers: Offer[] = [];
+  const linked: Offer[] = [];
   const known = new Set<string>(leads.map((h) => h.chunk_content_hash));
   for (const lead of anchors) {
     const window = near.get(lead.block_id!) ?? [];
@@ -47,6 +51,18 @@ export function contextCandidates(
         options.set(item.hit.chunk_id, { hit: item.hit, offset: 0 });
     const label = speaker(lead);
     const topical = matches(lead);
+    if (topical && canLink?.(lead)) {
+      const visible = new Map([...byOffset].filter(([, hit]) => canLink(hit)));
+      for (const link of contextLinks(lead, visible, query, terms)) {
+        if (!shown.has(link.hit.chunk_id))
+          linked.push({
+            ...link,
+            via: 'nearby',
+            linked: true,
+            score: link.score / (1 + leads.indexOf(lead) * 0.65),
+          });
+      }
+    }
     for (const { offset, hit } of options.values()) {
       if (
         shown.has(hit.chunk_id) ||
@@ -105,7 +121,11 @@ export function contextCandidates(
       offers.push({ hit, via: fromIndex ? 'retrieval' : 'nearby', score });
     }
   }
-  return offers
-    .filter((o) => !known.has(o.hit.chunk_content_hash))
-    .sort((a, b) => b.score - a.score);
+  // Spend only residual space on indirect links. Ordinary support keeps
+  // its original order and can itself satisfy a link dependency.
+  const ranked = (xs: Offer[]) =>
+    xs.filter((o) => !known.has(o.hit.chunk_content_hash)).sort((a, b) => b.score - a.score);
+  if (!linked.length) return ranked(offers);
+  const directIds = new Set(offers.map((o) => o.hit.chunk_id));
+  return [...ranked(offers), ...ranked(linked.filter((o) => !directIds.has(o.hit.chunk_id)))];
 }

@@ -2,33 +2,9 @@ import type { SearchHit, RetrievalInput, RetrievalStore } from '../storage/retri
 import { alternate, isSubject, recallQuery } from '../storage/recall-query.js';
 import { tokenize } from '../storage/segmenter.js';
 import { eligibleParagraph } from '../service/compact-recovery.js';
+import { noise, terms, withoutLabel } from './context-terms.js';
 
 const capitalized = /(?<![\p{L}\p{M}])\p{Lu}[\p{L}\p{M}]{2,}(?![\p{L}\p{M}])/gu;
-const noise = new Set(
-  `like just also one some any other there here more much very all each out off into only get got over
-  not her him his she than back still will them then but our been after before last now about both through
-  too well going want know really great good think looks would should could
-  这个 那个 可以 因为 所以 我们 他们 你们 已经 还是 还有 现在 如果 今天 昨天 明天 不要 一个 一下 需要`.split(
-    /\s+/u,
-  ),
-);
-
-function withoutLabel(text: string) {
-  // Repeated transcript labels are not topical links between statements.
-  return text.replace(/^[\p{L}\p{M}\d_. -]{1,48}[:：]\s*/u, '');
-}
-function terms(text: string, excluded: Set<string>) {
-  return new Set(
-    tokenize(withoutLabel(text)).filter(
-      (t) =>
-        isSubject(t) &&
-        !noise.has(t) &&
-        !excluded.has(t) &&
-        /^(?:[\p{Script=Han}]{2,12}|[\p{L}\p{M}]{3,30})$/u.test(t),
-    ),
-  );
-}
-
 // Demand two genuinely different sets of evidence. One repeated heading,
 // or the same two words copied onto many pages, gives only one clue.
 function distinct(a: string[], b: string[]) {

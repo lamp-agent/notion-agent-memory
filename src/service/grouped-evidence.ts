@@ -4,6 +4,7 @@ import type { RetrievalInput } from '../storage/retrieval.js';
 import type { SqliteStore } from '../storage/sqlite-store.js';
 import { renderMemoryMarkdown } from '../notion/markdown-codec.js';
 import { untrustedEnvelope } from '../security/memory-trust.js';
+import { completeClue } from './clue-disclosure.js';
 import { eligibleParagraph } from './compact-recovery.js';
 import { sourceVersion, type SourcePins } from './evidence.js';
 import {
@@ -61,6 +62,7 @@ export function groupEvidence(
   // locators, warnings, media fields, dates and any pending reminders.
   const anchors = new Map<string, MemoryHit>();
   const shown = new Set<string>();
+  const visible = input.follow_clues ? new Map<string, CompactPassage>() : undefined;
   const originals = new Map(ranked.hits.map((h) => [h.chunk_id, h]));
   for (const [index, page] of output.hits.entries()) {
     const id = block(page);
@@ -88,7 +90,10 @@ export function groupEvidence(
       output.hits[index] = next;
       payload += delta;
     }
-    for (const key of ids) shown.add(key);
+    for (const [i, key] of ids.entries()) {
+      shown.add(key);
+      visible?.set(key, i === 0 ? page : prior[i - 1]!);
+    }
     const hit = originals.get(id);
     if (
       index < 3 &&
@@ -120,12 +125,19 @@ export function groupEvidence(
     shown,
     store.retrieval,
     search,
+    visible &&
+      ((hit) => {
+        const part = visible.get(hit.chunk_id);
+        return !part || completeClue(part, hit);
+      }),
   );
   if (!choices.length) return finish();
   const rows = store.disclosure.rows(choices.map((c) => c.hit.chunk_id));
-  let added = 0;
+  let added = 0,
+    linkedCount = 0;
   const hashes = new Set<string>();
-  for (const { hit, via } of choices) {
+  for (const { hit, via, linked, requires } of choices) {
+    if (linked && (linkedCount >= 2 || (requires && !shown.has(requires)))) continue;
     if (shown.has(hit.chunk_id) || hashes.has(hit.chunk_content_hash)) continue;
     const i = output.hits.findIndex((p) => p.page_id === hit.page_id);
     const page = output.hits[i];
@@ -156,6 +168,7 @@ export function groupEvidence(
     output.hits[i] = next;
     hashes.add(hit.chunk_content_hash);
     shown.add(hit.chunk_id);
+    if (linked) linkedCount++;
     if (++added === 6 || budget - wireSize(payload) < 90) break;
   }
   finish();

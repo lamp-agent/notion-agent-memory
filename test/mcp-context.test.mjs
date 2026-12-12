@@ -363,3 +363,51 @@ test('answer-from-memory preserves empty scope, uses pinned read-only evidence a
     Buffer.byteLength(anchored[1].content.text) - Buffer.byteLength(messages[1].content.text);
   assert.deepEqual(calls[1], { ...calls[0], max_tokens: 8192 - added });
 });
+
+test('answer-from-memory follows clues only on explicit current requests and preserves the question budget', async (t) => {
+  const calls = [];
+  const rpc = await connect(
+    t,
+    createMcpServer(
+      {},
+      false,
+      {
+        recall(input) {
+          calls.push(input);
+          return { hits: [], omitted_hits: 0 };
+        },
+      },
+      { toolset: 'minimal' },
+    ),
+  );
+  const name = 'answer-from-memory';
+  const catalog = (await rpc('prompts/list')).result.prompts;
+  const flag = catalog
+    .find((p) => p.name === name)
+    .arguments.find((arg) => arg.name === 'follow_clues');
+  assert.ok(flag && !flag.required);
+  const q = { question: '开场用什么乐器？', scope: '', asked_at: '2026-04-05T09:00:00-07:00' };
+  const ask = (args = {}) => rpc('prompts/get', { name, arguments: { ...q, ...args } });
+  for (const follow_clues of ['yes', 'FALSE', '', true])
+    assert.ok((await ask({ follow_clues })).error);
+  const as_of_iso = '2026-04-01T00:00:00Z';
+  assert.ok((await ask({ follow_clues: 'true', as_of_iso })).error);
+  assert.equal(calls.length, 0);
+
+  const plain = (await ask()).result;
+  assert.deepEqual((await ask({ follow_clues: 'false' })).result, plain);
+  assert.deepEqual(calls[1], calls[0]);
+  assert.ok(!Object.hasOwn(calls[0], 'follow_clues'));
+  for (const pin_sources of ['compact', 'grouped']) {
+    const { messages } = (await ask({ pin_sources, follow_clues: 'true' })).result;
+    assert.deepEqual(calls.at(-1), { ...calls[0], pin_sources, follow_clues: true });
+    assert.deepEqual(JSON.parse(messages[1].content.text), q);
+    assert.match(messages[0].content.text, /related and nearby passages as leads/);
+    assert.equal(messages[0].content.text.includes('grouped_passages'), pin_sources === 'grouped');
+  }
+  assert.deepEqual(
+    (await ask({ as_of_iso, follow_clues: 'false' })).result,
+    (await ask({ as_of_iso })).result,
+  );
+  assert.deepEqual(calls.at(-2), { ...calls[0], as_of_iso });
+});

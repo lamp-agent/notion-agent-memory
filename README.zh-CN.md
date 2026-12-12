@@ -204,7 +204,7 @@ notion-agent-memory doctor
 
 客户端不支持提示词时，直接调用 `memory_recall`，将问题放入 `query`，设置 `pin_sources: "compact"` 和 `reinforce: false`。将所选段落的 `.expand` 原样传给 `memory_expand` 即可核对原文，无需解析 ID。
 
-查会议记录或多人对话时，可在 `answer-from-memory` 提示词里传 `pin_sources: "grouped"`，或运行 `notion-agent-memory recall "下雨后把壁画搬到哪儿了？" --grouped --max-tokens 8192 --json`。[同页合并引用](docs/MEMORY.md#group-passages-by-page)可以给上下文留出更多空间。要核对多处原话，可将各组完整的 `.expand` 和对应段落的 ID、原文放入 [`verify_quotes`](docs/MEMORY.md#verify-multiple-quotes)，一次调用 `memory_expand` 即可逐条核验。
+查会议记录或多人对话时，可在 `answer-from-memory` 提示词里传 `pin_sources: "grouped"`，或运行 `notion-agent-memory recall "下雨后把壁画搬到哪儿了？" --grouped --max-tokens 8192 --json`。[同页合并引用](docs/MEMORY.md#group-passages-by-page)可以给上下文留出更多空间。需要追查代号或昵称时，再加 `--follow-clues`，或在 MCP 提示词中传 `follow_clues: "true"`。例如，一条发言敲定开场用 Q72，上一条才解释 Q72 是玻璃琴。即使提问只说“开场用什么乐器”，也有机会同时找到这两句话。要核对多处原话，可将各组完整的 `.expand` 和对应段落的 ID、原文放入 [`verify_quotes`](docs/MEMORY.md#verify-multiple-quotes)，一次调用 `memory_expand` 即可逐条核验。
 
 当答案分散在多篇笔记中时，可在当前时点的 `memory_recall` 请求中同时设置 `follow_clues: true`、`pin_sources: "compact"` 和 `detail_level: "auto_budget"`。[跨页查找线索](docs/MEMORY.md#follow-clues-across-notes)默认关闭。它只在本地利用剩余预算补充原文，保留原有结果。标有 `related` 的段落可能只是同名，引用前请核实上下文。
 

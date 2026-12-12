@@ -14,6 +14,27 @@ type Page = CompactPassage & { supporting_passages?: CompactPassage[] };
 type Output = { hits: Page[]; tokens_used: number };
 const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
 
+// A preview cannot provide links from words or warnings that the caller
+// could not see. Also check the raw text before a badge obscures its prefix.
+export function completeClue(part: CompactPassage, hit: SearchHit) {
+  if (part.warnings?.length || hit.excerpt.length >= retrievalExcerptLength || !hit.excerpt.trim())
+    return false;
+  const raw =
+    part.detail_level === 'l1'
+      ? '[text] ' + hit.excerpt + '\n#' + hit.block_id
+      : part.detail_level === 'l0'
+        ? '[text] ' + hit.excerpt
+        : hit.excerpt;
+  const checked = untrustedEnvelope(raw, hit.url);
+  if (
+    checked.warnings.length ||
+    (raw !== hit.excerpt && untrustedEnvelope(hit.excerpt, hit.url).warnings.length) ||
+    part.excerpt !== (part.trust_tier === 'external_untrusted' ? checked.text : raw)
+  )
+    return false;
+  return true;
+}
+
 // Run once after the original response has been fully packed. The input to
 // query expansion is a subset of the text already visible to this caller.
 export function appendClues(
@@ -55,10 +76,7 @@ export function appendClues(
         seeds.length >= 12 ||
         seeds.some((s) => s.chunk_content_hash === hit.chunk_content_hash) ||
         page.matched_via ||
-        part.warnings?.length ||
-        !eligibleParagraph(hit) ||
-        !hit.excerpt.trim() ||
-        hit.excerpt.length >= retrievalExcerptLength
+        !eligibleParagraph(hit)
       )
         continue;
       const first = seeds[0];
@@ -69,19 +87,7 @@ export function appendClues(
           tier !== part.trust_tier)
       )
         continue;
-      const raw =
-        part.detail_level === 'l1'
-          ? '[text] ' + hit.excerpt + '\n#' + hit.block_id
-          : part.detail_level === 'l0'
-            ? '[text] ' + hit.excerpt
-            : hit.excerpt;
-      const checked = untrustedEnvelope(raw, hit.url);
-      if (
-        checked.warnings.length ||
-        (raw !== hit.excerpt && untrustedEnvelope(hit.excerpt, hit.url).warnings.length) ||
-        part.excerpt !== (part.trust_tier === 'external_untrusted' ? checked.text : raw)
-      )
-        continue;
+      if (!completeClue(part, hit)) continue;
       tier = part.trust_tier;
       seeds.push(hit);
     }
