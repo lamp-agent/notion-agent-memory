@@ -14,6 +14,13 @@ export function withoutLabel(text: string) {
   // Repeated transcript labels are not topical links between statements.
   return text.replace(/^[\p{L}\p{M}\d_. -]{1,48}[:：]\s*/u, '');
 }
+
+// A time or ratio does not introduce a speaker. Use the same body for
+// tokenizing link clues and checking whole identifiers in the original.
+export function linkBody(text: string) {
+  return withoutLabel(text.normalize('NFKC').replace(/(?<=\p{Nd}):(?=\p{Nd})/gu, ' '));
+}
+
 export function terms(text: string, excluded: ReadonlySet<string>, includeCodes = false) {
   return subjectTerms(withoutLabel(text), excluded, includeCodes);
 }

@@ -161,6 +161,8 @@ node -p 'require("./linked-locomo.json").locomo.summary.linkedVsAuto'
 
 When comparing two versions of linked reading, check which evidence disappeared as well as which questions improved. For a cross-page question, require the passage connecting the names or events along with the final fact. A cropped excerpt can hide part of a name even when the right block ID is visible. For example, if a name links two pages, check that the reader saw who introduced the name and where it was used. A matching heading alone can refer to someone else. Compare under the same serialized byte limit, including any repeated page metadata. The public benchmark requires complete marked turns. If testing exact quotes instead, record that separately and never credit text obtained only by reopening a citation during verification.
 
+For a short reference inside a sentence, include cases where two catalogues reuse a number, where a hyphenated identifier shares a prefix, and where the two supporting paragraphs cannot both fit. Check for loss of a direct reply. Compare identical initial responses, ordinary automatic reads and linked request hashes if only the linked reader changed. Keep cases used to develop the ranking separate from fresh questions.
+
 ## Check answers and exact quotations
 
 The answer diagnostic uses 25 synthetic pages and 15 questions with 28 fields. The cases include changed decisions, different projects, insufficient evidence, external material and contradictory records. This is a small functional check. It does not estimate general question-answering accuracy.

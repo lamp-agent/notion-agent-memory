@@ -1,9 +1,10 @@
+import { references, referenceJoin } from './reference-join.js';
 import { linkedPath } from './link-paths.js';
 import { turnLabel } from './speaker-label.js';
 import { aliasCue } from './alias-cues.js';
 import { paragraphMatcher } from './paragraph-match.js';
 import { alternate } from '../storage/recall-query.js';
-import { noise, withoutLabel } from './context-terms.js';
+import { noise, linkBody } from './context-terms.js';
 import { questionTopics } from './mention-rank.js';
 
 export interface LinkNode {
@@ -14,13 +15,7 @@ export interface LinkNode {
 }
 
 function content(text: string) {
-  // A time or ratio does not introduce a speaker. Strip only the transcript label.
-  return withoutLabel(
-    text
-      .slice(0, 768)
-      .normalize('NFKC')
-      .replace(/(?<=\p{Nd}):(?=\p{Nd})/gu, ' '),
-  );
+  return linkBody(text.slice(0, 768));
 }
 function concepts(text: string) {
   const body = content(text);
@@ -40,11 +35,19 @@ function concepts(text: string) {
 
 // A small round-robin shortlist prevents a verbose first page from
 // crowding out clues supplied by the other pinned pages.
-export function linkTerms(question: string, nodes: LinkNode[], used: Set<string>) {
+export function linkTerms(question: string, nodes: LinkNode[], used: Set<string>, follow = false) {
   const excluded = concepts(question).words;
   const lists = nodes.map((n) =>
     questionTopics(content(n.text)).filter((t) => !excluded.has(t) && !used.has(t)),
   );
+  // Give a code introduced by a newly found paragraph a chance in the
+  // second round, even when it comes after the first few words.
+  if (follow)
+    for (const [index, words] of lists.entries()) {
+      const keys = references(linkBody(nodes[index]!.text));
+      const i = words.findIndex((term) => keys.has(term));
+      if (i > 0) words.unshift(...words.splice(i, 1));
+    }
   const terms = new Set<string>();
   for (let i = 0; i < 16; i++) {
     for (const words of lists) {
@@ -286,12 +289,18 @@ export function linkRanker(question: string, seeds: LinkNode[], checked: Iterabl
     // as an anchor once it has actually fit into this result.
     function follow(replies: LinkNode[]) {
       if (dialogue) return [];
-      return linkedPath(
+      const remaining = ranked.slice(priority.size);
+      const trail = linkedPath(question, [...seeds, ...replies], remaining, content, (row) =>
+        matches(row, query),
+      );
+      if (trail.length) return trail;
+      return referenceJoin(
+        seeds,
+        remaining,
+        (row) => features(row).subjects,
+        query,
+        frequency,
         question,
-        [...seeds, ...replies],
-        ranked.slice(priority.size),
-        content,
-        (row) => matches(row, query),
       );
     }
     return { ranked, reserved: priority.size, follow };

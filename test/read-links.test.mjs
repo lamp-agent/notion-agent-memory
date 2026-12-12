@@ -1,8 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { referenceJoin } from '../dist/search/reference-join.js';
+import { questionTopics } from '../dist/search/mention-rank.js';
 import { linkedPath } from '../dist/search/link-paths.js';
 import { withoutLabel } from '../dist/search/context-terms.js';
-import { linkRanker } from '../dist/search/link-rank.js';
+import { linkRanker, linkTerms } from '../dist/search/link-rank.js';
 import { turnLabel } from '../dist/search/speaker-label.js';
 import { canonicalHash } from '../dist/domain/types.js';
 import { MemoryExpansion } from '../dist/service/memory-expansion.js';
@@ -840,4 +842,164 @@ test('weak overlap confined to a displayed paragraph cannot pull in an unrelated
     planTrail(seed, connector, 'Apple Grove received the parcel.', { support: 0.35 }),
     ['middle', 'late'],
   );
+});
+
+const ledger = {
+  question: 'Which gallery booking covers the ceramic delivery?',
+  lead: 'The gallery booking was made under Alder Grove.',
+  other: 'The ceramic delivery comes from Silver Quay.',
+  left: 'In the old Alder Grove ledger the job is marked X7.',
+  right: 'The current directory lists Silver Quay under X7.',
+};
+
+function joinPlan(overrides = {}) {
+  const {
+    question,
+    lead,
+    other,
+    left,
+    right,
+    extra = [],
+    samePage = false,
+  } = { ...ledger, ...overrides };
+  const node = (id, text) => ({ id, page: id, text, neighbors: [] });
+  const seeds = [node('lead', lead), node('other', other)];
+  const candidates = [
+    node('left', left),
+    node('right', right),
+    ...extra.map((text, i) => node('n' + i, text)),
+  ];
+  if (samePage) candidates[0].page = seeds[1].page;
+  const rank = linkRanker(question, seeds, [...seeds, ...candidates]);
+  return rank(candidates)
+    .follow([])
+    .map((n) => n.id);
+}
+
+test('an interior reference connects two independently grounded descriptions across four pages', () => {
+  assert.deepEqual(joinPlan(), ['left', 'right']);
+  assert.deepEqual(joinPlan({ left: ledger.left.replace('X7', 'ｘ７') }), ['left', 'right']);
+  assert.deepEqual(
+    joinPlan({
+      question: '哪家书店负责配送？',
+      lead: '书店的订货单上写着蓝色森林。',
+      other: '配送一栏记录的是红色山谷。',
+      left: '记录显示蓝色森林这单归到F3。',
+      right: '发票上写着红色山谷的代号为F3。',
+    }),
+    ['left', 'right'],
+  );
+  assert.deepEqual(
+    joinPlan({ other: 'The ceramic delivery is listed as X7.', right: 'Unrelated patio.' }),
+    ['left'],
+  );
+});
+
+test('a code needs independent support, distinct pages and unambiguous whole tokens', () => {
+  for (const override of [
+    { samePage: true },
+    { right: 'The directory lists Silver under X7.' },
+    { question: 'Which gallery booking?' },
+    { question: ledger.question + ' X7' },
+    { question: ledger.question + ' ' + 'available '.repeat(20) + ' X7' },
+    { left: ledger.left.replace('X7', 'X7-Red') },
+    { left: ledger.left.replace('X7', 'X7‑Red') },
+    { left: ledger.left.replace('X7', 'X7–Red') },
+    { left: ledger.left.replace('X7', 'Blue—X7') },
+    { left: 'X7: ' + ledger.left.replace('X7', 'X7-Blue') },
+    { right: ledger.right.replace('X7', 'X7.1') },
+    { right: ledger.right.replace('X7', 'X77') },
+    { left: ledger.left.replace('X7', '12pm'), right: ledger.right.replace('X7', '12pm') },
+    { extra: ['A second Alder Grove account also uses X7.'] },
+    { extra: ['Open Alder Grove using Z9.', 'Meet at Silver Quay for Z9.'] },
+    { extra: ['A label reads X7.', 'An overdue parcel has X7.'] },
+    {
+      other: ledger.other.replace('Silver Quay', 'Alder Grove'),
+      right: ledger.right.replace('Silver Quay', 'Alder Grove'),
+    },
+  ])
+    assert.deepEqual(joinPlan(override), [], JSON.stringify(override));
+});
+
+test('a reference outside the shortlist cannot be assumed to have a unique interpretation', () => {
+  const node = (page, text) => ({ id: page, page, text, neighbors: [] });
+  const pins = [node('a', ledger.lead), node('b', ledger.other)];
+  const pool = [
+    node('c', ledger.left),
+    node('d', ledger.right),
+    ...Array.from({ length: 30 }, (_, i) => node(String(i), 'A receipt')),
+  ];
+  const terms = (row) => questionTopics(row.text);
+  function plan(candidates) {
+    const frequency = new Map();
+    for (const row of [...pins, ...candidates]) {
+      for (const term of terms(row)) frequency.set(term, (frequency.get(term) ?? 0) + 1);
+    }
+    return referenceJoin(
+      pins,
+      candidates,
+      terms,
+      new Set(['gallery', 'delivery']),
+      frequency,
+      ledger.question,
+    );
+  }
+  assert.deepEqual(plan(pool), pool.slice(0, 2));
+  assert.deepEqual(plan([...pool, node('e', 'Another Alder Grove case has X7.')]), []);
+});
+
+test('only the second bounded search moves one newly introduced code ahead of descriptive terms', () => {
+  const lists = [
+    'Paint paper yard banner cotton pepper',
+    'Candle dawn seal carver round story',
+    'Cover stock fence canvas damper copper',
+    'Apron chair step boot wool flight',
+    'Dairy team butter log earth fresh',
+    'Tile ink sky stars glass travel',
+  ];
+  const nodes = lists.map((text, i) => ({ text: text + ' V' + i + ' T' + i }));
+  const first = linkTerms('Where?', nodes, new Set());
+  assert.equal(first.length, 32);
+  assert.ok(!first.includes('v5'));
+  const later = linkTerms('Where?', nodes, new Set(['v2']), true);
+  assert.equal(later.length, 32);
+  assert.deepEqual(later.slice(0, 6), ['v0', 'v1', 't2', 'v3', 'v4', 'v5']);
+  assert.ok(!later.includes('v2'));
+});
+
+test('a checked reply precedes a complete reference join and an oversized join rolls back', async (t) => {
+  const { ids, pin, read, reader, store } = fixture(
+    t,
+    [
+      ledger.lead.slice(0, -1) + '?',
+      'Yes, keep the gallery booking.',
+      'The gallery booking is ready.',
+    ],
+    [ledger.other, 'Please confirm the ceramic delivery.'],
+    [ledger.left],
+    [ledger.right + ' ' + 'Borders & paint. '.repeat(35)],
+  );
+  const sources = [await pin([ids[0][0]]), await pin([ids[1][0]])];
+  const args = { question: ledger.question, share_page_metadata: true };
+  const original = store.retrieval.lexicalIds.bind(store.retrieval);
+  const calls = [];
+  store.retrieval.lexicalIds = (opts, limit) => {
+    calls.push([opts.query, limit]);
+    return original(opts, limit);
+  };
+  const wide = await read(sources, { ...args, max_bytes: 7600 });
+  assert.equal(calls.length, 2);
+  assert.ok(calls.every(([query, n]) => query.split(' ').length <= 32 && n === 49));
+  assert.deepEqual(keys(wide).slice(0, 3), [ids[0][1], ids[2][0], ids[3][0]]);
+  for (const [i, quote] of [ledger.left, ledger.right].entries()) {
+    const proof = decode(
+      await reader.expand({ ...wide.passages[i + 1].expand, verify_quote: quote }),
+    );
+    assert.equal(proof.quote_check.status, 'found');
+  }
+  const tight = await read(sources, { ...args, max_bytes: 2350 });
+  const unjoined = await read(sources, { ...args, max_bytes: 2350, skip_chunk_ids: ids[3] });
+  assert.ok(tight.limited);
+  assert.deepEqual(tight.passages, unjoined.passages);
+  assert.equal(keys(tight)[0], ids[0][1]);
 });

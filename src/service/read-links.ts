@@ -145,8 +145,8 @@ export function readLinks(
   // a remote paragraph. Only original note text contributes search terms.
   const used = new Set<string>();
   let limited = false;
-  function probe(from: LinkNode[]) {
-    const words = linkTerms(question, from, used);
+  function probe(from: LinkNode[], follow = false) {
+    const words = linkTerms(question, from, used, follow);
     if (!words.length) return;
     const found = store.retrieval.lexicalIds(
       {
@@ -166,7 +166,7 @@ export function readLinks(
   const rank = linkRanker(question, seeds, nodes.values());
   probe(seeds);
   const candidates = () => [...nodes.values()].filter((n) => !excluded.has(n.id));
-  probe(rank(candidates()).ranked.slice(0, 6));
+  probe(rank(candidates()).ranked.slice(0, 6), true);
   const { ranked, reserved, follow } = rank(candidates());
   const dates = new Map(selections.flatMap((s) => s.occurrences));
   const pin = expansionFor(
