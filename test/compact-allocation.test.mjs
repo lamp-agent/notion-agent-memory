@@ -68,7 +68,71 @@ test('the second dated statement survives before upgrading a repetitive paragrap
   const [exact] = await recall(query, 3000);
   assert.equal(exact.detail_level, 'l2');
   assert.deepEqual(exact.supporting_passages, page.supporting_passages);
-  const [small] = await recall(query, 1600);
+  const [packed] = await recall(query, 1600);
+  assert.equal(packed.detail_level, 'l0');
+  assert.deepEqual(
+    packed.supporting_passages.map((p) => p.expand),
+    page.supporting_passages.map((p) => p.expand),
+  );
+  assert.ok(packed.supporting_passages.every((p) => p.detail_level === 'l2'));
+  const [boundary] = await recall(query, 1576);
+  assert.deepEqual(boundary, packed);
+  const [small] = await recall(query, 1575);
   assert.equal(small.supporting_passages.length, 1);
+  assert.deepEqual(small.supporting_passages[0], page.supporting_passages[0]);
   assert.deepEqual(small.expand, page.expand);
+});
+
+test('compact recovery across pages leaves every selector intact and earns a new quote', async (t) => {
+  const notes = Array.from({ length: 6 }, (_, i) => [
+    'Keelson ' + i + ' was ready on Friday.',
+    'Keelson ' + i + ' was inspected on Saturday.',
+    'Keelson ' + i + ' was painted on Monday.',
+  ]);
+  const { engine, positions, close } = buildStore(notes);
+  t.after(close);
+  const reader = new MemoryExpansion(engine.store, {}, 1024);
+  async function read(max_tokens) {
+    const result = await engine.recall({
+      ...options,
+      query: 'Keelson',
+      scope: '',
+      pin_sources: 'compact',
+      max_tokens,
+    });
+    assert.equal(result.tokens_used, Buffer.byteLength(JSON.stringify(result)));
+    assert.ok(result.tokens_used <= max_tokens);
+    assert.equal(result.hits.length, 6);
+    assert.equal(result.omitted_hits, 0);
+    return result;
+  }
+  const packed = await read(3900);
+  const smaller = await read(packed.tokens_used - 1);
+  assert.deepEqual(await read(packed.tokens_used), packed);
+  const flatten = (r) => r.hits.flatMap((h) => [h, ...(h.supporting_passages ?? [])]);
+  assert.equal(flatten(smaller).length, 7);
+  assert.equal(flatten(packed).length, 8);
+  assert.ok(flatten(smaller).some((p) => p.detail_level === 'l1'));
+  assert.deepEqual(
+    packed.hits.map((p) => p.expand),
+    smaller.hits.map((p) => p.expand),
+  );
+  for (const old of flatten(smaller)) {
+    const next = flatten(packed).find((p) => p.expand.chunk_ids[0] === old.expand.chunk_ids[0]);
+    assert.deepEqual(next.expand, old.expand);
+    assert.equal(next.trust_tier, old.trust_tier);
+    assert.equal(next.page_id, old.page_id);
+  }
+  for (const part of flatten(packed)) {
+    assert.equal(part.detail_level, 'l2');
+    assert.equal(part.expand.scope, '');
+    const [id] = part.expand.chunk_ids;
+    const source = positions.get(id.slice(6));
+    assert.ok(part.excerpt.includes(source.text));
+    const verified = await reader.expand({ ...part.expand, verify_quote: source.text });
+    const quote = JSON.parse(verified.content[0].text);
+    assert.equal(quote.source_version, part.expand.expected_version);
+    assert.equal(quote.quote_check.status, 'found');
+    assert.equal(quote.chunks[0].chunk_id, id);
+  }
 });

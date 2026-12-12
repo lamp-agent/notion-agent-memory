@@ -1,3 +1,4 @@
+import { planRecovery, eligibleParagraph, prioritizeMissing } from './compact-recovery.js';
 import { personalLookup, personalStatement } from '../search/passage-selection.js';
 import { MemoryInputError } from '../domain/types.js';
 import type { PageSupport, Support } from '../search/supporting-passages.js';
@@ -658,6 +659,29 @@ export function packRecall(
       break;
     }
     result.lineage.push(edge);
+  }
+  // Wait until the ordinary allocation is final. Reclaimed space must
+  // buy additional evidence, never replace an existing source or consume
+  // a reminder again. These views are private to this one response.
+  if (compactBudget && !input.as_of_iso && !input.include_history && !input.include_superseded) {
+    const plan = planRecovery(store, rows);
+    const pending: { index: number; source: Support }[] = [];
+    for (const [index, main] of result.hits.entries()) {
+      plan.consider(main, included[index]!);
+      for (const source of supplements[index]!) {
+        const delivered = main.supporting_passages?.find((p) => p.chunk_id === source.hit.chunk_id);
+        if (delivered) plan.consider(delivered, source.hit);
+        else if (eligibleParagraph(source.hit)) pending.push({ index, source });
+      }
+    }
+    if (plan.savings) {
+      const before = payload;
+      const priorSupport = supportBytes;
+      payload -= plan.savings;
+      for (const { index, source } of prioritizeMissing(pending, input.query ?? ''))
+        addSupport(index, source, true);
+      if (!plan.commit(admit, supportBytes > priorSupport)) payload = before;
+    }
   }
   // Independently verify the final serialization, including any shortened
   // lineage_truncated flag. The placeholder tokens_used is still zero.
