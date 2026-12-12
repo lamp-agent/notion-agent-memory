@@ -50,6 +50,7 @@ export interface ContextRecallHit extends ContextPassage {
   additional_citations?: ContextCitation[];
   supporting_passages?: readonly ContextPassage[];
   memory_score?: number;
+  page_match?: { chunk_id: string; lexical_score: number };
   relevance?: number;
   matched_via?: string;
   graph_activation?: number;
@@ -354,10 +355,11 @@ function mergeGlobalHits(hits: ContextRecallHit[]) {
       h.retrieval.lexical_score !== null &&
       h.relevance !== undefined,
   );
-  const peak = lexical ? Math.max(0, ...hits.map((h) => h.retrieval!.lexical_score!)) : 0;
+  const pageScore = (h: ContextRecallHit) =>
+    h.page_match?.lexical_score ?? h.retrieval!.lexical_score!;
+  const peak = lexical ? Math.max(0, ...hits.map(pageScore)) : 0;
   const score = (hit: ContextRecallHit) =>
-    (hit.memory_score ?? 0) +
-    (peak ? 0.65 * (hit.retrieval!.lexical_score! / peak - hit.relevance!) : 0);
+    (hit.memory_score ?? 0) + (peak ? 0.65 * (pageScore(hit) / peak - hit.relevance!) : 0);
   return hits.sort((a, b) => score(b) - score(a) || a.page_id.localeCompare(b.page_id)).slice(0, 5);
 }
 

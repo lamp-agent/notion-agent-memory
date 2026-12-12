@@ -1,3 +1,4 @@
+import { selectPassages } from './passage-selection.js';
 import { MEMORY_TIERS, type MemoryTier, type Modality } from '../domain/types.js';
 import { memoryActivation } from './memory-activation.js';
 import type { BootstrapRow, MemoryFilter, MemoryRecord } from '../storage/memory-store.js';
@@ -91,6 +92,7 @@ type Access = { page_id: string; scope: string; count: number; at: string };
 export type MemoryHit = SearchHit & {
   memory: Omit<MemoryRecord, keyof SearchHit>;
   memory_score: number;
+  page_match?: { chunk_id: string; lexical_score: number };
   activation: number;
   relevance: number;
   matched_via: 'retrieval' | 'supersedes' | 'ppr';
@@ -402,12 +404,17 @@ export class MemoryRanking {
         if (ranked.length >= limit) break;
       }
     }
+    const alternatives =
+      !history && !search.modality && !reranked
+        ? selectPassages(search.query, ranked, verified)
+        : undefined;
     const support: PageSupport = includeSupport
       ? supportingPassages(
           ranked,
           verified.map((v) => v.h),
           retrieval,
           search,
+          alternatives,
         )
       : new Map();
     return {

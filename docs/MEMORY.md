@@ -39,6 +39,10 @@ A default L1 or automatic recall can include up to two `supporting_passages` per
 
 Supplements share the result budget and add at most 8,192 bytes in total when no budget is given. They do not consume page slots or increment access counts separately. Explicit L0, explicit L2, history and modality-filtered requests omit supplements. Automatic recall can defer a long full-text upgrade for a first-person question in English or Chinese so a short personal statement and a longer reply can fit together. This affects display priority only. Pronouns do not establish authorship. The task brief budgets primary results before additional passages. When a page overview must be shortened, its page link remains and inline sample anchors are removed to avoid citing the wrong block.
 
+For first-person queries, local lexical recall can give a short statement from elsewhere on the page priority over a long neighboring reply. It must match the topic in its own text. The automatic budget can show an L0 primary and a separately anchored L1 supplement together. An explicit L0 request still returns abstracts alone.
+
+A verbatim question in the archive can outrank its answer. If a single question matches the query exactly, a statement on the same page containing its key terms can become the displayed block. The page keeps its ranking and salience. In the detailed response, `page_match` records the original question's chunk ID and lexical score, while `retrieval` describes the displayed block. This selection applies to native lexical hits and leaves historical, media-filtered, hybrid and provider-reranked results in their original order. A lexical match can still be mistaken. Check the quotation and source before relying on a particular value.
+
 ```json
 {
   "chunk_ids": ["<chunk_id from recall>"],

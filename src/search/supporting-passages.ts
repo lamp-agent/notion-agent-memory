@@ -1,7 +1,7 @@
 import type { RetrievalInput, RetrievalStore, SearchHit } from '../storage/retrieval.js';
 import type { MemoryHit } from './memory-ranking.js';
 
-export type Support = { hit: SearchHit; via: 'retrieval' | 'adjacent' };
+export type Support = { hit: SearchHit; via: 'retrieval' | 'adjacent'; preferred: boolean };
 export type PageSupport = Map<string, Support[]>;
 
 function nativeText(h: SearchHit) {
@@ -15,6 +15,7 @@ export function supportingPassages(
   verified: readonly SearchHit[],
   retrieval: RetrievalStore,
   search: RetrievalInput,
+  alternatives?: ReadonlyMap<string, SearchHit>,
 ): PageSupport {
   const result: PageSupport = new Map();
   if (search.modality) return result;
@@ -42,7 +43,11 @@ export function supportingPassages(
       others.some((s) => s.hit.chunk_content_hash === h.chunk_content_hash)
     )
       return;
-    others.push({ hit: h, via });
+    others.push({
+      hit: h,
+      via,
+      preferred: alternatives?.get(h.page_id)?.chunk_id === h.chunk_id && !main.page_match,
+    });
     result.set(h.page_id, others);
   }
   // A question and its reply can share no words. Only bridge an immediate pair
@@ -54,6 +59,7 @@ export function supportingPassages(
   );
   const neighbors = retrieval.pairedParagraphs(pairs, search);
   const direct = new Set(verified.map((h) => h.chunk_id));
+  if (alternatives) for (const h of alternatives.values()) add(h, 'retrieval');
   for (const h of neighbors) add(h, direct.has(h.chunk_id) ? 'retrieval' : 'adjacent');
   for (const h of verified) add(h, 'retrieval');
   return result;
