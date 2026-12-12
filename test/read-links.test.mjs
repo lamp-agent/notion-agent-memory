@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { linkRanker } from '../dist/search/link-rank.js';
 import { turnLabel } from '../dist/search/speaker-label.js';
 import { canonicalHash } from '../dist/domain/types.js';
 import { MemoryExpansion } from '../dist/service/memory-expansion.js';
@@ -566,4 +567,91 @@ test('a paragraph that cannot fit does not require another page edition lookup',
   assert.equal(out.limited, true);
   assert.deepEqual(keys(out), []);
   assert.ok(!editions.mock.calls.some((c) => c.arguments[0] === remote));
+});
+
+test('under a tight budget two pages can connect different parts of the question through a shared description', async (t) => {
+  const { ids, read, pin } = fixture(
+    t,
+    ['I scheduled the delivery and promised a receipt.', 'Lunch break starts early today.'],
+    ['The crate was picked up at sunrise.', 'They have finished repainting the fence.'],
+    ['Delivery label on the crate says Copper Orchard Lantern, ivory handle.'],
+    ['The Copper Orchard Lantern with the ivory handle has receipt number 43.'],
+  );
+  const sources = await Promise.all([pin([ids[0][0]]), pin([ids[1][0]])]);
+  const out = await read(sources, {
+    question: 'Which receipt belongs to my delivery?',
+    max_bytes: 1700,
+  });
+  assert.deepEqual(keys(out).sort(), [ids[2][0], ids[3][0]].sort());
+});
+
+test('a single shared noun or one repeated question topic cannot displace checked neighbors', async (t) => {
+  for (const other of [
+    'Receipt number for the crate is 17.',
+    'Delivery log lists Copper Orchard Lantern, ivory handle.',
+  ]) {
+    const { ids, read, pin } = fixture(
+      t,
+      ['File the receipt for the delivery in the crate folder.', 'Store a copy in the drawer.'],
+      ['The crate has a delivery label for Copper Orchard Lantern, ivory handle.'],
+      [other],
+    );
+    const out = await read([await pin([ids[0][0]])], {
+      question: 'Which receipt belongs to my delivery?',
+      max_bytes: 1024,
+    });
+    assert.deepEqual(keys(out), [ids[0][1]]);
+  }
+});
+
+test('a passage joining two pinned pages can outrank incidental nearby text', async (t) => {
+  const { ids, read, pin } = fixture(
+    t,
+    ['The delivery was marked Meadow Opal Scarlet Sundial.', 'Packing supplies moved upstairs.'],
+    ['The return label lists Edison Garden Studio.', 'Lunch break starts at noon.'],
+    ['Meadow Opal Scarlet Sundial was sent to Edison Garden Studio.'],
+  );
+  const sources = await Promise.all([pin([ids[0][0]]), pin([ids[1][0]])]);
+  const out = await read(sources, {
+    question: 'Which delivery needs a return label?',
+    max_bytes: 1024,
+  });
+  assert.deepEqual(keys(out), [ids[2][0]]);
+});
+
+test('a copied template cannot stand in for distinct clues on two pinned pages', () => {
+  const repeated = 'Meadow Opal Scarlet Sundial Crimson Railway Amber';
+  const seeds = ['a', 'b'].map((id) => ({
+    id,
+    page: id,
+    text: 'Carpet invoice ' + repeated,
+    neighbors: [],
+  }));
+  const next = {
+    id: 'c',
+    page: 'a',
+    text: 'Carpet invoice sent.',
+    neighbors: [{ id: 'a', offset: 1 }],
+  };
+  const copy = { id: 'd', page: 'd', text: repeated, neighbors: [] };
+  const rank = linkRanker('Which carpet invoice?', seeds, [...seeds, next, copy]);
+  assert.equal(rank([copy, next])[0], next);
+});
+
+test('overlapping fragments of one place name cannot promote a pair of pages', () => {
+  const lead = { id: 'a', page: 'a', text: 'Our trip is tomorrow.', neighbors: [] };
+  const next = {
+    id: 'b',
+    page: 'a',
+    text: 'Use the north gate at noon.',
+    neighbors: [{ id: 'a', offset: 1 }],
+  };
+  const matches = ['entrance', 'schedule'].map((id) => ({
+    id,
+    page: id,
+    text: id + ' 青松公园',
+    neighbors: [],
+  }));
+  const rank = linkRanker('What are the entrance and schedule?', [lead], [lead, next, ...matches]);
+  assert.equal(rank([...matches, next])[0], next);
 });

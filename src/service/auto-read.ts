@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { aliasCue } from '../search/alias-cues.js';
-import { subjectTerms, withoutLabel } from '../search/context-terms.js';
+import { isSubject } from '../storage/recall-query.js';
+import { noise, subjectTerms, withoutLabel } from '../search/context-terms.js';
 import { questionTopics } from '../search/mention-rank.js';
 import { paragraphMatcher, paragraphPattern } from '../search/paragraph-match.js';
 import { untrustedEnvelope } from '../security/memory-trust.js';
@@ -240,6 +241,34 @@ export function planRead(question: string, result: unknown): AroundRequest | und
   return planSupplement(question, result)?.request;
 }
 
+// A cropped start can split a Han name without a visible word boundary.
+// Require two different, disjoint pairs from the preview to recur in the
+// question. An overlapping three-character name alone is insufficient.
+function croppedHanClue(question: string, text: string) {
+  if (!text.startsWith('…')) return false;
+  let first: string | undefined;
+  for (let i = 1; i + 1 < text.length; i++) {
+    const pair = text.slice(i, i + 2);
+    if (
+      !/^[\u3400-\u9fff]{2}$/u.test(pair) ||
+      noise.has(pair) ||
+      !isSubject(pair) ||
+      !question.includes(pair)
+    )
+      continue;
+    if (first === undefined) {
+      first = pair;
+      i++;
+    } else if (
+      pair !== first &&
+      (question.indexOf(first) + 2 <= question.lastIndexOf(pair) ||
+        question.indexOf(pair) + 2 <= question.lastIndexOf(first))
+    )
+      return true;
+  }
+  return false;
+}
+
 // Anchor on the first hit. Keep each subsequent page's selector intact so
 // that the expansion can validate every edition and the order of its blocks.
 export function planLinkedSupplement(question: string, result: unknown) {
@@ -252,6 +281,7 @@ export function planLinkedSupplement(question: string, result: unknown) {
   const selected = new Set<string>();
   const pages = new Set<string>();
   const restore: string[] = [];
+  let restoredSecondary = false;
   for (const [index, hit] of parsed.data.hits.entries()) {
     if (sources.length === 10 || selected.size === 48) break;
     const item = index ? section.safeParse(hit).data : lead;
@@ -275,7 +305,12 @@ export function planLinkedSupplement(question: string, result: unknown) {
     sources.push(expand);
     for (const { id, view } of group) {
       selected.add(id);
-      if (view?.clipped && index === 0) restore.push(id);
+      if (!view?.clipped) continue;
+      if (index === 0) restore.push(id);
+      else if (!restoredSecondary && croppedHanClue(question, view.text)) {
+        restore.push(id);
+        restoredSecondary = true;
+      }
     }
   }
   // Retain the strongest alternate conversation as the second anchor.

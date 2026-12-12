@@ -23,7 +23,8 @@ function content(text: string) {
 }
 function concepts(text: string) {
   const body = content(text);
-  const words = new Set(questionTopics(body));
+  const subjects = questionTopics(body);
+  const words = new Set(subjects);
   // Segmentation can split a Chinese name differently in a reply. Use
   // overlapping pairs for matching only, not as standalone FTS clauses.
   for (const [run] of body.matchAll(/\p{Script=Han}{2,}/gu)) {
@@ -33,13 +34,13 @@ function concepts(text: string) {
       if (!noise.has(pair)) words.add(pair);
     }
   }
-  return words;
+  return { words, subjects };
 }
 
 // A small round-robin shortlist prevents a verbose first page from
 // crowding out clues supplied by the other pinned pages.
 export function linkTerms(question: string, nodes: LinkNode[], used: Set<string>) {
-  const excluded = concepts(question);
+  const excluded = concepts(question).words;
   const lists = nodes.map((n) =>
     questionTopics(content(n.text)).filter((t) => !excluded.has(t) && !used.has(t)),
   );
@@ -68,17 +69,69 @@ const promptWords = new Set(
   ),
 );
 
+// Look for one pair of paragraphs that address different parts of the
+// question, yet share several specific clues outside it. Limit the comparison
+// to 496 pairs per pass. Repeated alternatives must not consume every slot.
+function complementaryPair(
+  ranked: { row: LinkNode; topical: number }[],
+  topics: (row: LinkNode) => string[],
+  query: Set<string>,
+  weight: (word: string) => number,
+) {
+  const shortlist = ranked
+    .filter((x) => x.topical > 0)
+    .slice(0, 32)
+    .map(({ row }) => ({
+      row,
+      asked: topics(row).filter((word) => query.has(word)),
+      clues: new Set(topics(row).filter((word) => !query.has(word))),
+    }));
+  // One rare word weighs at most 1/sqrt(2) across two paragraphs.
+  // Over two units requires at least three distinct shared clues.
+  let strongest = 2;
+  let pair: [LinkNode, LinkNode] | undefined;
+  for (const [i, a] of shortlist.entries()) {
+    for (let j = 0; j < i; j++) {
+      const b = shortlist[j]!;
+      if (
+        a.row.page === b.row.page ||
+        !a.asked.some((q) => !b.asked.includes(q)) ||
+        !b.asked.some((q) => !a.asked.includes(q))
+      )
+        continue;
+      let shared = 0;
+      for (const word of a.clues) if (b.clues.has(word)) shared += weight(word);
+      if (shared > strongest) {
+        strongest = shared;
+        pair = [a.row, b.row];
+      }
+    }
+  }
+  return pair;
+}
+
 // Compute note features once per request, including across both FTS passes.
 export function linkRanker(question: string, seeds: LinkNode[], checked: Iterable<LinkNode>) {
-  const query = new Set([...concepts(question)].map(key));
-  const cache = new Map<string, string[]>();
-  const topics = (n: LinkNode) => {
+  const query = new Set([...concepts(question).words].map(key));
+  const cache = new Map<string, { words: string[]; subjects: string[] }>();
+  const normalize = (terms: string[]) => [
+    ...new Set(terms.map(key).filter((t) => !promptWords.has(t))),
+  ];
+  const features = (n: LinkNode) => {
     const prev = cache.get(n.id);
     if (prev) return prev;
-    const words = [...new Set([...concepts(n.text)].map(key).filter((t) => !promptWords.has(t)))];
-    cache.set(n.id, words);
-    return words;
+    const { words, subjects } = concepts(n.text);
+    const primary = normalize(subjects);
+    // Overlapping pairs help match names but cannot cast multiple votes
+    // for a complementary passage or distinguish two copies of a template.
+    const result = {
+      words: words.size === subjects.length ? primary : normalize([...words]),
+      subjects: primary,
+    };
+    cache.set(n.id, result);
+    return result;
   };
+  const topics = (n: LinkNode) => features(n).words;
   const anchor = seeds[0]!;
   // An already displayed sibling can establish turn-taking, without
   // supplying terms to the probes or becoming a candidate.
@@ -168,7 +221,9 @@ export function linkRanker(question: string, seeds: LinkNode[], checked: Iterabl
             support.set(page, (support.get(page) ?? 0) + weight(word) * value);
           }
         }
-        const [best = 0, other = 0] = [...support.values()].sort((a, b) => b - a);
+        const byPage = [...support].sort((a, b) => b[1] - a[1]);
+        const best = byPage[0]?.[1] ?? 0,
+          other = byPage[1]?.[1] ?? 0;
         const page = pages.get(row.page) ?? 0;
         let near = 0;
         for (const { id, offset } of row.neighbors) {
@@ -186,7 +241,20 @@ export function linkRanker(question: string, seeds: LinkNode[], checked: Iterabl
         const local = Math.max(near, adjacent.get(row.id) ?? 0);
         const name = named?.(row.text) ? 3 : 0;
         const score = local + topical + Math.min(2, best) + Math.min(1.5, other) + name;
-        return { row, score };
+        // A paragraph can name both endpoints of a chain. Soften the
+        // single-page cap only for support from two *other* pinned pages.
+        const [left, right] = byPage.filter(([id]) => id !== row.page);
+        let bridge = 0;
+        if (left && right && left[1] > 2 && right[1] >= 1) {
+          const distinct = (a: string, b: string) =>
+            features(row).subjects.some((word) => {
+              const pages = related.get(word);
+              return pages?.has(a) && !pages.has(b);
+            });
+          if (distinct(left[0], right[0]) && distinct(right[0], left[0]))
+            bridge = Math.min(4, left[1] - 2);
+        }
+        return { row, score, topical, bridge };
       })
       .sort((a, b) => b.score - a.score);
     // Follow evidence introduced by a likely reply. Discount links
@@ -194,8 +262,9 @@ export function linkRanker(question: string, seeds: LinkNode[], checked: Iterabl
     const frontier = base
       .slice(0, 8)
       .map((x) => ({ ...x, words: new Set(topics(x.row).filter((w) => !query.has(w))) }));
+    const pair = complementaryPair(base, (n) => features(n).subjects, query, weight);
     return base
-      .map(({ row, score }) => {
+      .map(({ row, score, bridge }) => {
         let via = 0;
         for (const next of frontier) {
           if (next.row.page === row.page) continue;
@@ -204,7 +273,7 @@ export function linkRanker(question: string, seeds: LinkNode[], checked: Iterabl
             Math.min(1.2, matches(row, next.words)) * Math.min(1, next.score / 3),
           );
         }
-        return { row, score: score + via };
+        return { row, score: score + via + (pair?.includes(row) ? 4 : bridge) };
       })
       .filter((x) => x.score > 0)
       .sort(

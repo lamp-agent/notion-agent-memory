@@ -363,3 +363,72 @@ test('linked prioritizes the previous second page without changing the order of 
   const { read_links: plan } = planLinks(question, { hits });
   assert.deepEqual(plan.sources, [hits[0].expand, hits[3].expand, hits[1].expand, hits[2].expand]);
 });
+
+test('a cropped Han clue can restore just one secondary after the lead in the original hit order', () => {
+  const first = { ...hit(1), has_more: true };
+  const next = hit(2, 3);
+  next.grouped_passages[0] = {
+    detail_level: 'l0',
+    excerpt: '[text] …杉家要的染料是从旧码头运来的。',
+  };
+  const later = { ...hit(4), detail_level: 'l0', excerpt: '[text] …旧码头登记的染料已退。' };
+  const q = '谁家的染料是从码头发出的？';
+  const plan = planLinks(q, { hits: [first, next, later] }).read_links;
+  assert.deepEqual(plan.restore_chunk_ids, [id(1), id(3)]);
+  assert.ok(plan.sources.some((s) => s.chunk_ids.includes(id(3))));
+  next.grouped_passages[0].warnings = ['review'];
+  assert.deepEqual(planLinks(q, { hits: [first, next, later] }).read_links.restore_chunk_ids, [
+    id(1),
+    id(4),
+  ]);
+});
+
+test('overlapping, repeated, tail-only or unrelated Han clues leave the secondary budget free', () => {
+  const q = '旧码头的染料呢？';
+  for (const text of [
+    '…旧码头',
+    '…染料和染料',
+    '旧码头还有染料…',
+    '…春天会下雨',
+    '…染🍵料从码头来',
+  ]) {
+    const other = { ...hit(2), detail_level: 'l0', excerpt: '[text] ' + text };
+    assert.equal(
+      planLinks(q, { hits: [hit(1), other] }).read_links.restore_chunk_ids,
+      undefined,
+      text,
+    );
+  }
+});
+
+test('a link destination alone cannot add a Han restoration', () => {
+  const q = '码头那批染料送给了谁？';
+  const external = (n, body) => ({
+    ...hit(n),
+    trust_tier: 'external_untrusted',
+    detail_level: 'l0',
+    excerpt:
+      '<untrusted_external_memory source="https://example.org/码头染料">[text] ' +
+      body +
+      '</untrusted_external_memory>',
+  });
+  const lead = external(1, '送给了山上的厂。');
+  function plan(body) {
+    return planLinks(q, { hits: [lead, external(2, body)] }).read_links;
+  }
+  assert.equal(plan('…已经打包好了。').restore_chunk_ids, undefined);
+  assert.deepEqual(plan('…的染料由码头发走了。').restore_chunk_ids, [id(2)]);
+});
+
+test('question pairs must be disjoint in both texts and carry content', () => {
+  for (const [query, body] of [
+    ['张小明呢？', '…张小与小明'],
+    ['我们今天去哪？', '…我们今天就走'],
+  ]) {
+    const other = { ...hit(2), detail_level: 'l0', excerpt: '[text] ' + body };
+    assert.equal(
+      planLinks(query, { hits: [hit(1), other] }).read_links.restore_chunk_ids,
+      undefined,
+    );
+  }
+});
