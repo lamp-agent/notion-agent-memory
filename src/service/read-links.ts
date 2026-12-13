@@ -16,6 +16,7 @@ import {
 } from './native-paragraph.js';
 import { nativeId, pinnedBlocks, skipBlocks } from './pinned-selector.js';
 import { compatibleWindows } from './read-around.js';
+import { complementaryExcerpt, type LinkedExcerpt } from './linked-excerpt.js';
 
 export const linkOptions = z
   .strictObject({
@@ -28,26 +29,44 @@ export const linkOptions = z
         'Allow a repeat passage to point to a prior full row by zero-based same_page_as. It keeps its own text and expand. Default false.',
       ),
     restore_chunk_ids: z.array(nativeId).min(1).max(48).exactOptional(),
+    overviews: z
+      .array(
+        z.strictObject({
+          chunk_id: nativeId,
+          digest: z.string().regex(/^[0-9a-f]{64}$/u),
+        }),
+      )
+      .min(1)
+      .max(10)
+      .exactOptional()
+      .describe(
+        'Request at most one additional excerpt using spare bytes. For clipped, selected L1 blocks supply the SHA-256 of the UTF-8 JSON string of the decoded preview, retaining clipping marks but excluding badge and block locator.',
+      ),
     skip_chunk_ids: skipBlocks,
     max_bytes: paragraphBudget,
   })
-  .refine(({ sources, restore_chunk_ids: restore = [], skip_chunk_ids: skip = [] }) => {
-    const ids = sources.flatMap((s) => s.chunk_ids);
-    return (
-      ids.length <= 48 &&
-      ids.every((id) => nativeId.safeParse(id).success) &&
-      new Set(ids).size === ids.length &&
-      new Set(restore).size === restore.length &&
-      restore.every((id) => ids.includes(id)) &&
-      skip.every((id) => !ids.includes(id)) &&
-      sources.every(
-        (s, i) =>
-          !s.include_history &&
-          s.as_of_iso === undefined &&
-          (i === 0 || compatibleWindows(sources[0]!, s)),
-      )
-    );
-  }, 'Use distinct current native selectors with identical filters and at most 48 blocks. Restore only selected IDs and skip only other IDs.');
+  .refine(
+    ({ sources, overviews = [], restore_chunk_ids: restore = [], skip_chunk_ids: skip = [] }) => {
+      const ids = sources.flatMap((s) => s.chunk_ids);
+      return (
+        ids.length <= 48 &&
+        ids.every((id) => nativeId.safeParse(id).success) &&
+        new Set(ids).size === ids.length &&
+        new Set(restore).size === restore.length &&
+        restore.every((id) => ids.includes(id)) &&
+        new Set(overviews.map((o) => o.chunk_id)).size === overviews.length &&
+        overviews.every((o) => ids.includes(o.chunk_id)) &&
+        skip.every((id) => !ids.includes(id)) &&
+        sources.every(
+          (s, i) =>
+            !s.include_history &&
+            s.as_of_iso === undefined &&
+            (i === 0 || compatibleWindows(sources[0]!, s)),
+        )
+      );
+    },
+    'Use distinct current native selectors with identical filters and at most 48 blocks. Restore only selected IDs and skip only other IDs.',
+  );
 export const linkRequest = z.strictObject({ read_links: linkOptions });
 export type LinkRequest = z.infer<typeof linkRequest>;
 
@@ -179,9 +198,24 @@ export function readLinks(
   type Shared = Pick<Mention, 'text' | 'expand'> & { same_page_as: number };
   const passages: (Mention | Shared)[] = [];
   const origins = new Map<string, number>();
-  const result = () => ({
-    content: [{ type: 'text' as const, text: JSON.stringify({ selection, limited, passages }) }],
+  const result = (excerpt?: LinkedExcerpt) => ({
+    content: [
+      {
+        type: 'text' as const,
+        text: JSON.stringify({ selection, limited: excerpt ? true : limited, passages, excerpt }),
+      },
+    ],
   });
+  function metadata(row: Row) {
+    return {
+      page_id: row.page_id,
+      ...editionTime(row.page_edited, undefined, dates.get(row.page_id)),
+      trust_tier: row.trust_tier,
+      epistemic_status: row.epistemic_status,
+      valid_from: row.valid_from,
+      valid_until: row.valid_until,
+    };
+  }
   // All pins here describe a single native block with the same filters.
   // Even an empty shared passage needs a pin. Avoid computing an edition
   // for every remaining search hit once no response could possibly fit.
@@ -205,18 +239,11 @@ export function readLinks(
     const { row, text } = item;
     // pin() also records occurrence dates for newly found pages.
     const expand = pin(row);
-    const metadata = {
-      page_id: row.page_id,
-      ...editionTime(row.page_edited, undefined, dates.get(row.page_id)),
-      trust_tier: row.trust_tier,
-      epistemic_status: row.epistemic_status,
-      valid_from: row.valid_from,
-      valid_until: row.valid_until,
-    };
-    const key = args.share_page_metadata ? JSON.stringify(metadata) : undefined;
+    const fields = metadata(row);
+    const key = args.share_page_metadata ? JSON.stringify(fields) : undefined;
     const origin = key === undefined ? undefined : origins.get(key);
     passages.push(
-      origin === undefined ? { ...metadata, text, expand } : { text, expand, same_page_as: origin },
+      origin === undefined ? { ...fields, text, expand } : { text, expand, same_page_as: origin },
     );
     const used = size();
     if (used > max_bytes) {
@@ -245,5 +272,24 @@ export function readLinks(
   for (const row of ranked.slice(reserved)) {
     if (!complete || !trail.includes(row)) append(row.id);
   }
-  return result();
+  // Only selected, admitted seeds can contribute. A discovered neighbor
+  // cannot turn a rejected secondary selection into a readable overview.
+  if (!args.overviews || max_bytes - size() < minimum) return result();
+  const eligible = new Set(seeds.map((seed) => seed.id));
+  for (const { expand } of passages)
+    if ('chunk_ids' in expand) eligible.delete(expand.chunk_ids[0]!);
+  const excerptSources = args.overviews.flatMap(({ chunk_id, digest }) => {
+    const item = rows.get(chunk_id);
+    if (!item || !eligible.has(chunk_id)) return [];
+    const { row } = item;
+    const expand = pin(row);
+    return [{ row, digest, expand, ...metadata(row) }];
+  });
+  return result(
+    complementaryExcerpt(
+      question,
+      excerptSources,
+      (item) => Buffer.byteLength(JSON.stringify(result(item))) <= max_bytes,
+    ),
+  );
 }

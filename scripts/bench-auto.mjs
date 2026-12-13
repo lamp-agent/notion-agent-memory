@@ -6,6 +6,7 @@ import { planLinks, planRead } from '../dist/service/auto-read.js';
 import { MemoryExpansion } from '../dist/service/memory-expansion.js';
 import { ParagraphUnavailable } from '../dist/service/native-paragraph.js';
 import { scoringCopy, verifyPins } from './bench-groups.mjs';
+import { auditLinkedExcerpt } from './check-linked-excerpt.mjs';
 import { evaluateLocomo } from './bench-locomo.mjs';
 import { evaluateMobileMem } from './bench-mobilemem.mjs';
 import { buildDigest, buildStore, observe, options, runnerDigest, sha } from './evidence-utils.mjs';
@@ -17,7 +18,10 @@ const digest = () =>
   hash(
     ['auto', 'groups', 'locomo', 'mobilemem', 'pins', 'evidence']
       .map((name) => new URL('bench-' + name + '.mjs', import.meta.url))
-      .concat(new URL('compact-observer.mjs', import.meta.url))
+      .concat(
+        new URL('compact-observer.mjs', import.meta.url),
+        new URL('check-linked-excerpt.mjs', import.meta.url),
+      )
       .map(runnerDigest),
   );
 
@@ -228,12 +232,15 @@ async function collect({ engine, positions }, query, linked) {
   comparePrimary(primary, auto);
   if (linkPlan) checkSources(copy.hits, query, linkPlan.read_links, secondary);
   const linkRead = linked && (await read(reader, linkPlan));
-  await verifyPins(engine, copy);
+  const pins = await verifyPins(engine, copy);
   const supplied = await audit(reader, positions, plan, auto.body);
   if (linked)
     supplied.linked = linkPlan
       ? (await audit(reader, positions, linkPlan, linkRead.body)).linked
       : [];
+  // Excerpts are charged in the linked reply, but only complete turns earn credit.
+  if (linkPlan)
+    await auditLinkedExcerpt(reader, positions, linkPlan.read_links, linkRead.body, copy, pins);
   const measured = (arm) => ({
     ...arm.cost,
     unavailable: !!arm.unavailable,

@@ -6,6 +6,7 @@ import { planLinks, visibleText } from '../dist/service/auto-read.js';
 import { ParagraphUnavailable } from '../dist/service/native-paragraph.js';
 import { MemoryExpansion } from '../dist/service/memory-expansion.js';
 import { scoringCopy, verifyPins } from './bench-groups.mjs';
+import { auditLinkedExcerpt } from './check-linked-excerpt.mjs';
 import { buildDigest, buildStore, runnerDigest, sha } from './evidence-utils.mjs';
 
 const settings = {
@@ -85,7 +86,7 @@ async function retrieve({ engine, positions }, query) {
     assert.ok(!extra.isError && size(extra) <= 3072);
   }
   const copy = scoringCopy(JSON.stringify(first));
-  await verifyPins(engine, copy);
+  const pins = await verifyPins(engine, copy);
   const parts = [];
   function add(id, pageId, text, level) {
     const pos = positions.get(id.slice(6));
@@ -99,8 +100,8 @@ async function retrieve({ engine, positions }, query) {
     }
   }
   const count = parts.length;
+  const supplement = extra && JSON.parse(extra.content[0].text);
   if (extra) {
-    const supplement = JSON.parse(extra.content[0].text);
     assert.equal(supplement.selection, canonicalHash(plan.read_links));
     for (const [index, p] of supplement.passages.entries()) {
       const meta = p.same_page_as === undefined ? p : supplement.passages[p.same_page_as];
@@ -127,6 +128,22 @@ async function retrieve({ engine, positions }, query) {
       );
     }
   }
+  let excerpt;
+  if (plan) {
+    const span = await auditLinkedExcerpt(
+      reader,
+      positions,
+      plan.read_links,
+      supplement,
+      copy,
+      pins,
+    );
+    if (span) {
+      const { page, block, start, end, text } = span;
+      parts.push({ page, block, text });
+      excerpt = { page, block, start, end };
+    }
+  }
   return {
     parts,
     count,
@@ -138,6 +155,7 @@ async function retrieve({ engine, positions }, query) {
       read: extra ? 'read' : plan ? 'ineligible_paragraph' : 'no_eligible_lead',
       extra: hash(extra),
       extraBytes: extra ? size(extra) : 0,
+      ...(excerpt && { excerpt }),
     },
   };
 }
@@ -214,7 +232,11 @@ if (import.meta.main) {
   }
   assert.equal(engine, buildDigest());
   const runner = hash(
-    [import.meta.url, new URL('bench-groups.mjs', import.meta.url)].map(runnerDigest),
+    [
+      import.meta.url,
+      new URL('bench-groups.mjs', import.meta.url),
+      new URL('check-linked-excerpt.mjs', import.meta.url),
+    ].map(runnerDigest),
   );
   console.log(
     JSON.stringify({

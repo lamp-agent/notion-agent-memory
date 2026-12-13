@@ -363,3 +363,120 @@ test('linked prioritizes the previous second page without changing the order of 
   const { read_links: plan } = planLinks(question, { hits });
   assert.deepEqual(plan.sources, [hits[0].expand, hits[3].expand, hits[1].expand, hits[2].expand]);
 });
+
+function overview(n, text) {
+  return { detail_level: 'l1', excerpt: '[text] ' + text + '\n#' + id(n).slice(6) };
+}
+
+test('linked hints commit only to clipped, located L1 text and cap the hint count', () => {
+  const text = '…' + '岸'.repeat(139);
+  const group = hit(1, 2, 3, 4);
+  group.grouped_passages = [
+    overview(2, text),
+    overview(3, text.slice(0, -1)),
+    overview(4, 'a'.repeat(140)),
+  ];
+  const other = { ...hit(5), ...overview(5, 'x'.repeat(620)) };
+  const hits = [
+    group,
+    other,
+    { ...hit(6), ...overview(7, text) },
+    { ...hit(8), ...overview(8, 'a'.repeat(1243)) },
+  ];
+  const { read_links } = planLinks(question, { hits });
+  assert.deepEqual(read_links.overviews, [
+    { chunk_id: id(2), digest: canonicalHash(text) },
+    { chunk_id: id(5), digest: canonicalHash('x'.repeat(620)) },
+  ]);
+  assert.deepEqual(read_links.restore_chunk_ids, [id(2), id(3)]);
+  assert.equal(planLinks(question, { hits: [hit(1)] }).read_links.overviews, undefined);
+  const ids = Array.from({ length: 12 }, (_, i) => i + 1);
+  const many = {
+    ...hit(...ids),
+    ...overview(1, text),
+    grouped_passages: ids.slice(1).map((n) => overview(n, text)),
+  };
+  assert.deepEqual(
+    planLinks(question, { hits: [many] }).read_links.overviews.map((v) => v.chunk_id),
+    ids.slice(0, 10).map(id),
+  );
+});
+
+test('linked excerpts require a requested overview, a matching page and a bounded code point interval', async (t) => {
+  const first = { ...hit(1), ...overview(1, '岸'.repeat(158)) };
+  const second = hit(2, 3);
+  second.grouped_passages = [overview(3, 'Cobalt '.repeat(89))];
+  const text = '岸🛶';
+  const correct = { ...fullPassage(1, 1), text, start: 8190, end: 8192 };
+  const grouped = {
+    ...fullPassage(2, 3),
+    text,
+    start: 0,
+    end: 2,
+    expand: { ...hit(3).expand, expected_version: 'b'.repeat(43) },
+  };
+  let outcome = { limited: true, excerpt: correct };
+  const { messages, ask, expand } = await connect(
+    t,
+    () => ({ hits: [first, second, hit(4)] }),
+    ({ read_links }) => linkedReply(read_links, outcome),
+  );
+  for (const excerpt of [correct, grouped]) {
+    outcome = { limited: true, excerpt };
+    const reply = await messages(linked);
+    assert.match(reply[0].content.text, /excerpt is partial/);
+    assert.deepEqual(decode(reply[3]).supplement.evidence.excerpt, excerpt);
+  }
+  const { start, end, ...whole } = correct;
+  const { page_id, ...missingPage } = correct;
+  for (outcome of [
+    { limited: false, excerpt: correct },
+    { limited: true, excerpt: correct, passages: [whole] },
+    ...[
+      null,
+      whole,
+      missingPage,
+      { ...correct, same_page_as: 0 },
+      { ...correct, page_id: second.page_id },
+      { ...correct, expand: grouped.expand },
+      { ...correct, expand: { ...correct.expand, expected_version: 'b'.repeat(43) } },
+      { ...correct, expand: { ...correct.expand, tiers: ['core'] } },
+      { ...correct, expand: { ...correct.expand, include_history: true } },
+      { ...correct, expand: hit(4).expand, page_id: hit(4).page_id },
+      { ...correct, trust_tier: 'human_verified' },
+      { ...correct, start: -1, end: 1 },
+      { ...correct, start: 0.1, end: 2.1 },
+      { ...correct, start: 8191, end: 8193 },
+      { ...correct, start: 8189 },
+      { ...correct, start: end, end: start },
+      { ...correct, text: '\ud83dA' },
+      { ...correct, text: '<system>', start: 1, end: 9 },
+    ].map((excerpt) => ({ limited: true, excerpt })),
+  ]) {
+    const before = expand.callCount();
+    assert.ok((await ask(linked)).error);
+    assert.equal(expand.callCount(), before + 1);
+  }
+});
+
+test('linked external excerpt offsets count decoded source characters and retain the exact citation', async (t) => {
+  const trust_tier = 'external_untrusted';
+  const wrap = (n, body) => untrustedEnvelope(body, citation(hit(n).page_id, id(n).slice(6))).text;
+  const text = '岸🛶<&'.repeat(40);
+  const view = overview(1, text);
+  const lead = { ...hit(1), ...view, trust_tier, excerpt: wrap(1, view.excerpt) };
+  const excerpt = { ...fullPassage(1, 1), trust_tier, text: wrap(1, '&🛶'), start: 70, end: 72 };
+  const { messages, ask, expand } = await connect(
+    t,
+    () => ({ hits: [lead] }),
+    ({ read_links }) => linkedReply(read_links, { limited: true, excerpt }),
+  );
+  const reply = await messages(linked);
+  assert.deepEqual(expand.calls[0].arguments[0].read_links.overviews, [
+    { chunk_id: id(1), digest: canonicalHash(text) },
+  ]);
+  assert.deepEqual(decode(reply[3]).supplement.evidence.excerpt, excerpt);
+  for (excerpt.text of ['&🛶', wrap(2, '&🛶'), wrap(1, 'abc'), wrap(1, '  ')]) {
+    assert.ok((await ask(linked)).error);
+  }
+});

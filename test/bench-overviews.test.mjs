@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { untrustedEnvelope } from '../dist/security/memory-trust.js';
+import { MemoryExpansion } from '../dist/service/memory-expansion.js';
+import { compareAuto } from '../scripts/bench-auto.mjs';
 import { evaluateScene, originalSpan, scoreTargets } from '../scripts/bench-overviews.mjs';
 
 test('overview markers cannot contribute invented punctuation to a quote', () => {
@@ -80,4 +83,83 @@ test('both bilingual overview sets have distinct scenes and traceable targets', 
         }
       }
     }
+});
+
+test('a pinned excerpt earns only its visible words, never a full turn or the hidden tail', async (t) => {
+  const query = 'Cobalt paper';
+  const speaker = 'Keeper';
+  const prefix = speaker + ': ' + query + ' 🥭 ' + '岸'.repeat(2800);
+  const shown = '…A & B received 🪴 on Friday.';
+  const hidden = 'The shipping code was blue.';
+  const note = prefix + shown + hidden;
+  const start = [...prefix].length;
+  const end = start + [...shown].length;
+  const expand = MemoryExpansion.prototype.expand;
+  let change = () => {};
+  // Fix only the returned interval, independently of any ranking changes.
+  t.mock.method(MemoryExpansion.prototype, 'expand', async function (request) {
+    const result = await expand.call(this, request);
+    const links = request.read_links;
+    if (links) {
+      const [pin] = links.sources;
+      assert.equal(links.overviews[0].chunk_id, pin.chunk_ids[0]);
+      const reply = JSON.parse(result.content[0].text);
+      assert.deepEqual(reply.passages, []);
+      const opened = JSON.parse((await expand.call(this, pin)).content[0].text);
+      const [source] = opened.chunks;
+      reply.excerpt = {
+        page_id: source.page_id,
+        trust_tier: source.content_trust_tier,
+        epistemic_status: source.epistemic_status,
+        valid_from: source.valid_from,
+        valid_until: source.valid_until,
+        page_last_edited_time: source.page_last_edited_time,
+        text: untrustedEnvelope(shown, source.url).text,
+        expand: structuredClone(pin),
+        start,
+        end,
+      };
+      change(reply.excerpt, reply);
+      result.content[0].text = JSON.stringify(reply);
+    }
+    return result;
+  });
+  const run = (...quotes) =>
+    evaluateScene({
+      pages: [[note]],
+      questions: quotes.map((q) => ({ query, kind: 'long', gold: [[0, 0, q]] })),
+    });
+  const [visible, missing] = await run(shown, hidden);
+  assert.deepEqual(visible.receipts, missing.receipts);
+  assert.deepEqual(visible.receipts.excerpt, { page: 0, block: 0, start, end });
+  assert.equal(visible.first.quoteShown, false);
+  assert.equal(visible.linked.quoteShown, true);
+  assert.equal(visible.linked.full, false);
+  assert.equal(missing.linked.quoteShown, false);
+  const world = {
+    conversation: { session_1: [{ speaker, text: note.slice(speaker.length + 2), dia_id: 'a' }] },
+    qa: [{ question: query, category: 1, evidence: ['a'] }],
+  };
+  const publicRun = () => compareAuto('locomo', [world], true);
+  const [row] = (await publicRun()).locomo.results;
+  assert.deepEqual(row.positions.partial, [[0, 0]]);
+  assert.deepEqual(row.positions.linked, []);
+  assert.equal(row.linked.fullTurns, 0);
+  assert.equal(row.linked.responseBytes, visible.receipts.extraBytes);
+
+  for (change of [
+    (item) => item.start++,
+    (item) => (item.end += 0.5),
+    (item) => (item.end = [...note].length + 1),
+    (item) => (item.start = -1),
+    (item) => (item.text = item.text.replace('&amp;', '&')),
+    (item) => (item.text = item.text.replace('Friday', 'Monday')),
+    (item) => (item.expand.expected_version = 'z'.repeat(43)),
+    (item) => (item.epistemic_status = 'hypothesis'),
+    (item) => (item.trust_tier = 'human_verified'),
+    (item) => (item.same_page_as = 0),
+    (_, body) => (body.limited = false),
+  ])
+    await assert.rejects(run(shown), { code: 'ERR_ASSERTION' });
+  await assert.rejects(publicRun(), /Partial source must be marked limited/);
 });

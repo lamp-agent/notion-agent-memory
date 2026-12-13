@@ -1141,3 +1141,224 @@ test('both passes retain a title beyond the normal list of topic words', () => {
     ['m9', '海洋'],
   );
 });
+
+function overview(id, text, width = 620) {
+  return { chunk_id: id, digest: canonicalHash([...text].slice(0, width).join('').trim()) };
+}
+
+test('a linked excerpt fits the actual escaped response and reopens at the reported Unicode offsets', async (t) => {
+  const gap = 'The quiet room is available on Sunday. '.repeat(98) + '🍐🌿. ';
+  const answer =
+    'For Q72 the answer is ' + '“🍐 & <Pear> \\ "'.repeat(22) + ' next to the only green box.';
+  const body = gap + answer;
+  const {
+    ids: [a],
+    pin,
+    read,
+    reader,
+    edit,
+  } = fixture(t, [body]);
+  const source = await pin(a, { scope: '', tiers: ['semantic'] });
+  const fields = {
+    question: 'Where is parcel Q72?',
+    overviews: [overview(a[0], body)],
+    restore_chunk_ids: a,
+  };
+  const wide = await read([source], fields);
+  assert.equal(wide.limited, true);
+  assert.deepEqual(wide.passages, []);
+  const part = wide.excerpt;
+  assert.ok(part);
+  assert.deepEqual(part.expand, source);
+  assert.equal(part.end, [...body].length);
+  assert.ok(part.start <= [...gap].length);
+  const visible = [...body].slice(part.start, part.end).join('');
+  assert.ok(visible.includes(answer));
+  assert.match(part.text, /&amp; &lt;Pear&gt;/u);
+  const opened = decode(
+    await reader.expand({ ...part.expand, text_offset: part.start, verify_quote: visible }),
+  );
+  assert.equal(opened.quote_check.status, 'found');
+  assert.equal(opened.quote_check.start, part.start);
+  assert.equal(opened.quote_check.end, part.end);
+  const get = (max_bytes) =>
+    reader.expand({ read_links: { sources: [source], ...fields, max_bytes } });
+  const cost = bytes(await get(3072));
+  assert.ok(cost > 1024 && cost < 3072);
+  assert.deepEqual(decode(await get(cost)).excerpt, part);
+  const smaller = await get(cost - 1);
+  assert.ok(bytes(smaller) <= cost - 1);
+  assert.notDeepEqual(decode(smaller).excerpt, part);
+  edit(0, ({ blocks }) => {
+    blocks[0].plain_text = blocks[0].markdown_fragment = body + ' Revised.';
+  });
+  await assert.rejects(reader.expand(part.expand), /changed since citation/);
+  await assert.rejects(read([source], fields), /changed since citation/);
+});
+
+test('whole replies survive an optional excerpt, and a selected group yields a fresh one-block pin', async (t) => {
+  const body =
+    '草地上有一顶蓝帐篷。'.repeat(125) + '船票 Q72 暂存于画室旁边的黄信箱。第二天再移交。';
+  const {
+    ids: [a, b],
+    pin,
+    read,
+  } = fixture(
+    t,
+    ['Where are the tickets?', 'The office handles the tickets.'],
+    ['核对票号。', body],
+  );
+  const sources = [await pin([a[0]]), await pin(b)];
+  const fields = { question: 'Where are the tickets for Q72?', restore_chunk_ids: [a[0]] };
+  const base = await read(sources, fields);
+  assert.ok(base.passages.length);
+  assert.equal(base.excerpt, undefined);
+  const options = { ...fields, overviews: [overview(b[1], body, 158)] };
+  const out = await read(sources, options);
+  assert.deepEqual(out.passages, base.passages);
+  assert.ok(out.excerpt.text.includes('黄信箱'));
+  assert.deepEqual(out.excerpt.expand, await pin([b[1]]));
+  assert.notEqual(out.excerpt.expand.expected_version, sources[1].expected_version);
+  const full = await read(sources, {
+    ...options,
+    restore_chunk_ids: [a[0], b[1]],
+    max_bytes: 8192,
+  });
+  assert.ok(keys(full).includes(b[1]));
+  assert.equal(full.excerpt, undefined);
+});
+
+test('overview hints cannot broaden the pinned selection or substitute for a clipped view', async (t) => {
+  const body = 'Check the mail. '.repeat(240) + 'The Magnolia folder is in the south drawer.';
+  const {
+    ids: [a, b],
+    pin,
+    read,
+  } = fixture(t, [body], ['A loose note.']);
+  const source = await pin(a);
+  const request = { question: 'Where is the Magnolia folder?' };
+  const good = overview(a[0], body);
+  assert.ok((await read([source], { ...request, overviews: [good] })).excerpt);
+  for (const overviews of [
+    [],
+    [good, good],
+    [{ ...good, chunk_id: b[0] }],
+    [{ ...good, digest: 'not-a-hash' }],
+    [{ ...good, extra: 0 }],
+  ]) {
+    await assert.rejects(read([source], { ...request, overviews }));
+  }
+  for (const digest of [
+    canonicalHash(body),
+    canonicalHash(body.slice(-620)),
+    canonicalHash(body.slice(0, 619) + '…'),
+  ]) {
+    assert.equal(
+      (await read([source], { ...request, overviews: [{ ...good, digest }] })).excerpt,
+      undefined,
+    );
+  }
+});
+
+test('a close but different identifier, a skipped data source or changed Markdown cannot provide the excerpt', async (t) => {
+  const body =
+    'The rooms are always booked on Friday. '.repeat(98) +
+    'Q720 places the chairs near the window.';
+  const {
+    ids: [a, b],
+    pin,
+    read,
+    edit,
+  } = fixture(t, ['Lead'], [body]);
+  const sources = async () => [await pin(a), await pin(b)];
+  const fields = { question: 'Q72 chairs', overviews: [overview(b[0], body)] };
+  assert.equal((await read(await sources(), fields)).excerpt, undefined);
+  fields.question = 'Q720 chairs';
+  assert.ok((await read(await sources(), fields)).excerpt);
+  edit(1, ({ blocks }) => {
+    blocks[0].markdown_fragment = body + ' Details.';
+  });
+  assert.equal((await read(await sources(), fields)).excerpt, undefined);
+  edit(1, ({ blocks, source }) => {
+    blocks[0].markdown_fragment = body;
+    source.scope = 'elsewhere';
+  });
+  assert.equal((await read(await sources(), fields)).excerpt, undefined);
+});
+
+test('a partly shown statement can finish in an excerpt, but a related identifier cannot stand in for the requested one', async (t) => {
+  const prefix = '海边的窗户都朝南。'.repeat(16) + '今晚请在院里集合。';
+  const target = '明早的 Q72 渡轮改从柳堤码头出发。';
+  const body = prefix + target + '船票留在原处。'.repeat(185);
+  assert.ok([...prefix].length < 158 && [...(prefix + target)].length > 158);
+  const {
+    ids: [a],
+    pin,
+    read,
+    edit,
+  } = fixture(t, [body]);
+  const ask = async (text) =>
+    read([await pin(a)], {
+      question: 'Q72 渡轮的新码头在哪里？',
+      overviews: [overview(a[0], text, 158)],
+    });
+  assert.ok((await ask(body)).excerpt.text.includes(target));
+  for (const variant of ['Q720', 'Q72-1', 'X-Q72', 'Q72.9', 'Q72_01']) {
+    const changed = body.replace('Q72', variant);
+    edit(0, ({ blocks }) => {
+      blocks[0].plain_text = blocks[0].markdown_fragment = changed;
+    });
+    assert.equal((await ask(changed)).excerpt, undefined, variant);
+  }
+});
+
+test('an overview focused mid-paragraph can recover an earlier sentence with a new valid quote', async (t) => {
+  const { createFocusLocator, excerptAt } = await import('../dist/storage/segmenter.js');
+  const { recallQuery } = await import('../dist/storage/recall-query.js');
+  const question = 'Which violin on the rehearsal inventory was left with the station manager?';
+  const answer = 'The violin was left at the north desk with the blue label.';
+  const body =
+    answer +
+    ' The small hall is empty. '.repeat(85) +
+    'The station manager has a rehearsal inventory for the violin today. ' +
+    'The eastern doors close early. '.repeat(40);
+  const preview = excerptAt(body, createFocusLocator(recallQuery(question).terms)(body, 620), 620);
+  assert.ok(preview.startsWith('…') && preview.endsWith('…') && !preview.includes(answer));
+  const {
+    ids: [a],
+    pin,
+    read,
+    reader,
+  } = fixture(t, [body]);
+  const { excerpt } = await read([await pin(a)], {
+    question,
+    overviews: [{ chunk_id: a[0], digest: canonicalHash(preview) }],
+  });
+  assert.ok(excerpt.text.includes(answer));
+  const verified = decode(
+    await reader.expand({ ...excerpt.expand, text_offset: excerpt.start, verify_quote: answer }),
+  );
+  assert.equal(verified.quote_check.status, 'found');
+  assert.equal(verified.quote_check.start, 0);
+});
+
+test('an adjacent Han pair can identify a topic across a word boundary without joining separate runs', async () => {
+  const { sentenceFocus } = await import('../dist/search/sentence-focus.js');
+  const body = '沿海记录。浅滩涨水，临时封闭。';
+  const doc = { body, shown: { start: 0, end: 5 } };
+  assert.equal(sentenceFocus('看浅滩', [doc]).length, 1);
+  assert.deepEqual(sentenceFocus('看浅、滩', [doc]), []);
+});
+
+test('a focused subject favors nearby continuation and a clipped word cannot create an infinite score', async () => {
+  const { sentenceFocus } = await import('../dist/search/sentence-focus.js');
+  const prefix = 'Piano at the shop. ' + 'Rain fell. '.repeat(10);
+  const focus = 'The piano belongs to the orchestra. ' + 'Clouds passed. '.repeat(4);
+  const body = prefix + focus + 'Piano relocated to the east. ' + 'Sunset.';
+  const shown = { start: prefix.length, end: prefix.length + focus.length };
+  const ranked = sentenceFocus('piano orchestra', [{ body, shown }]);
+  assert.equal(ranked[0].side[ranked[0].i].start, shown.end);
+  shown.end = body.indexOf('relocated') + 'relocate'.length;
+  const clipped = sentenceFocus('piano relocate', [{ body, shown }]);
+  assert.ok(clipped.length && clipped.every(({ score }) => Number.isFinite(score)));
+});

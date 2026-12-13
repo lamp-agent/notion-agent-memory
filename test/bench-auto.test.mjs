@@ -388,6 +388,11 @@ test('linked rejects a mismatched plan, repeated source, altered date, original 
   };
   await assert.rejects(run, /Linked request changed/);
   change = (body, links) => {
+    body.limited = true;
+    body.excerpt = { ...body.passages[0], expand: links.sources[0], start: 0, end: 3 };
+  };
+  await assert.rejects(run, /Unrequested excerpt/);
+  change = (body, links) => {
     body.passages[0].expand.chunk_ids = [links.sources[0].chunk_ids[0]];
   };
   await assert.rejects(run, /Repeated a selected passage/);

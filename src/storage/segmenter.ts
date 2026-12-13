@@ -98,9 +98,16 @@ export function matchedExcerpt(
 
 export function excerptAt(text: string, index: number, maxLength: number) {
   if (text.length <= maxLength) return text;
+  const { start, end } = excerptBounds(text, index, maxLength);
+  return (start ? '…' : '') + text.slice(start, end) + (end < text.length ? '…' : '');
+}
+
+/** UTF-16 indices into the original, excluding any clipping marks. */
+export function excerptBounds(text: string, index: number, maxLength: number) {
+  if (text.length <= maxLength) return { start: 0, end: text.length };
   let start = Math.min(text.length - maxLength, Math.max(0, index - Math.floor(maxLength / 4)));
   let end = start + maxLength;
   if (/[\uDC00-\uDFFF]/.test(text.charAt(start))) start++;
   if (/[\uD800-\uDBFF]/.test(text.charAt(end - 1))) end--;
-  return (start ? '…' : '') + text.slice(start, end) + (end < text.length ? '…' : '');
+  return { start, end };
 }

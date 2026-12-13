@@ -45,6 +45,8 @@ For `first` and `linked` (first plus its own supplement), each field counts **qu
 | `quoteShown` | The exact answer phrase occurs in one continuous excerpt from that block. |
 | `full`       | The complete original paragraph is visible.                               |
 
+If a linked read returns an additional partial excerpt, `receipts.excerpt` records its zero-based page, block, start and exclusive end. The runner checks the exact code-point range against the pinned source. Only the actual excerpt can contribute to the quote score. The public full-turn benchmark also verifies this interval and charges the returned bytes, while leaving the list of complete passages unchanged.
+
 A change in excerpt position can improve `quoteShown` while the other three totals stay fixed. Inspect gains and losses by ID, language and question kind. Compare the four fixture digests, runner, settings and runtime before comparing builds. These counts measure visible evidence. Answer correctness and the adequacy of a reader's citations require separate assessment.
 
 ## Measure visible evidence within 8 KiB

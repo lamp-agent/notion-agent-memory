@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { canonicalHash } from '../domain/types.js';
 import { aliasCue } from '../search/alias-cues.js';
 import { subjectTerms, withoutLabel } from '../search/context-terms.js';
 import { questionTopics } from '../search/mention-rank.js';
@@ -252,6 +253,8 @@ export function planLinkedSupplement(question: string, result: unknown) {
   const selected = new Set<string>();
   const pages = new Set<string>();
   const restore: string[] = [];
+  const overviews: { chunk_id: string; digest: string }[] = [];
+  const overviewPages = new Map<string, string>();
   for (const [index, hit] of parsed.data.hits.entries()) {
     if (sources.length === 10 || selected.size === 48) break;
     const item = index ? section.safeParse(hit).data : lead;
@@ -273,9 +276,21 @@ export function planLinkedSupplement(question: string, result: unknown) {
     }
     pages.add(item.page_id);
     sources.push(expand);
-    for (const { id, view } of group) {
+    for (const { id, view, overview } of group) {
       selected.add(id);
-      if (view?.clipped && index === 0) restore.push(id);
+      if (!view?.clipped) continue;
+      if (index === 0) restore.push(id);
+      // Bind the decoded preview, including any visible ellipses. The page
+      // association comes from recall and stays local to the prompt.
+      if (
+        overview &&
+        overviews.length < 10 &&
+        view.text.length <= 1242 &&
+        [...view.text].length >= 140
+      ) {
+        overviews.push({ chunk_id: id, digest: canonicalHash(view.text) });
+        overviewPages.set(id, item.page_id);
+      }
     }
   }
   // Retain the strongest alternate conversation as the second anchor.
@@ -294,11 +309,12 @@ export function planLinkedSupplement(question: string, result: unknown) {
       question,
       share_page_metadata: true,
       max_bytes: 3072,
+      ...(overviews.length ? { overviews } : {}),
       ...(restore.length ? { restore_chunk_ids: restore } : {}),
       ...(skip.length ? { skip_chunk_ids: skip } : {}),
     },
   });
-  if (choice.success) return { request: choice.data, tier: lead.trust_tier };
+  if (choice.success) return { request: choice.data, tier: lead.trust_tier, overviewPages };
 }
 
 export function planLinks(question: string, result: unknown): LinkRequest | undefined {
