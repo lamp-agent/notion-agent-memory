@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import { normalizeId } from '../dist/domain/types.js';
 import { HybridSearch } from '../dist/search/hybrid-search.js';
-import { MemoryRanking } from '../dist/search/memory-ranking.js';
+import { MemoryRanking, loadMemoryRankingConfig } from '../dist/search/memory-ranking.js';
 import { SqliteStore } from '../dist/storage/sqlite-store.js';
 
 export const sha = (input) => createHash('sha256').update(input).digest('hex');
@@ -29,7 +29,14 @@ export function runnerDigest(url) {
 }
 
 // The store sees text only. Synthetic page and block IDs depend solely on position.
-export function buildStore(sessions) {
+// Allow a paired run to opt in without changing any query or MCP request.
+// Other ranking config is fixed, independent of the caller's environment.
+export function buildStore(
+  sessions,
+  ranking = loadMemoryRankingConfig({
+    KB_MEMORY_TRANSCRIPT_SELECTION: process.env.KB_MEMORY_TRANSCRIPT_SELECTION,
+  }),
+) {
   const store = new SqliteStore(':memory:');
   const close = () => store.close();
   try {
@@ -73,7 +80,7 @@ export function buildStore(sessions) {
     }
     const now = () => Date.parse(stamp);
     const hybrid = new HybridSearch(store, { embeddingModel: null, rerankModel: null }, now);
-    return { engine: new MemoryRanking(store, hybrid, { now }), positions, close };
+    return { engine: new MemoryRanking(store, hybrid, { ...ranking, now }), positions, close };
   } catch (error) {
     close();
     throw error;

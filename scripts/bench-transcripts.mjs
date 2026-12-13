@@ -215,6 +215,7 @@ function read(path) {
   };
   return { run, report };
 }
+export { read as readTranscriptRun };
 function replay(path, other) {
   const { run, report } = read(path);
   const result = {
