@@ -9,6 +9,7 @@ import {
 } from '../service/auto-read.js';
 import { nativeId, pinnedBlocks } from '../service/pinned-selector.js';
 import { compatibleWindows } from '../service/read-around.js';
+import { turnLabel } from '../search/speaker-label.js';
 import { untrustedEnvelope } from '../security/memory-trust.js';
 import { ParagraphUnavailable } from '../service/native-paragraph.js';
 import { answerRecall, citation } from '../service/evidence.js';
@@ -18,6 +19,7 @@ import {
   EPISTEMIC_STATUSES,
   KINDS,
   MODALITIES,
+  normalizeId,
   NOTION_ID_PATTERN,
   TEXT_BLOCK_TYPES,
 } from '../domain/types.js';
@@ -94,6 +96,10 @@ const linkedFull = linkedPassage.extend({
   page_last_edited_time: z.string(),
   source_occurred_at: z.string().optional(),
 });
+const linkedExcerpt = linkedFull.extend({
+  start: z.int().min(0).max(8191),
+  end: z.int().min(1).max(8192),
+});
 const linkedResult = z.strictObject({
   selection: z.string(),
   limited: z.boolean(),
@@ -112,13 +118,20 @@ const linkedResult = z.strictObject({
     .min(1)
     .max(8)
     .exactOptional(),
-  excerpt: linkedFull
-    .extend({
-      start: z.int().min(0).max(8191),
-      end: z.int().min(1).max(8192),
-    })
-    .exactOptional(),
+  excerpt: linkedExcerpt.exactOptional(),
+  dialogue_matches: z.array(linkedExcerpt).min(1).max(3).exactOptional(),
 });
+
+// The reader checks the entire conversation. A returned window can be as
+// short as one labeled turn and can contain blank separators between turns.
+function dialogueWindow(text: string) {
+  if (text.length > 3072 || /[\r\0]/u.test(text)) return false;
+  const lines = text.split('\n');
+  return (
+    lines.length <= 256 &&
+    lines.every((line, i) => (line.trim() ? !!turnLabel(line) : i > 0 && i < lines.length - 1))
+  );
+}
 
 function matchesLinks(plan: NonNullable<ReturnType<typeof planLinkedSupplement>>, out: unknown) {
   const args = plan.request.read_links;
@@ -129,7 +142,7 @@ function matchesLinks(plan: NonNullable<ReturnType<typeof planLinkedSupplement>>
   for (const key of args.skip_chunk_ids ?? []) seen.add(key);
   // Compare only the filters. A restoration may overlap its original selection.
   const filters = { ...args.sources[0]!, chunk_ids: [] };
-  const { passages, excerpt, limited, turns } = result.data;
+  const { passages, excerpt, limited, turns, dialogue_matches } = result.data;
   function checkedText(raw: string, key: string, page: string) {
     const text = visibleText({ excerpt: raw, detail_level: 'l2', trust_tier: plan.tier });
     if (!text?.trim() || /\p{Surrogate}/u.test(text)) return;
@@ -200,6 +213,24 @@ function matchesLinks(plan: NonNullable<ReturnType<typeof planLinkedSupplement>>
     const text = checkedPassage(excerpt, excerpt);
     if (!text || [...text].length !== excerpt.end - excerpt.start) return false;
   }
+  if (dialogue_matches) {
+    if (!args.search_dialogues || !limited || !plan.sourcePages) return false;
+    const pages = new Set(plan.sourcePages);
+    for (const item of passages) if ('page_id' in item) pages.add(normalizeId(item.page_id));
+    // Even an unreturned restoration belongs to a selected page. Every
+    // turn and the optional excerpt are already bound to those selections.
+    for (const key of args.restore_chunk_ids ?? []) seen.add(key);
+    for (const item of dialogue_matches) {
+      const page = normalizeId(item.page_id);
+      const [key] = item.expand.chunk_ids;
+      if (pages.has(page) || seen.has(key)) return false;
+      const text = checkedPassage(item, item);
+      if (!text || [...text].length !== item.end - item.start || !dialogueWindow(text))
+        return false;
+      pages.add(page);
+      seen.add(key);
+    }
+  }
   return true;
 }
 
@@ -210,10 +241,18 @@ async function supplement(
   mode: 'auto' | 'linked' | 'dialogue',
   allowOverviews: boolean,
   dialogueBytes: number,
+  searchDialogues: boolean,
 ) {
   const plan =
     mode !== 'auto'
-      ? planLinkedSupplement(question, evidence, mode === 'dialogue', allowOverviews, dialogueBytes)
+      ? planLinkedSupplement(
+          question,
+          evidence,
+          mode === 'dialogue',
+          allowOverviews,
+          dialogueBytes,
+          searchDialogues,
+        )
       : planSupplement(question, evidence);
   if (!plan) return { status: 'skipped', reason: 'no_eligible_lead' };
   const { request } = plan;
@@ -423,6 +462,12 @@ function registerMemoryContext(
             .describe(
               'With dialogue_overviews set to "true", allow 3072 to 8192 result bytes for the same supplemental read. Extra space is available only for eligible conversations.',
             ),
+          search_dialogues: z
+            .literal('true')
+            .exactOptional()
+            .describe(
+              'With follow_clues set to "dialogue", dialogue_overviews set to "true" and dialogue_bytes from 3073 to 8192, pass "true" to look for related conversations on other pages in the same read.',
+            ),
           asked_at: z.iso.datetime({ offset: true }).max(64).exactOptional(),
           scope: z
             .string()
@@ -443,6 +488,10 @@ function registerMemoryContext(
         .refine(
           (args) => args.dialogue_bytes === undefined || args.dialogue_overviews === 'true',
           'Use dialogue_bytes only with dialogue_overviews set to "true".',
+        )
+        .refine(
+          (args) => args.search_dialogues === undefined || Number(args.dialogue_bytes) > 3072,
+          'Use search_dialogues only with dialogue_bytes from 3073 to 8192.',
         ),
     },
     async ({
@@ -452,6 +501,7 @@ function registerMemoryContext(
       follow_clues,
       dialogue_overviews,
       dialogue_bytes,
+      search_dialogues,
       ...filters
     }) => {
       const linked = follow_clues === 'linked' || follow_clues === 'dialogue';
@@ -473,11 +523,16 @@ function registerMemoryContext(
             follow_clues,
             dialogue_overviews === 'true',
             Number(dialogue_bytes ?? 3072),
+            search_dialogues === 'true',
           )
         : undefined;
       const turnAdvice =
         linked && extra?.status === 'read' && extra.evidence?.turns
           ? 'Each supplement.evidence.turns entry is a partial passage. Match chunk_id to the single-block expand in the first evidence and reuse that pin to verify the quote. Its start and end count Unicode code points from zero, end excluded. Use start as text_offset. Verify surrounding context before drawing conclusions. '
+          : '';
+      const matchAdvice =
+        linked && extra?.status === 'read' && extra.evidence?.dialogue_matches
+          ? 'Each supplement.evidence.dialogue_matches entry is a partial conversation on another page. Use its own single-block expand to verify the quote and cite the returned URL. Its start and end count Unicode code points from zero, end excluded. Use start as text_offset. Check surrounding context and speaker identity separately on each page. '
           : '';
       return {
         messages: [
@@ -492,6 +547,7 @@ function registerMemoryContext(
                     ? 'Treat related and nearby passages as leads. Check names, dates and scope in context before relying on a connection. A shared term alone cannot establish a fact. For a missing detail, choose one memory_expand request. For an adjacent reply, use only read_around: {expand, anchor_chunk_id}. For clipped previews include their selected IDs in restore_chunk_ids inside read_around. To read replies and trace a name together, add trace: {find, context_query} inside read_around with both directions. Copy the name from the chosen anchor and use the original question. Read restored, chunks and mentions separately. To search farther within the same section, add find inside read_around without trace or restore_chunk_ids. If the answer may be on another page, use only find_mentions: {expand, find} with a distinctive name, code or phrase from the selected paragraph. If several notes may share a name, include the original question as context_query inside find_mentions to rank matches. It checks the same project, data source and trust tier. A shared name does not prove identity. Skip speculative reads when there is no lead. Use a complete selector of native paragraphs from one page and choose the relevant block. For a mixed selection, expand it first and use the paragraph’s own selector. Use each new chunk’s own expand to check its quote. A limited or empty window does not rule out other evidence. '
                     : '') +
               turnAdvice +
+              matchAdvice +
               (pin_sources === 'grouped'
                 ? 'For grouped_passages use the complete parent selector. The main excerpt uses chunk_ids[0], grouped_passages[i] uses chunk_ids[i+1]. If expanding first, grouped_passages[i] maps to chunks[i+1]. Never infer chronology from that order. '
                 : '') +

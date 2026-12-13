@@ -11,7 +11,13 @@ import { MemoryExpansion } from '../dist/service/memory-expansion.js';
 import { ParagraphUnavailable } from '../dist/service/native-paragraph.js';
 import { linkedPage } from './bench-auto.mjs';
 import { scoringCopy } from './bench-groups.mjs';
-import { auditLinkedExcerpt, auditLinkedTurns, checkLinkedQuote } from './check-linked-excerpt.mjs';
+import {
+  auditLinkedExcerpt,
+  auditLinkedMatches,
+  auditLinkedTurns,
+  checkLinkedQuote,
+  checkPin,
+} from './check-linked-excerpt.mjs';
 import { buildStore, sha } from './evidence-utils.mjs';
 import { readLimit } from './transcript-report.mjs';
 
@@ -93,14 +99,6 @@ export function previewIntervals(source, view, level) {
   return { matches, intervals };
 }
 
-function checkPin(pin) {
-  const { chunk_ids, expected_version } = pin;
-  assert.deepEqual(pin, { chunk_ids, expected_version });
-  assert.ok(Array.isArray(chunk_ids) && chunk_ids.length === 1);
-  assert.match(chunk_ids[0], /^block:[a-f0-9-]{36}$/u);
-  assert.match(expected_version, /^[\w-]{43}$/u);
-  return chunk_ids[0];
-}
 function checkChunk(chunk, id, pos, text) {
   assert.equal(chunk.chunk_id, id);
   assert.equal(chunk.block_id, id.slice(6));
@@ -230,6 +228,7 @@ async function audit({ positions, expansion, exchange }, evidence, links, body) 
   const args = [reader, positions, links, body, copy, pins];
   const span = await auditLinkedExcerpt(...args);
   const { previews, overviews, turns } = await auditLinkedTurns(...args);
+  const { matches, searchPages } = await auditLinkedMatches(reader, positions, links, body, pins);
   async function verify(item, range, expand) {
     const { page, block, start, end, text } = range;
     const id = checkPin(expand);
@@ -266,6 +265,9 @@ async function audit({ positions, expansion, exchange }, evidence, links, body) 
   const turnChecks = [];
   for (const [i, turn] of turns.entries())
     turnChecks.push(await verify(body.turns[i], turn, turn.expand));
+  const matchChecks = [];
+  for (const [i, match] of matches.entries())
+    matchChecks.push(await verify(body.dialogue_matches[i], match, match.expand));
   return {
     first,
     extra,
@@ -274,12 +276,15 @@ async function audit({ positions, expansion, exchange }, evidence, links, body) 
     ...(previews.length && { turnPreviews: previews.map(hash) }),
     ...(overviews.length && { turnOverviews: overviews.map(hash) }),
     ...(turnChecks.length && { turnChecks }),
+    searchPages,
+    ...(matchChecks.length && { matchChecks }),
   };
 }
 
 async function capture(state, query) {
   const { calls, exchange, mode } = state;
-  const extended = mode === 'dialogue_extended';
+  const search = mode === 'dialogue_search';
+  const extended = mode === 'dialogue_extended' || search;
   const overviews = extended || mode === 'dialogue_overviews';
   calls.length = 0;
   const wire = await exchange('prompts/get', 'answer-from-memory', {
@@ -287,6 +292,7 @@ async function capture(state, query) {
     follow_clues: overviews ? 'dialogue' : mode,
     ...(overviews && { dialogue_overviews: 'true' }),
     ...(extended && { dialogue_bytes: String(readLimit(mode)) }),
+    ...(search && { search_dialogues: 'true' }),
   });
   const { messages } = wire.got.result;
   assert.equal(messages.length, 4);
@@ -302,11 +308,13 @@ async function capture(state, query) {
   const request = calls[1]?.request ?? null;
   const extra = calls[1]?.extra ?? null;
   const initialView = structuredClone(evidence);
-  const planned = overviews
-    ? planLinks(query, initialView, true, true, readLimit(mode))
-    : mode === 'dialogue'
-      ? planLinks(query, initialView, true)
-      : planLinks(query, initialView);
+  const planned = search
+    ? planLinks(query, initialView, true, true, readLimit(mode), true)
+    : overviews
+      ? planLinks(query, initialView, true, true, readLimit(mode))
+      : mode === 'dialogue'
+        ? planLinks(query, initialView, true)
+        : planLinks(query, initialView);
   assert.deepEqual(request, planned ?? null);
   assert.equal(calls.length, request ? 2 : 1);
   const links = request?.read_links;
@@ -315,6 +323,9 @@ async function capture(state, query) {
     const active = extended && !!(links.turn_previews || links.dialogue_overviews);
     assert.equal(Object.hasOwn(links, 'extend_dialogue'), active);
     if (active) assert.equal(links.extend_dialogue, true);
+    const searching = search && active && links.sources.length === initialView.hits.length;
+    assert.equal(Object.hasOwn(links, 'search_dialogues'), searching);
+    if (searching) assert.equal(links.search_dialogues, true);
     assert.equal(links.max_bytes, active ? readLimit(mode) : maxReadBytes);
   }
   const response = extra ? receipt(extra) : null;
@@ -329,7 +340,11 @@ async function capture(state, query) {
   const views = await audit(state, evidence, links, supplement.evidence);
   assert.equal(
     calls.length,
-    1 + Number(!!request) + Number(!!views.check) + (views.turnChecks?.length ?? 0),
+    1 +
+      Number(!!request) +
+      Number(!!views.check) +
+      (views.turnChecks?.length ?? 0) +
+      (views.matchChecks?.length ?? 0),
   );
   return {
     query: sha(query),
@@ -349,6 +364,8 @@ async function capture(state, query) {
     ...(views.turnPreviews && { turnPreviews: views.turnPreviews }),
     ...(views.turnOverviews && { turnOverviews: views.turnOverviews }),
     ...(views.turnChecks && { turnChecks: views.turnChecks }),
+    ...(search && links?.extend_dialogue && { searchPages: views.searchPages ?? [] }),
+    ...(views.matchChecks && { matchChecks: views.matchChecks }),
   };
 }
 

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { canonicalHash } from '../domain/types.js';
+import { canonicalHash, normalizeId, NOTION_ID_PATTERN } from '../domain/types.js';
 import { aliasCue } from '../search/alias-cues.js';
 import { subjectTerms, withoutLabel } from '../search/context-terms.js';
 import { questionTopics } from '../search/mention-rank.js';
@@ -254,6 +254,7 @@ export function planLinkedSupplement(
   allowTurns = false,
   allowOverviews = false,
   dialogueBytes = 3072,
+  searchDialogues = false,
 ) {
   if (!validDialogueBytes(dialogueBytes))
     throw new RangeError('Expected an integer dialogue budget between 3072 and 8192 bytes');
@@ -337,6 +338,13 @@ export function planLinkedSupplement(
     allowOverviews &&
     dialogue &&
     (hasSingleOverview || turnPreviews.length > 0);
+  // The reader can exclude only the pages represented by the selected pins.
+  // Keep the ordinary extension if any primary hit was skipped or ambiguous.
+  const sourcePages =
+    extend && searchDialogues === true
+      ? new Set([...pages].filter((page) => NOTION_ID_PATTERN.test(page)).map(normalizeId))
+      : undefined;
+  const search = sourcePages?.size === parsed.data.hits.length;
   const choice = linkRequest.safeParse({
     read_links: {
       sources,
@@ -344,6 +352,7 @@ export function planLinkedSupplement(
       share_page_metadata: true,
       max_bytes: extend ? dialogueBytes : 3072,
       ...(extend && { extend_dialogue: true }),
+      ...(search && { search_dialogues: true }),
       ...(overviews.length ? { overviews } : {}),
       ...(dialogue && hasSingleOverview ? { dialogue_overviews: true } : {}),
       ...(dialogue && turnPreviews.length ? { turn_previews: turnPreviews } : {}),
@@ -352,7 +361,14 @@ export function planLinkedSupplement(
     },
   });
   if (choice.success)
-    return { request: choice.data, tier: lead.trust_tier, overviewPages, turnPages };
+    return {
+      request: choice.data,
+      tier: lead.trust_tier,
+      overviewPages,
+      turnPages,
+      // Page IDs stay local, outside the hashed selector sent to memory_expand.
+      ...(search && { sourcePages }),
+    };
 }
 
 export function planLinks(
@@ -361,6 +377,14 @@ export function planLinks(
   allowTurns = false,
   allowOverviews = false,
   dialogueBytes = 3072,
+  searchDialogues = false,
 ): LinkRequest | undefined {
-  return planLinkedSupplement(question, result, allowTurns, allowOverviews, dialogueBytes)?.request;
+  return planLinkedSupplement(
+    question,
+    result,
+    allowTurns,
+    allowOverviews,
+    dialogueBytes,
+    searchDialogues,
+  )?.request;
 }

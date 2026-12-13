@@ -14,6 +14,7 @@ import {
   ParagraphUnavailable,
   type ParagraphSelection,
 } from './native-paragraph.js';
+import { otherDialogues } from './other-dialogues.js';
 import { nativeId, pinnedBlocks, skipBlocks } from './pinned-selector.js';
 import { compatibleWindows } from './read-around.js';
 import { complementaryExcerpt, type LinkedExcerpt } from './linked-excerpt.js';
@@ -56,6 +57,12 @@ export const linkOptions = z
       .describe(
         'For max_bytes above 3072, keep the original read and spend extra bytes on complete lines from the supplied single-block dialogue previews. May mix turns with other passages.',
       ),
+    search_dialogues: z
+      .literal(true)
+      .exactOptional()
+      .describe(
+        'With extend_dialogue, look beyond the selected pages for complete dialogue lines about the question. Up to three dialogue_matches have their own expand and original start and end offsets.',
+      ),
     overviews: previewPins.describe(
       'Request at most one additional excerpt using spare bytes. For clipped, selected L1 blocks supply the SHA-256 of the UTF-8 JSON string of the decoded preview, retaining clipping marks but excluding badge and block locator.',
     ),
@@ -68,6 +75,7 @@ export const linkOptions = z
       overviews = [],
       dialogue_overviews,
       extend_dialogue,
+      search_dialogues,
       max_bytes,
       turn_previews: turns = [],
       restore_chunk_ids: restore = [],
@@ -75,6 +83,7 @@ export const linkOptions = z
     }) => {
       const ids = sources.flatMap((s) => s.chunk_ids);
       return (
+        (!search_dialogues || !!extend_dialogue) &&
         (!extend_dialogue ||
           ((max_bytes ?? 3072) > 3072 && (turns.length > 0 || !!dialogue_overviews))) &&
         ids.length <= 48 &&
@@ -206,8 +215,7 @@ export function readLinks(
   // a remote paragraph. Only original note text contributes search terms.
   const used = new Set<string>();
   let limited = false;
-  function probe(from: LinkNode[], follow = false) {
-    const words = linkTerms(question, from, used, follow);
+  function probe(words: string[], markLimit = true) {
     if (!words.length) return;
     const found = store.retrieval.lexicalIds(
       {
@@ -219,15 +227,15 @@ export function readLinks(
       },
       49,
     );
-    if (found.length > 48) limited = true;
+    if (markLimit && found.length > 48) limited = true;
     const extra = found.slice(0, 48).filter((id) => !excluded.has(id) && !nodes.has(id));
     if (extra.length)
       for (const row of store.retrieval.paragraphRows(extra, filter, true)) add(row);
   }
   const rank = linkRanker(question, seeds, nodes.values());
-  probe(seeds);
+  probe(linkTerms(question, seeds, used));
   const candidates = () => [...nodes.values()].filter((n) => !excluded.has(n.id));
-  probe(rank(candidates()).ranked.slice(0, 6), true);
+  probe(linkTerms(question, rank(candidates()).ranked.slice(0, 6), used, true));
   const { ranked, reserved, follow } = rank(candidates());
   const dates = new Map(selections.flatMap((s) => s.occurrences));
   const pin = expansionFor(
@@ -240,16 +248,22 @@ export function readLinks(
   type Shared = Pick<Mention, 'text' | 'expand'> & { same_page_as: number };
   const passages: (Mention | Shared)[] = [];
   const origins = new Map<string, number>();
-  const result = (excerpt?: LinkedExcerpt, turns?: TurnWindow[], replace = false) => ({
+  const result = (
+    excerpt?: LinkedExcerpt,
+    turns?: TurnWindow[],
+    replace = false,
+    dialogue_matches?: LinkedExcerpt[],
+  ) => ({
     content: [
       {
         type: 'text' as const,
         text: JSON.stringify({
           selection,
-          limited: excerpt || turns ? true : limited,
+          limited: excerpt || turns || dialogue_matches ? true : limited,
           passages: replace ? [] : passages,
           excerpt,
           turns,
+          dialogue_matches,
         }),
       },
     ],
@@ -400,6 +414,7 @@ export function readLinks(
     );
     turns = [...prior, ...extra];
   }
+  const original = turns;
   if (args.extend_dialogue) {
     // Earlier passages and the excerpt have already been removed from
     // eligible. Reuse only the original, validated single-block selections.
@@ -411,5 +426,40 @@ export function readLinks(
       turns,
     );
   }
-  return result(excerpt, turns.length ? turns : undefined, replace);
+  let matches: LinkedExcerpt[] | undefined;
+  if (
+    args.search_dialogues &&
+    Buffer.byteLength(
+      JSON.stringify(result(excerpt, original.length ? original : undefined, replace)),
+    ) +
+      minimum <=
+      requested
+  ) {
+    // No preview pin authorizes another page. As for a linked passage, the
+    // candidate needs a checked original, its own metadata and a fresh pin.
+    const unavailable = new Set(selections.flatMap((s) => s.rows.map((r) => r.page_id)));
+    if (!replace) for (const row of returned) unavailable.add(row.page_id);
+    const extra = otherDialogues(
+      question,
+      [...brief, ...overviews],
+      original,
+      turns,
+      (words) => {
+        probe(words, false);
+        return candidates().flatMap(({ id, page }) =>
+          unavailable.has(page) ? [] : [rows.get(id)!.row],
+        );
+      },
+      (row) => {
+        const expand = pin(row);
+        return { ...metadata(row), expand };
+      },
+      (windows, items) =>
+        Buffer.byteLength(
+          JSON.stringify(result(excerpt, windows.length ? windows : undefined, replace, items)),
+        ) <= requested,
+    );
+    if (extra) ({ turns, matches } = extra);
+  }
+  return result(excerpt, turns.length ? turns : undefined, replace, matches);
 }

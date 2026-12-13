@@ -25,7 +25,7 @@ export function conversation(text: string) {
 
 // Keep both units. Preview ranges use UTF-16 but verified quotes use code points.
 // A trailing LF is a terminator. Never cross an unlabeled continuation line.
-function dialogueLines(text: string, allowSpacing = false) {
+export function dialogueLines(text: string, allowSpacing = false) {
   const parts = [];
   const names = new Set<string>();
   let start = 0,

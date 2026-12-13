@@ -9,7 +9,7 @@ import { named, prefix, turnLabel } from './speaker-label.js';
 
 // For ranking only. A shared stem is never sufficient to match a citation,
 // a person's name, or an identifier. Leave digits and mixed scripts alone.
-function stem(term: string) {
+export function stem(term: string) {
   if (!/^[a-z]{4,}$/u.test(term)) return term;
   let base = term
     .replace(/ies$/u, 'y')

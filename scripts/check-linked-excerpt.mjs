@@ -6,6 +6,15 @@ import { untrustedEnvelope } from '../dist/security/memory-trust.js';
 import { visibleText } from '../dist/service/auto-read.js';
 import { citation } from '../dist/service/evidence.js';
 
+export function checkPin(pin) {
+  const { chunk_ids, expected_version } = pin;
+  assert.deepEqual(pin, { chunk_ids, expected_version });
+  assert.ok(Array.isArray(chunk_ids) && chunk_ids.length === 1);
+  assert.match(chunk_ids[0], /^block:[a-f0-9-]{36}$/u);
+  assert.match(expected_version, /^[\w-]{43}$/u);
+  return chunk_ids[0];
+}
+
 function requestedPreviews(links, copy, level) {
   const requested = new Map();
   const items = level === 'l1' ? links.overviews : links.turn_previews;
@@ -57,7 +66,8 @@ export function checkLinkedQuote(opened, pos, expand, { start, end }) {
   assert.deepEqual(opened.quote_check, { status: 'found', url, start, end });
 }
 
-async function auditSpan(reader, pos, expand, item, turn) {
+async function auditSpan(reader, pos, expand, item, kind) {
+  const turn = kind === 'turn';
   const { start, end } = item;
   const points = [...pos.text];
   assert.ok(
@@ -67,10 +77,10 @@ async function auditSpan(reader, pos, expand, item, turn) {
       start < end &&
       end <= points.length &&
       points.length <= 8192 &&
-      end - start < points.length,
+      (kind === 'match' || end - start < points.length),
     'Invalid excerpt bounds',
   );
-  if (turn) {
+  if (kind !== 'excerpt') {
     assert.ok(!start || points[start - 1] === '\n', 'Incomplete first turn line');
     assert.ok(end === points.length || points[end] === '\n', 'Incomplete last turn line');
   }
@@ -80,6 +90,7 @@ async function auditSpan(reader, pos, expand, item, turn) {
   const trust_tier = turn ? chunk.content_trust_tier : item.trust_tier;
   const text = visibleText({ excerpt: item.text, detail_level: 'l2', trust_tier });
   assert.ok(text?.trim());
+  if (kind === 'match') assert.ok(text.length <= 3072, 'Dialogue match exceeds UTF-16 limit');
   assert.equal(text, points.slice(start, end).join(''), 'Excerpt text or offsets changed');
   const envelope = untrustedEnvelope(text, chunk.url);
   assert.deepEqual(envelope.warnings, []);
@@ -133,7 +144,7 @@ export async function auditLinkedExcerpt(reader, positions, links, body, copy, p
   assert.deepEqual(item.expand, single, 'Excerpt pin changed');
   const pos = positions.get(id.slice(6));
   assert.equal(pos.page_id, item.page_id);
-  return auditSpan(reader, pos, single, item, false);
+  return auditSpan(reader, pos, single, item, 'excerpt');
 }
 
 export async function auditLinkedTurns(reader, positions, links, body, copy, pins) {
@@ -179,9 +190,49 @@ export async function auditLinkedTurns(reader, positions, links, body, copy, pin
       assert.ok(expand && !seen.has(id), 'Unrequested or duplicate turn');
       seen.add(id);
       const pos = positions.get(id.slice(6));
-      const span = await auditSpan(reader, pos, expand, item, true);
+      const span = await auditSpan(reader, pos, expand, item, 'turn');
       turns.push({ ...span, expand });
     }
   }
   return { previews, overviews, turns };
+}
+
+// A search result supplies its own single-block pin. Reopen it independently
+// after all ordinary passages, excerpts and preview-bound turns, in wire order.
+export async function auditLinkedMatches(reader, positions, links, body, pins) {
+  const matches = [];
+  if (!Object.hasOwn(links, 'search_dialogues')) {
+    assert.equal(body?.dialogue_matches, undefined);
+    return { matches };
+  }
+  assert.equal(links.search_dialogues, true);
+  assert.ok(extendedDialogue(links), 'Search requires an extended read');
+  const selected = links.sources.flatMap((s) => s.chunk_ids);
+  const pageOf = (id) => positions.get(id.slice(6)).session;
+  const pages = new Set(selected.map(pageOf));
+  const searchPages = [...pages];
+  if (body?.dialogue_matches === undefined) return { searchPages, matches };
+  const items = body.dialogue_matches;
+  assert.ok(Array.isArray(items) && items.length && items.length <= 3);
+  assert.equal(body.limited, true);
+  const blocked = new Set([...selected, ...pins.map(checkPin), ...(links.skip_chunk_ids ?? [])]);
+  for (const id of [
+    ...body.passages.map((p) => checkPin(p.expand)),
+    ...(body.excerpt ? [checkPin(body.excerpt.expand)] : []),
+    ...(body.turns ?? []).map((t) => t.chunk_id),
+  ]) {
+    blocked.add(id);
+    pages.add(pageOf(id));
+  }
+  for (const item of items) {
+    const id = checkPin(item.expand);
+    assert.ok(!blocked.has(id), 'Dialogue match repeats a displayed or excluded block');
+    const pos = positions.get(id.slice(6));
+    assert.equal(pos.page_id, item.page_id);
+    assert.ok(!pages.has(pos.session), 'Dialogue match repeats a selected or returned page');
+    pages.add(pos.session);
+    const span = await auditSpan(reader, pos, item.expand, item, 'match');
+    matches.push({ ...span, expand: item.expand });
+  }
+  return { searchPages, matches };
 }

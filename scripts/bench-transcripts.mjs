@@ -100,20 +100,26 @@ export function packTranscript(conversation) {
   return { pages, layout, index, original: hash(original) };
 }
 
-// Bind each partial turn view to the input again on the scoring side. Store
-// only coordinates and hashes, even for spans crossing several dialogue turns.
-function turnSources(pages, observed) {
-  return observed.extra
-    .filter((p) => p.partial)
-    .slice(observed.check ? 1 : 0) // A preceding L1 excerpt need not span complete lines.
-    .map(({ page, block, intervals }) => {
-      const [[start, end]] = intervals;
-      const points = [...pages[page][block]];
-      assert.ok(!start || points[start - 1] === '\n');
-      assert.ok(end === points.length || points[end] === '\n');
-      const digest = sha(points.slice(start, end).join(''));
-      return { page, block, start, end, digest };
-    });
+// Independently bind each line window to its source on the scoring side.
+// A search window may cover a complete block, but still needs a quote receipt.
+function lineSources(pages, observed) {
+  const windows = observed.extra.filter((p) => p.partial).slice(observed.check ? 1 : 0); // A preceding L1 excerpt need not span complete lines.
+  const n = observed.turnChecks?.length ?? 0;
+  assert.equal(windows.length, n + (observed.matchChecks?.length ?? 0));
+  const sources = windows.map(({ page, block, intervals, visible }, i) => {
+    const [[start, end]] = intervals;
+    const points = [...pages[page][block]];
+    assert.ok(!start || points[start - 1] === '\n');
+    assert.ok(end === points.length || points[end] === '\n');
+    const text = points.slice(start, end).join('');
+    const digest = sha(text);
+    assert.equal(digest, visible);
+    return { page, block, start, end, digest, ...(i >= n && { units: text.length }) };
+  });
+  return {
+    ...(observed.turnChecks && { turnSources: sources.slice(0, n) }),
+    ...(observed.matchChecks && { matchSources: sources.slice(n) }),
+  };
 }
 
 export async function evaluateTranscripts(worlds, observe = observeTranscripts, mode = 'linked') {
@@ -173,7 +179,7 @@ export async function evaluateTranscripts(worlds, observe = observeTranscripts, 
       return {
         ...label,
         observed: run,
-        ...(run.turnChecks && { turnSources: turnSources(pages, run) }),
+        ...lineSources(pages, run),
         first: coverage(run.first, label.targets),
         linked: coverage([...run.first, ...run.extra], label.targets),
       };
@@ -283,6 +289,7 @@ if (import.meta.main) {
       ['--dialogue', 'dialogue'],
       ['--dialogue-overviews', 'dialogue_overviews'],
       ['--dialogue-extended', 'dialogue_extended'],
+      ['--dialogue-search', 'dialogue_search'],
     ]).get(first);
   if (
     !first ||
@@ -293,7 +300,7 @@ if (import.meta.main) {
     (!check && !compare && !dialogue && first.startsWith('--'))
   )
     throw new Error(
-      'Expected [--dialogue | --dialogue-overviews | --dialogue-extended] locomo10.json LICENSE.txt (CC BY-NC 4.0), --check run.json or --compare before.json after.json',
+      'Expected [--dialogue | --dialogue-overviews | --dialogue-extended | --dialogue-search] locomo10.json LICENSE.txt (CC BY-NC 4.0), --check run.json or --compare before.json after.json',
     );
   try {
     const report =

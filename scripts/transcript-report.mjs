@@ -65,9 +65,9 @@ function validateLayout(layout) {
   });
 }
 
-function views(layout, parts) {
+function views(layout, parts, matchCount = 0) {
   const seen = new Map();
-  for (const p of parts) {
+  for (const [i, p] of parts.entries()) {
     count(p.page);
     count(p.block);
     const block = layout[p.page][p.block];
@@ -97,8 +97,8 @@ function views(layout, parts) {
       assert.equal(p.matches, 1);
       assert.equal(p.intervals.length, 1);
       assert.equal(shown, p.points);
-      if (p.partial) assert.ok(shown < block.points);
-      else {
+      if (!p.partial || shown === block.points) {
+        if (p.partial) assert.ok(i >= parts.length - matchCount);
         assert.equal(shown, block.points);
         assert.equal(p.visible, block.digest);
       }
@@ -113,11 +113,24 @@ function size(receipt, cap = Number.MAX_SAFE_INTEGER) {
   assert.ok(receipt.bytes <= cap);
   return receipt.bytes;
 }
-function checkTurnSource(layout, source, part, check) {
+function checkTurnSource(layout, source, part, check, match = false) {
   const { page, block, visible: digest } = part;
   const { start, end } = check;
-  assert.deepEqual(source, { page, block, start, end, digest });
-  const { turns, points } = layout[page][block];
+  const { turns, points, bytes } = layout[page][block];
+  if (match) {
+    count(source.units, part.points);
+    assert.ok(source.units <= Math.min(3072, part.points * 2));
+    // Each extra UTF-16 unit represents a four-byte code point.
+    assert.ok(points + 3 * (source.units - part.points) <= bytes);
+  }
+  assert.deepEqual(source, {
+    page,
+    block,
+    start,
+    end,
+    digest,
+    ...(match && { units: source.units }),
+  });
   const boundary = (n) => turns.some((t) => t.end === n || t.breaks?.includes(n));
   assert.ok(start === 0 || boundary(start - 1));
   assert.ok(end === points || boundary(end));
@@ -125,7 +138,8 @@ function checkTurnSource(layout, source, part, check) {
   if (exact) assert.equal(digest, exact.digest);
 }
 
-function validateObservation(layout, obs, seq, turnSources, mode) {
+function validateObservation(layout, row, seq, mode) {
+  const { observed: obs, turnSources, matchSources } = row;
   const { request, response, status, prompt, first, extra, check, overviews } = obs;
   digest(obs.query);
   assert.ok(['read', 'ineligible_paragraph', 'no_eligible_lead'].includes(status));
@@ -142,7 +156,7 @@ function validateObservation(layout, obs, seq, turnSources, mode) {
     assert.deepEqual([obs.selection, obs.limited, extra], [null, null, []]);
   }
   const initial = views(layout, first);
-  views(layout, extra);
+  views(layout, extra, obs.matchChecks?.length ?? 0);
   assert.ok(first.every((p) => !p.partial));
   assert.ok(extra.every((p) => p.level === 'l2'));
   assert.ok(
@@ -175,8 +189,8 @@ function validateObservation(layout, obs, seq, turnSources, mode) {
       previews.set(pin, opened[0]);
     }
   }
-  // Whole passages are reopened first, then an optional L1 excerpt,
-  // then dialogue windows. Only the latter have line-boundary receipts.
+  // Full passages, an optional L1 excerpt, preview turns, then search
+  // matches. Quote RPCs follow this same order, skipping full passages.
   const checks = [];
   if (check !== null) {
     assert.ok(overviews && check);
@@ -190,11 +204,32 @@ function validateObservation(layout, obs, seq, turnSources, mode) {
     assert.ok(Array.isArray(turnSources) && turnSources.length === turns.length);
     checks.push(...turns);
   } else assert.equal(turnSources, undefined);
-  const whole = extra.length - checks.length;
-  assert.ok(whole >= 0 && extra.slice(0, whole).every((p) => !p.partial));
   // The larger ceiling is available only when the planner can send a
   // displayed, independently reopenable L0 or L1 dialogue selector.
-  const extended = mode === 'dialogue_extended' && previews.size > 0;
+  const extended = readLimit(mode) > 3072 && previews.size > 0;
+  const search = mode === 'dialogue_search' && extended;
+  assert.equal(Object.hasOwn(obs, 'searchPages'), search);
+  if (search) {
+    // An empty list denotes an extended read where some initial page could
+    // not be selected. An actual search requires all initial pages.
+    const pages = obs.searchPages;
+    assert.ok(Array.isArray(pages) && pages.length <= 10);
+    if (pages.length) {
+      assert.equal(pages[0], first[0].page);
+      assert.equal(pages.length, new Set(pages).size);
+      assert.deepEqual(new Set(pages), new Set(first.map((p) => p.page)));
+    }
+  }
+  const matchBase = checks.length;
+  if (Object.hasOwn(obs, 'matchChecks')) {
+    const matches = obs.matchChecks;
+    assert.ok(search && obs.searchPages.length);
+    assert.ok(Array.isArray(matches) && matches.length && matches.length <= 3);
+    assert.ok(Array.isArray(matchSources) && matchSources.length === matches.length);
+    checks.push(...matches);
+  } else assert.equal(Object.hasOwn(row, 'matchSources'), false);
+  const whole = extra.length - checks.length;
+  assert.ok(whole >= 0 && extra.slice(0, whole).every((p) => !p.partial));
   if (obs.turnChecks && (check || whole))
     assert.ok(
       obs.turnOverviews || extended,
@@ -202,7 +237,7 @@ function validateObservation(layout, obs, seq, turnSources, mode) {
     );
   // The same single-block selector must reopen the identical source, even
   // when its final use was a restoration or an excerpt rather than a turn.
-  if (obs.turnOverviews || obs.turnChecks) {
+  if (obs.turnOverviews || obs.turnChecks || search) {
     for (const [i, part] of extra.entries()) {
       const opened = obs.reopened.at(i - extra.length);
       assert.equal(opened[0], part.pin);
@@ -223,6 +258,14 @@ function validateObservation(layout, obs, seq, turnSources, mode) {
       [part.page, part.block, part.visible, part.pin],
     );
     assert.deepEqual(part.intervals, [[verified.start, verified.end]]);
+    if (i >= matchBase) {
+      assert.ok(!origin && !obs.searchPages.includes(part.page));
+      assert.ok(!extra.slice(0, whole + i).some((p) => p.page === part.page));
+      assert.ok(!first.some((p) => p.pin === part.pin));
+      assert.equal(obs.reopened.filter(([pin]) => pin === part.pin).length, 1);
+      checkTurnSource(layout, matchSources[i - matchBase], part, verified, true);
+      continue;
+    }
     assert.equal(origin.pin, part.pin);
     if (i < turnBase) assert.equal(origin.level, 'l1');
     else {
@@ -245,8 +288,9 @@ function validateObservation(layout, obs, seq, turnSources, mode) {
 }
 
 export function readLimit(mode) {
-  assert.ok(['linked', 'dialogue', 'dialogue_overviews', 'dialogue_extended'].includes(mode));
-  return mode === 'dialogue_extended' ? 8192 : 3072;
+  if (mode === 'dialogue_extended' || mode === 'dialogue_search') return 8192;
+  assert.ok(['linked', 'dialogue', 'dialogue_overviews'].includes(mode));
+  return 3072;
 }
 
 // Original linked runs omit the mode. Small in-memory fixtures predating
@@ -256,11 +300,7 @@ export function transcriptMode(run) {
   const mode = explicit ? run.mode : 'linked';
   const limit = readLimit(mode);
   assert.ok(!explicit || mode !== 'linked');
-  if (
-    mode === 'dialogue_extended' ||
-    Object.hasOwn(run, 'protocol') ||
-    Object.hasOwn(run, 'maxReadBytes')
-  )
+  if (limit > 3072 || Object.hasOwn(run, 'protocol') || Object.hasOwn(run, 'maxReadBytes'))
     assert.equal(run.maxReadBytes, limit, 'Read budget does not match transcript mode');
   return mode;
 }
@@ -305,8 +345,12 @@ function samples(run) {
       }
       assert.equal(new Set(targets.map((t) => [t.page, t.turn].join('/'))).size, targets.length);
       assert.equal(r.stratum, stratum(g.layout, targets));
-      const costs = validateObservation(g.layout, observed, seq, r.turnSources, mode);
-      seq += 1 + Number(!!observed.check) + (observed.turnChecks?.length ?? 0);
+      const costs = validateObservation(g.layout, r, seq, mode);
+      seq +=
+        1 +
+        Number(!!observed.check) +
+        (observed.turnChecks?.length ?? 0) +
+        (observed.matchChecks?.length ?? 0);
       assert.deepEqual(r.first, coverage(observed.first, targets));
       assert.deepEqual(r.linked, coverage([...observed.first, ...observed.extra], targets));
       const lengths = targets.map((t) => long(g.layout, t));
@@ -376,6 +420,10 @@ function totals(rows) {
       withTurns: sum((r) => !!r.observed.turnChecks),
       turnChecks: sum((r) => r.observed.turnChecks?.length ?? 0),
     }),
+    ...(rows.some((r) => r.observed.searchPages) && {
+      withMatches: sum((r) => !!r.observed.matchChecks),
+      matchChecks: sum((r) => r.observed.matchChecks?.length ?? 0),
+    }),
     unaligned: sum((r) => r.observed.first.filter((p) => !p.matches).length),
     ambiguous: sum((r) => r.observed.first.filter((p) => p.matches > 1).length),
   };
@@ -443,8 +491,12 @@ export function compareTranscripts(before, after) {
         assert.equal(readLimit(transcriptMode(before)), readLimit(transcriptMode(after)));
       assert.deepEqual(x.turnPreviews, y.turnPreviews);
       assert.deepEqual(x.turnOverviews, y.turnOverviews);
+      assert.deepEqual(x.searchPages ?? [], y.searchPages ?? []);
     }
-    if (!response) assert.deepEqual(x.extra, y.extra);
+    if (!response) {
+      assert.deepEqual(x.extra, y.extra);
+      assert.deepEqual(a.matchSources, b.matchSources);
+    }
     if (initial || request || response || wholeChanged)
       changedRows.push({
         key,
