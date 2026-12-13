@@ -21,6 +21,7 @@
     "prenotion:bootstrap": "npm run build",
     "notion:bootstrap": "node scripts/bootstrap-fresh-notion.ts",
     "bench:evidence": "node scripts/bench-evidence.mjs",
+    "bench:overviews": "node scripts/bench-overviews.mjs",
     "bench:pins": "node scripts/bench-pins.mjs",
     "bench:auto": "node scripts/bench-auto.mjs",
     "bench:clues": "node scripts/bench-clues.mjs",

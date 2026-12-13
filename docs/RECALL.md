@@ -25,6 +25,28 @@ To compare an older revision, copy the same `scripts/bench-recall.mjs` into a se
 
 Use the synthetic tests in `test/focused-excerpt.test.mjs`, `test/superseded-recall.test.mjs` and `test/recall-quality.test.mjs` to check passage visibility, trust labels, byte budgets, replacement timing, page diversity and isolation of evaluation labels.
 
+## Check the actual words in long overviews
+
+After building the project, run the offline bilingual benchmark. Both synthetic sets are checked into `scripts/overview-cases/` and are known regression material. Each set has 32 questions in eight separate notebooks. In `shared`, both single-fact questions in a notebook need the same long paragraph. In `paired`, they need different pages. Each notebook also has one question combining two pages and one asking about a short correction.
+
+```sh
+npm run --silent bench:overviews > overviews.json
+node -p 'require("./overviews.json").reports.map(r => [r.suite, r.overall])'
+```
+
+The engine receives only the text and the question. The runner uses grouped, read-only recall with source times, clue following and an 8,192-byte evidence limit. It plans at most one linked read from that response, capped at 3,072 bytes. A skipped read earns no additional evidence. Reopening the versioned selectors checks provenance and contributes no text to either score.
+
+For `first` and `linked` (first plus its own supplement), each field counts **questions** where every target meets the requirement. A two-page question needs both targets. Use the per-question `targets` array to locate partial successes.
+
+| Field        | Requirement                                                               |
+| ------------ | ------------------------------------------------------------------------- |
+| `pageShown`  | Some material from the specified page is visible.                         |
+| `blockShown` | The reader sees part of the specified block.                              |
+| `quoteShown` | The exact answer phrase occurs in one continuous excerpt from that block. |
+| `full`       | The complete original paragraph is visible.                               |
+
+A change in excerpt position can improve `quoteShown` while the other three totals stay fixed. Inspect gains and losses by ID, language and question kind. Compare the four fixture digests, runner, settings and runtime before comparing builds. These counts measure visible evidence. Answer correctness and the adequacy of a reader's citations require separate assessment.
+
 ## Measure visible evidence within 8 KiB
 
 A page-level hit can hide the answer hundreds of lines below the displayed excerpt. The passage runners check the bytes an agent actually receives. These are local retrieval diagnostics on public data. They do not run a reader, grade generated answers or test abstention.
