@@ -10,7 +10,12 @@ import type { ReadingPlan } from '../search/compound-evidence.js';
 import { untrustedEnvelope } from '../security/memory-trust.js';
 import type { DisclosureRow, DisclosureStore } from '../storage/disclosure-store.js';
 import { recallQuery } from '../storage/recall-query.js';
-import { createFocusLocator, excerptAt, retrievalExcerptLength } from '../storage/segmenter.js';
+import {
+  createFocusLocator,
+  excerptAt,
+  excerptBounds,
+  retrievalExcerptLength,
+} from '../storage/segmenter.js';
 import type { ConsumeAlerts, TriggeredAlert } from './prospective-memory.js';
 import { renderMemoryMarkdown } from '../notion/markdown-codec.js';
 import { expansionFor, type EvidenceFilter, type SourcePins } from './evidence.js';
@@ -35,6 +40,24 @@ function shorten(text: string, max: number) {
   return cut + '…';
 }
 
+type LinePreview = { text: string; start: number; end: number; raw: string };
+
+// The visible interval excludes clipping marks. Each nested cut can keep
+// the outer mark or add a new one. Literal ellipses stay in the interval.
+function narrowPreview(
+  span: LinePreview,
+  view: string,
+  offset: number,
+  width: number,
+  raw: string,
+) {
+  const cut = excerptBounds(view, offset, width);
+  const origin = span.start - Number(span.start > 0);
+  span.start = Math.max(span.start, origin + cut.start);
+  span.end = Math.min(span.end, origin + cut.end);
+  span.raw = raw;
+}
+
 // Focus only selected lexical passages. Keep the cached summaries for page titles,
 // graph-only associations and short text. Display still quotes and budgets the result.
 function focusSummaries(
@@ -43,12 +66,12 @@ function focusSummaries(
   row: DisclosureRow,
   locate: ReturnType<typeof createFocusLocator>,
   level: DetailLevel,
+  grouping?: Grouping,
 ) {
   if (!hit.block_id || hit.excerpt.length <= 24) return;
-  const text =
-    hit.excerpt.length >= retrievalExcerptLength
-      ? (store.passage(hit.chunk_id) ?? hit.excerpt)
-      : hit.excerpt;
+  const original =
+    hit.excerpt.length >= retrievalExcerptLength ? store.passage(hit.chunk_id) : hit.excerpt;
+  const text = original ?? hit.excerpt;
   const wide = Buffer.byteLength(text) > text.length * 1.6;
   const brief = wide ? 24 : 88,
     overview = wide ? 158 : 620;
@@ -68,11 +91,26 @@ function focusSummaries(
   if (level === 'l1') return;
   const anchor = locate(body, brief);
   if (anchor >= 0 && (anchor > brief / 4 || body.startsWith('…'))) {
-    row.l0_abstract =
-      row.badge +
-      excerptAt(body, anchor, brief)
-        .replace(/[\r\n\t]/g, ' ')
-        .trim();
+    const fragment = excerptAt(body, anchor, brief).replace(/[\r\n\t]/g, ' ');
+    row.l0_abstract = row.badge + fragment.trim();
+    // Flattening preserves offsets, trimming does not. Only retain bounded
+    // originals already read for a focused, multiline native paragraph.
+    if (
+      grouping?.focused &&
+      original &&
+      text.length > overview &&
+      text.length <= 8192 &&
+      text.includes('\n') &&
+      !/[\r\0\p{Surrogate}]/u.test(text) &&
+      fragment === fragment.trim() &&
+      row.badge === '[text] ' &&
+      !row.external_media &&
+      eligibleParagraph(hit)
+    ) {
+      const span = { text, ...excerptBounds(text, offset, overview), raw: row.l0_abstract };
+      narrowPreview(span, body, anchor, brief, row.l0_abstract);
+      (grouping.lines ??= new Map()).set(hit.chunk_id, span);
+    }
     // Remember the exact generated view only for a single cut of a whole
     // paragraph. Never infer which ellipses were added from stored text.
     if (
@@ -92,14 +130,16 @@ function focusedHeader(
   hit: SearchHit,
   row: DisclosureRow,
   locate: ReturnType<typeof createFocusLocator>,
+  span?: LinePreview,
 ) {
   if (!row.l0_abstract.startsWith(row.badge)) return;
   const preview = row.l0_abstract.slice(row.badge.length);
   const wide = Buffer.byteLength(preview) > preview.length * 1.6;
   if (hit.excerpt.length <= (wide ? 24 : 88) || preview.length >= hit.excerpt.length) return;
   const width = wide ? 12 : 32;
-  const at = locate(preview, width);
-  row.l0_abstract = row.badge + excerptAt(preview, Math.max(0, at), width);
+  const at = Math.max(0, locate(preview, width));
+  row.l0_abstract = row.badge + excerptAt(preview, at, width);
+  if (span) narrowPreview(span, preview, at, width, row.l0_abstract);
 }
 
 /** Only native text may supplement a primary hit. Quote each source separately,
@@ -344,6 +384,7 @@ function prioritizePersonalEvidence(
 export type Grouping = {
   editions: Map<string, string>;
   focused: Map<string, string> | undefined;
+  lines?: Map<string, LinePreview>;
 };
 
 /** Used inside the final ranking snapshot. A prospective one-shot is consumed only
@@ -388,7 +429,7 @@ export function packRecall(
     for (const hit of ranked.hits) {
       const row = rows.get(hit.chunk_id);
       if (!row || !hit.retrieval?.lexical_rank) continue;
-      const preview = focusSummaries(store, hit, row, locate, level);
+      const preview = focusSummaries(store, hit, row, locate, level, grouping);
       if (preview) grouping?.focused?.set(hit.chunk_id, preview);
     }
   }
@@ -446,7 +487,7 @@ export function packRecall(
         h.retrieval?.lexical_rank &&
         nativeParagraph(h)
       )
-        focusedHeader(h, row, locate);
+        focusedHeader(h, row, locate, grouping?.lines?.get(h.chunk_id));
       return display(
         h,
         detail,

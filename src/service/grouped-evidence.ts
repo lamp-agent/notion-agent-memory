@@ -35,7 +35,13 @@ function member(part: CompactPassage): GroupMember {
   };
 }
 
-function completedPreview(page: CompactHit, hit: MemoryHit, raw: string) {
+function quote(hit: MemoryHit, raw: string) {
+  const checked = untrustedEnvelope(raw, hit.url);
+  if (!checked.warnings.length)
+    return hit.memory.trust_tier === 'external_untrusted' ? checked.text : raw;
+}
+
+function matchesPreview(page: CompactHit, hit: MemoryHit, raw: string) {
   if (
     !eligibleParagraph(hit) ||
     hit.page_match ||
@@ -43,12 +49,27 @@ function completedPreview(page: CompactHit, hit: MemoryHit, raw: string) {
     hit.memory.trust_tier !== page.trust_tier
   )
     return;
-  const external = page.trust_tier === 'external_untrusted';
-  const preview = untrustedEnvelope(raw, hit.url);
   // A date or participant header may have clipped the preview again.
-  if (preview.warnings.length || page.excerpt !== (external ? preview.text : raw)) return;
-  const full = untrustedEnvelope(hit.excerpt, hit.url);
-  if (!full.warnings.length) return external ? full.text : hit.excerpt;
+  return page.excerpt === quote(hit, raw);
+}
+
+// Complete the lines already in view. Never cross into a neighboring
+// record when an existing edge is itself a newline.
+function* extendedLines(text: string, start: number, end: number) {
+  const left = !start || text[start] === '\n' ? start : text.lastIndexOf('\n', start - 1) + 1;
+  const next = text.indexOf('\n', end);
+  const right = text[end - 1] === '\n' ? end : next < 0 ? text.length : next;
+  const render = (a: number, b: number) =>
+    '[text] ' + (a ? '…' : '') + text.slice(a, b) + (b < text.length ? '…' : '');
+  const before = text.slice(left, start).trim();
+  const after = text.slice(end, right).trim();
+  if (before || after) yield render(left, right);
+  // Spending the last bytes on half of one long line may prevent a
+  // shorter record on another page from fitting.
+  if (before && after && text.slice(start, end).includes('\n')) {
+    yield render(start, right);
+    yield render(left, end);
+  }
 }
 
 // Membership, order, filters and the page edition all participate in the
@@ -59,7 +80,7 @@ export function groupEvidence(
   store: Pick<SqliteStore, 'disclosure' | 'retrieval'>,
   search: RetrievalInput,
   input: RecallInput<SourcePins>,
-  { editions, focused }: Grouping,
+  { editions, focused, lines }: Grouping,
 ) {
   const budget = input.max_tokens ?? 2000;
   let payload = output.tokens_used - String(output.tokens_used).length;
@@ -125,22 +146,42 @@ export function groupEvidence(
   const finish = () => {
     // Spend only the final remainder. A completed preview must neither seed
     // another lookup nor displace a reply, clue, date or versioned selector.
-    if (focused?.size) {
+    // Complete short paragraphs first. Only then grow the remaining
+    // multiline previews, keeping their L0 badges and selectors.
+    for (const previews of [focused, lines]) {
+      if (!previews?.size) continue;
       for (const page of output.hits) {
         if (page.detail_level !== 'l0' || page.matched_via || page.warnings?.length) continue;
         const id = 'chunk_ids' in page.expand && page.expand.chunk_ids[0];
         if (!id) continue;
-        const raw = focused.get(id);
+        const preview = previews.get(id);
         const hit = originals.get(id);
-        if (!hit || !raw) continue;
-        const excerpt = completedPreview(page, hit, raw);
-        if (!excerpt) continue;
-        const delta = bytes(excerpt) - bytes(page.excerpt);
-        if (wireSize(payload + delta) > budget) continue;
-        if (store.disclosure.full(hit, 1800, renderMemoryMarkdown) !== hit.excerpt) continue;
-        page.excerpt = excerpt;
-        page.detail_level = 'l2';
-        payload += delta;
+        if (!hit || !preview) continue;
+        const whole = typeof preview === 'string';
+        if (!matchesPreview(page, hit, whole ? preview : preview.raw)) continue;
+        const text = whole ? hit.excerpt : preview.text;
+        if (
+          !whole &&
+          (hit.matched_via !== 'retrieval' ||
+            hit.retrieval?.mode !== 'lexical' ||
+            hit.retrieval.rerank_score !== null)
+        )
+          continue;
+        const limit = whole ? 1800 : Buffer.byteLength(text);
+        const offers = whole ? [text] : extendedLines(text, preview.start, preview.end);
+        for (const raw of offers) {
+          const excerpt = quote(hit, raw);
+          if (!excerpt) continue;
+          const delta = bytes(excerpt) - bytes(page.excerpt);
+          if (wireSize(payload + delta) > budget) continue;
+          // Check the entire record for warnings only once an extension fits.
+          if (!whole && !quote(hit, text)) break;
+          if (store.disclosure.full(hit, limit, renderMemoryMarkdown) !== text) break;
+          page.excerpt = excerpt;
+          if (whole) page.detail_level = 'l2';
+          payload += delta;
+          break;
+        }
       }
     }
     output.tokens_used = wireSize(payload);
