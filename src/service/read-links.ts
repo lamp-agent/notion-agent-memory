@@ -50,6 +50,12 @@ export const linkOptions = z
       .describe(
         'Also allow complete lines from the single-block L1 pins in overviews. Windows may share the result with other passages and the excerpt, always from distinct blocks.',
       ),
+    extend_dialogue: z
+      .literal(true)
+      .exactOptional()
+      .describe(
+        'For max_bytes above 3072, keep the original read and spend extra bytes on complete lines from the supplied single-block dialogue previews. May mix turns with other passages.',
+      ),
     overviews: previewPins.describe(
       'Request at most one additional excerpt using spare bytes. For clipped, selected L1 blocks supply the SHA-256 of the UTF-8 JSON string of the decoded preview, retaining clipping marks but excluding badge and block locator.',
     ),
@@ -61,12 +67,16 @@ export const linkOptions = z
       sources,
       overviews = [],
       dialogue_overviews,
+      extend_dialogue,
+      max_bytes,
       turn_previews: turns = [],
       restore_chunk_ids: restore = [],
       skip_chunk_ids: skip = [],
     }) => {
       const ids = sources.flatMap((s) => s.chunk_ids);
       return (
+        (!extend_dialogue ||
+          ((max_bytes ?? 3072) > 3072 && (turns.length > 0 || !!dialogue_overviews))) &&
         ids.length <= 48 &&
         ids.every((id) => nativeId.safeParse(id).success) &&
         new Set(ids).size === ids.length &&
@@ -113,8 +123,12 @@ export function readLinks(
     question,
     restore_chunk_ids: restore = [],
     skip_chunk_ids: skip = [],
-    max_bytes = 3072,
+    max_bytes: requested = 3072,
   } = args;
+  // A larger unconstrained pack can replace a short answer with a longer
+  // indirect lead. Finish exactly the smaller read in this same snapshot.
+  // The request hash is always for the actual caller's arguments.
+  const max_bytes = args.extend_dialogue ? 3072 : requested;
   const first = selections[0]!.rows[0]!;
   const compatible = (r: Row) =>
     r.scope === first.scope &&
@@ -349,7 +363,7 @@ export function readLinks(
         question,
         returned.map((row) => row.original!),
       ));
-  if (!mayReplace && !args.dialogue_overviews) return result(excerpt);
+  if (!mayReplace && !args.dialogue_overviews && !args.extend_dialogue) return result(excerpt);
 
   const brief = (args.turn_previews ?? []).flatMap(({ chunk_id, digest }) =>
     eligible.has(chunk_id) ? [{ row: rows.get(chunk_id)!.row, digest, overview: false }] : [],
@@ -361,26 +375,41 @@ export function readLinks(
   // match that previously fit. Freeze it before offering any new evidence.
   const prior = mayReplace ? transcriptTurns(question, brief, (items) => fits(items, true)) : [];
   const replace = prior.length > 0;
-  const baseline = () => result(excerpt, replace ? prior : undefined, replace);
-  if (!args.dialogue_overviews || prior.length === 8) return baseline();
-
-  // No new window could be shorter than an empty quote with a native ID.
-  const smallestTurn = { chunk_id: first.chunk_id, start: 0, end: 1, text: '' };
-  if (!fits([...prior, smallestTurn], replace)) return baseline();
-  const singles = new Set(
+  const singleBlocks = new Set(
     sources.filter((s) => s.chunk_ids.length === 1).map((s) => s.chunk_ids[0]!),
   );
-  // L0 was already exhausted if it could replace the original passages.
-  const remainingPreviews = mayReplace ? [] : brief;
-  for (const { chunk_id, digest } of args.overviews ?? []) {
-    if (eligible.has(chunk_id) && singles.has(chunk_id))
-      remainingPreviews.push({ row: rows.get(chunk_id)!.row, digest, overview: true });
+  const overviews = args.dialogue_overviews
+    ? args.overviews!.flatMap(({ chunk_id, digest }) =>
+        eligible.has(chunk_id) && singleBlocks.has(chunk_id)
+          ? [{ row: rows.get(chunk_id)!.row, digest, overview: true }]
+          : [],
+      )
+    : [];
+
+  // No new window could be shorter than an empty quote with a native ID.
+  // L0 was exhausted for the smaller budget if it could replace passages.
+  const smallestTurn = { chunk_id: first.chunk_id, start: 0, end: 1, text: '' };
+  let turns = prior;
+  if (args.dialogue_overviews && prior.length < 8 && fits([...prior, smallestTurn], replace)) {
+    const remaining = mayReplace ? overviews : [...brief, ...overviews];
+    const extra = transcriptTurns(
+      question,
+      remaining,
+      (items) => fits([...prior, ...items], replace),
+      8 - prior.length,
+    );
+    turns = [...prior, ...extra];
   }
-  const extra = transcriptTurns(
-    question,
-    remainingPreviews,
-    (items) => fits([...prior, ...items], replace),
-    8 - prior.length,
-  );
-  return extra.length ? result(excerpt, [...prior, ...extra], replace) : baseline();
+  if (args.extend_dialogue) {
+    // Earlier passages and the excerpt have already been removed from
+    // eligible. Reuse only the original, validated single-block selections.
+    turns = transcriptTurns(
+      question,
+      [...brief, ...overviews],
+      (items) => Buffer.byteLength(JSON.stringify(result(excerpt, items, replace))) <= requested,
+      8,
+      turns,
+    );
+  }
+  return result(excerpt, turns.length ? turns : undefined, replace);
 }

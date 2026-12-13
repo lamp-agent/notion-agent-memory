@@ -25,15 +25,24 @@ export function conversation(text: string) {
 
 // Keep both units. Preview ranges use UTF-16 but verified quotes use code points.
 // A trailing LF is a terminator. Never cross an unlabeled continuation line.
-function dialogueLines(text: string) {
+function dialogueLines(text: string, allowSpacing = false) {
   const parts = [];
   const names = new Set<string>();
   let start = 0,
     offset = 0;
   const source = text.endsWith('\n') ? text.slice(0, -1) : text;
-  for (const line of source.split('\n')) {
+  const lines = source.split('\n');
+  if (lines.length > 256) return;
+  for (const line of lines) {
+    // Blank separators carry no utterance. Keep their original bytes and
+    // positions if a deeper window spans them. Never skip unlabelled prose.
+    if (allowSpacing && !line.trim()) {
+      start += line.length + 1;
+      offset += [...line].length + 1;
+      continue;
+    }
     const who = turnLabel(line);
-    if (!who || parts.length >= 256) return;
+    if (!who) return;
     names.add(who);
     const end = start + line.length,
       limit = offset + [...line].length;
@@ -79,12 +88,14 @@ function candidates(
   locate: ReturnType<typeof createFocusLocator>,
   query: string,
   terms: ReturnType<typeof topics>,
+  progressive: boolean,
+  retained?: TurnWindow,
 ) {
   const body = row.text;
   if (body !== row.original) return [];
   const shown = (overview ? locateOverviewPreview : locateLinePreview)(body, digest, locate);
   if (!shown) return [];
-  const chat = dialogueLines(body);
+  const chat = dialogueLines(body, progressive);
   if (!chat) return [];
   const { parts, names } = chat;
   const subjects = terms.filter((t) => !names.has(t.word));
@@ -121,6 +132,13 @@ function candidates(
     const text = protectParagraph({ ...row, text: raw, original: raw });
     if (text) return { chunk_id: row.chunk_id, text, start: first.offset, end: last.limit };
   }
+  if (retained) {
+    // Resume only an exact line interval on this same validated snapshot.
+    const a = parts.findIndex((line) => line.offset === retained.start);
+    const b = parts.findIndex((line) => line.limit === retained.end);
+    if (a < 0 || b < a || window(a, b)?.text !== retained.text) return [];
+    return [{ a, b, score: 0, window, id: row.chunk_id }];
+  }
   // One very long utterance need not rule out a short reply on the same page.
   return centers
     .sort((a, b) => b.score - a.score)
@@ -133,30 +151,44 @@ export function transcriptTurns(
   previews: { row: Row; digest: string; overview: boolean }[],
   fits: (items: TurnWindow[]) => boolean,
   limit = 8,
+  retained?: readonly TurnWindow[],
 ) {
-  if (!previews.length || limit <= 0) return [];
+  const result = retained ? [...retained] : [];
+  if (!previews.length || limit <= 0) return result;
   const locate = createFocusLocator(recallQuery(question).terms);
   const query = question.normalize('NFKC').toLowerCase();
   const terms = topics(question);
+  const previous = new Map(result.map((part) => [part.chunk_id, part]));
   const options = previews
-    .flatMap(({ row, digest, overview }) => candidates(row, digest, overview, locate, query, terms))
+    .flatMap(({ row, digest, overview }) =>
+      candidates(
+        row,
+        digest,
+        overview,
+        locate,
+        query,
+        terms,
+        !!retained,
+        previous.get(row.chunk_id),
+      ),
+    )
     .sort((a, b) => b.score - a.score);
   // Cover distinct conversations before expanding context in either direction.
-  const result: TurnWindow[] = [];
-  const chosen = [];
-  const used = new Set<string>();
+  const chosen = result.map((part) => options.find((opt) => opt.id === part.chunk_id));
+  const used = new Set(previous.keys());
   for (const choice of options) {
+    if (result.length >= limit) break;
     if (used.has(choice.id)) continue;
     const part = choice.window(choice.a, choice.b);
     if (!part || !fits([...result, part])) continue;
     result.push(part);
     chosen.push(choice);
     used.add(choice.id);
-    if (result.length === limit) break;
   }
   for (let pass = 0; pass < 5; pass++) {
     let grew = false;
     for (const [i, c] of chosen.entries()) {
+      if (!c) continue;
       for (const d of [1, -1]) {
         const left = c.a + Math.min(d, 0),
           right = c.b + Math.max(d, 0);

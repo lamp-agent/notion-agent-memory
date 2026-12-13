@@ -13,6 +13,7 @@ import { linkedPage } from './bench-auto.mjs';
 import { scoringCopy } from './bench-groups.mjs';
 import { auditLinkedExcerpt, auditLinkedTurns, checkLinkedQuote } from './check-linked-excerpt.mjs';
 import { buildStore, sha } from './evidence-utils.mjs';
+import { readLimit } from './transcript-report.mjs';
 
 export const settings = Object.freeze({
   pin_sources: 'grouped',
@@ -23,7 +24,7 @@ export const settings = Object.freeze({
   limit: 10,
   follow_clues: true,
 });
-export const maxReadBytes = 3072;
+export const maxReadBytes = readLimit('linked');
 const meta = {
   'io.modelcontextprotocol/protocolVersion': '2026-07-28',
   'io.modelcontextprotocol/clientInfo': { name: 'notes', version: '1' },
@@ -278,12 +279,14 @@ async function audit({ positions, expansion, exchange }, evidence, links, body) 
 
 async function capture(state, query) {
   const { calls, exchange, mode } = state;
-  const overviews = mode === 'dialogue_overviews';
+  const extended = mode === 'dialogue_extended';
+  const overviews = extended || mode === 'dialogue_overviews';
   calls.length = 0;
   const wire = await exchange('prompts/get', 'answer-from-memory', {
     question: query,
     follow_clues: overviews ? 'dialogue' : mode,
     ...(overviews && { dialogue_overviews: 'true' }),
+    ...(extended && { dialogue_bytes: String(readLimit(mode)) }),
   });
   const { messages } = wire.got.result;
   assert.equal(messages.length, 4);
@@ -300,15 +303,19 @@ async function capture(state, query) {
   const extra = calls[1]?.extra ?? null;
   const initialView = structuredClone(evidence);
   const planned = overviews
-    ? planLinks(query, initialView, true, true)
+    ? planLinks(query, initialView, true, true, readLimit(mode))
     : mode === 'dialogue'
       ? planLinks(query, initialView, true)
       : planLinks(query, initialView);
   assert.deepEqual(request, planned ?? null);
   assert.equal(calls.length, request ? 2 : 1);
-  if (request) {
-    assert.equal(request.read_links.question, query);
-    assert.equal(request.read_links.max_bytes, maxReadBytes);
+  const links = request?.read_links;
+  if (links) {
+    assert.equal(links.question, query);
+    const active = extended && !!(links.turn_previews || links.dialogue_overviews);
+    assert.equal(Object.hasOwn(links, 'extend_dialogue'), active);
+    if (active) assert.equal(links.extend_dialogue, true);
+    assert.equal(links.max_bytes, active ? readLimit(mode) : maxReadBytes);
   }
   const response = extra ? receipt(extra) : null;
   if (!request) assert.deepEqual(supplement, { status: 'skipped', reason: 'no_eligible_lead' });
@@ -316,10 +323,10 @@ async function capture(state, query) {
     assert.equal(calls[1].unavailable, true);
     assert.deepEqual(supplement, { status: 'skipped', reason: 'ineligible_paragraph' });
   } else {
-    assert.ok(response.bytes <= maxReadBytes);
+    assert.ok(response.bytes <= links.max_bytes);
     assert.deepEqual(supplement, { status: 'read', evidence: parse(extra) });
   }
-  const views = await audit(state, evidence, request?.read_links, supplement.evidence);
+  const views = await audit(state, evidence, links, supplement.evidence);
   assert.equal(
     calls.length,
     1 + Number(!!request) + Number(!!views.check) + (views.turnChecks?.length ?? 0),
@@ -346,7 +353,7 @@ async function capture(state, query) {
 }
 
 export async function observeTranscripts(pages, queries, mode = 'linked') {
-  assert.ok(['linked', 'dialogue', 'dialogue_overviews'].includes(mode));
+  readLimit(mode);
   const { engine, positions, close } = buildStore(pages);
   const expansion = new MemoryExpansion(engine.store, {}, 1024);
   const calls = [];

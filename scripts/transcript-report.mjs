@@ -125,7 +125,7 @@ function checkTurnSource(layout, source, part, check) {
   if (exact) assert.equal(digest, exact.digest);
 }
 
-function validateObservation(layout, obs, seq, turnSources) {
+function validateObservation(layout, obs, seq, turnSources, mode) {
   const { request, response, status, prompt, first, extra, check, overviews } = obs;
   digest(obs.query);
   assert.ok(['read', 'ineligible_paragraph', 'no_eligible_lead'].includes(status));
@@ -192,8 +192,14 @@ function validateObservation(layout, obs, seq, turnSources) {
   } else assert.equal(turnSources, undefined);
   const whole = extra.length - checks.length;
   assert.ok(whole >= 0 && extra.slice(0, whole).every((p) => !p.partial));
+  // The larger ceiling is available only when the planner can send a
+  // displayed, independently reopenable L0 or L1 dialogue selector.
+  const extended = mode === 'dialogue_extended' && previews.size > 0;
   if (obs.turnChecks && (check || whole))
-    assert.ok(obs.turnOverviews, 'Mixed turns require dialogue overviews');
+    assert.ok(
+      obs.turnOverviews || extended,
+      'Mixed turns require dialogue overviews or an extended dialogue read',
+    );
   // The same single-block selector must reopen the identical source, even
   // when its final use was a restoration or an excerpt rather than a turn.
   if (obs.turnOverviews || obs.turnChecks) {
@@ -229,7 +235,7 @@ function validateObservation(layout, obs, seq, turnSources) {
     recallInput: size(obs.recall),
     initial: size(obs.initial, 8192),
     linkedInput: request ? size(request) : 0,
-    linkedOutput: response ? size(response, 3072) : 0,
+    linkedOutput: response ? size(response, readLimit(extended ? mode : 'linked')) : 0,
     promptInput: size(prompt.request),
     promptOutput: size(prompt.response),
   };
@@ -238,12 +244,25 @@ function validateObservation(layout, obs, seq, turnSources) {
   return costs;
 }
 
-// The original wire format omits the prompt mode. Only the explicit
-// dialogue options add a field, so old linked files remain replayable.
+export function readLimit(mode) {
+  assert.ok(['linked', 'dialogue', 'dialogue_overviews', 'dialogue_extended'].includes(mode));
+  return mode === 'dialogue_extended' ? 8192 : 3072;
+}
+
+// Original linked runs omit the mode. Small in-memory fixtures predating
+// the larger budget can also lack the file-level protocol and byte cap.
 export function transcriptMode(run) {
-  if (!Object.hasOwn(run, 'mode')) return 'linked';
-  assert.ok(run.mode === 'dialogue' || run.mode === 'dialogue_overviews');
-  return run.mode;
+  const explicit = Object.hasOwn(run, 'mode');
+  const mode = explicit ? run.mode : 'linked';
+  const limit = readLimit(mode);
+  assert.ok(!explicit || mode !== 'linked');
+  if (
+    mode === 'dialogue_extended' ||
+    Object.hasOwn(run, 'protocol') ||
+    Object.hasOwn(run, 'maxReadBytes')
+  )
+    assert.equal(run.maxReadBytes, limit, 'Read budget does not match transcript mode');
+  return mode;
 }
 
 function samples(run) {
@@ -286,7 +305,7 @@ function samples(run) {
       }
       assert.equal(new Set(targets.map((t) => [t.page, t.turn].join('/'))).size, targets.length);
       assert.equal(r.stratum, stratum(g.layout, targets));
-      const costs = validateObservation(g.layout, observed, seq, r.turnSources);
+      const costs = validateObservation(g.layout, observed, seq, r.turnSources, mode);
       seq += 1 + Number(!!observed.check) + (observed.turnChecks?.length ?? 0);
       assert.deepEqual(r.first, coverage(observed.first, targets));
       assert.deepEqual(r.linked, coverage([...observed.first, ...observed.extra], targets));
@@ -385,7 +404,9 @@ export function summarize(run) {
   return summary;
 }
 
-function controls({ engine, groups, summary, mode, ...meta }) {
+// Each arm's cap is checked against its mode during replay. A comparison
+// can change the mode and its fixed ceiling together.
+function controls({ engine, groups, summary, mode, maxReadBytes, ...meta }) {
   return { ...meta, groups: groups.map(({ rows, ...group }) => group) };
 }
 export function compareTranscripts(before, after) {
@@ -416,6 +437,10 @@ export function compareTranscripts(before, after) {
       response = !equal(x.response, y.response);
     const wholeChanged = !equal(whole(x), whole(y));
     if (!request) {
+      // A larger eligible read has distinct serialized arguments, even
+      // when it returns the same evidence or cannot open the paragraph.
+      if (x.turnPreviews || x.turnOverviews)
+        assert.equal(readLimit(transcriptMode(before)), readLimit(transcriptMode(after)));
       assert.deepEqual(x.turnPreviews, y.turnPreviews);
       assert.deepEqual(x.turnOverviews, y.turnOverviews);
     }

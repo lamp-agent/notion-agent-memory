@@ -105,12 +105,23 @@ async function auditSpan(reader, pos, expand, item, turn) {
   return { page: pos.session, block: pos.turn, start, end, text };
 }
 
+function extendedDialogue(links) {
+  if (!Object.hasOwn(links, 'extend_dialogue')) return false;
+  assert.equal(links.extend_dialogue, true);
+  assert.ok(Number.isInteger(links.max_bytes) && links.max_bytes > 3072 && links.max_bytes <= 8192);
+  return true;
+}
+
 export async function auditLinkedExcerpt(reader, positions, links, body, copy, pins) {
   const requested = requestedPreviews(links, copy, 'l1');
   if (body?.excerpt === undefined) return;
   if (body.turns !== undefined) {
-    assert.equal(links.dialogue_overviews, true);
-    assert.ok([...requested.values()].some((source) => source.chunk_ids.length === 1));
+    if (extendedDialogue(links) && links.dialogue_overviews === undefined) {
+      assert.ok(requestedPreviews(links, copy, 'l0').size);
+    } else {
+      assert.equal(links.dialogue_overviews, true);
+      assert.ok([...requested.values()].some((source) => source.chunk_ids.length === 1));
+    }
     assert.ok(!body.turns.some((t) => body.excerpt.expand.chunk_ids.includes(t.chunk_id)));
   }
   assert.equal(body.limited, true, 'Partial source must be marked limited');
@@ -126,6 +137,7 @@ export async function auditLinkedExcerpt(reader, positions, links, body, copy, p
 }
 
 export async function auditLinkedTurns(reader, positions, links, body, copy, pins) {
+  const extended = extendedDialogue(links);
   const requested = requestedPreviews(links, copy, 'l0');
   const previews = [...requested.values()];
   const overviews = [];
@@ -141,6 +153,7 @@ export async function auditLinkedTurns(reader, positions, links, body, copy, pin
     }
     assert.ok(overviews.length && requested.size <= 10);
   }
+  if (extended) assert.ok(requested.size, 'Extended dialogue needs a requested turn preview');
   for (const [id, source] of requested) {
     assert.deepEqual(
       source,
@@ -152,7 +165,10 @@ export async function auditLinkedTurns(reader, positions, links, body, copy, pin
   const turns = [];
   if (body?.turns !== undefined) {
     if (body.excerpt !== undefined || body.passages.length)
-      assert.ok(overviews.length, 'Mixed turns require dialogue overviews');
+      assert.ok(
+        overviews.length || extended,
+        'Mixed turns require dialogue overviews or an extended dialogue read',
+      );
     assert.equal(body.limited, true);
     assert.ok(Array.isArray(body.turns) && body.turns.length && body.turns.length <= 8);
     const seen = new Set(body.passages.flatMap((p) => p.expand.chunk_ids));

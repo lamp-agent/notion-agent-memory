@@ -4,12 +4,13 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { buildDigest, sha } from './evidence-utils.mjs';
-import { maxReadBytes, observeTranscripts, settings } from './transcript-observer.mjs';
+import { observeTranscripts, settings } from './transcript-observer.mjs';
 import {
   compareTranscripts,
   coverage,
   longBytes,
   maxPoints,
+  readLimit,
   stratum,
   summarize,
   transcriptMode,
@@ -116,7 +117,7 @@ function turnSources(pages, observed) {
 }
 
 export async function evaluateTranscripts(worlds, observe = observeTranscripts, mode = 'linked') {
-  assert.ok(['linked', 'dialogue', 'dialogue_overviews'].includes(mode));
+  const maxReadBytes = readLimit(mode);
   assert.ok(Array.isArray(worlds) && worlds.length);
   const groups = [],
     skipped = { adversarial: 0, noEvidence: 0, unresolved: 0 };
@@ -179,7 +180,15 @@ export async function evaluateTranscripts(worlds, observe = observeTranscripts, 
     });
     groups.push({ group, original, source, layout, omitted, rows });
   }
-  const run = { ...(mode !== 'linked' && { mode }), total, n, marked, skipped, groups };
+  const run = {
+    ...(mode !== 'linked' && { mode }),
+    maxReadBytes,
+    total,
+    n,
+    marked,
+    skipped,
+    groups,
+  };
   return { ...run, summary: summarize(run) };
 }
 
@@ -192,7 +201,7 @@ function checkProtocol(run) {
     maxPoints,
     longBytes,
     separator: 'LF',
-    maxReadBytes,
+    maxReadBytes: readLimit(transcriptMode(run)),
     total: 1986,
     n: 1527,
     marked: 2329,
@@ -209,6 +218,7 @@ function read(path) {
   checkProtocol(run);
   const report = {
     mode: transcriptMode(run),
+    maxReadBytes: run.maxReadBytes,
     engine: run.engine,
     runSha256: sha(raw),
     ...summarize(run),
@@ -257,7 +267,6 @@ async function measure(dataPath, licensePath, mode = 'linked') {
     maxPoints,
     longBytes,
     separator: 'LF',
-    maxReadBytes,
     ...(await evaluateTranscripts(JSON.parse(file), observeTranscripts, mode)),
   };
   checkProtocol(run);
@@ -270,7 +279,11 @@ if (import.meta.main) {
   const [first, second, third, ...rest] = process.argv.slice(2);
   const check = first === '--check',
     compare = first === '--compare',
-    dialogue = first === '--dialogue' || first === '--dialogue-overviews';
+    dialogue = new Map([
+      ['--dialogue', 'dialogue'],
+      ['--dialogue-overviews', 'dialogue_overviews'],
+      ['--dialogue-extended', 'dialogue_extended'],
+    ]).get(first);
   if (
     !first ||
     !second ||
@@ -280,14 +293,14 @@ if (import.meta.main) {
     (!check && !compare && !dialogue && first.startsWith('--'))
   )
     throw new Error(
-      'Expected [--dialogue | --dialogue-overviews] locomo10.json LICENSE.txt (CC BY-NC 4.0), --check run.json or --compare before.json after.json',
+      'Expected [--dialogue | --dialogue-overviews | --dialogue-extended] locomo10.json LICENSE.txt (CC BY-NC 4.0), --check run.json or --compare before.json after.json',
     );
   try {
     const report =
       check || compare
         ? replay(second, third)
         : dialogue
-          ? await measure(second, third, first === '--dialogue' ? 'dialogue' : 'dialogue_overviews')
+          ? await measure(second, third, dialogue)
           : await measure(first, second);
     console.log(JSON.stringify(report));
   } catch (error) {

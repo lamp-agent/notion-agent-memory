@@ -242,6 +242,10 @@ export function planRead(question: string, result: unknown): AroundRequest | und
   return planSupplement(question, result)?.request;
 }
 
+export function validDialogueBytes(value: number) {
+  return Number.isSafeInteger(value) && value >= 3072 && value <= 8192;
+}
+
 // Anchor on the first hit. Keep each subsequent page's selector intact so
 // that the expansion can validate every edition and the order of its blocks.
 export function planLinkedSupplement(
@@ -249,7 +253,10 @@ export function planLinkedSupplement(
   result: unknown,
   allowTurns = false,
   allowOverviews = false,
+  dialogueBytes = 3072,
 ) {
+  if (!validDialogueBytes(dialogueBytes))
+    throw new RangeError('Expected an integer dialogue budget between 3072 and 8192 bytes');
   const parsed = views.safeParse(result);
   if (!parsed.success) return;
   const lead = section.safeParse(parsed.data.hits[0]).data;
@@ -323,12 +330,20 @@ export function planLinkedSupplement(
   );
   if (position > 1) sources.splice(1, 0, ...sources.splice(position, 1));
   const skip = exclude(parsed.data, selected);
+  // Raising the cap alone must never expand an ordinary linked read.
+  const extend =
+    dialogueBytes > 3072 &&
+    allowTurns &&
+    allowOverviews &&
+    dialogue &&
+    (hasSingleOverview || turnPreviews.length > 0);
   const choice = linkRequest.safeParse({
     read_links: {
       sources,
       question,
       share_page_metadata: true,
-      max_bytes: 3072,
+      max_bytes: extend ? dialogueBytes : 3072,
+      ...(extend && { extend_dialogue: true }),
       ...(overviews.length ? { overviews } : {}),
       ...(dialogue && hasSingleOverview ? { dialogue_overviews: true } : {}),
       ...(dialogue && turnPreviews.length ? { turn_previews: turnPreviews } : {}),
@@ -345,6 +360,7 @@ export function planLinks(
   result: unknown,
   allowTurns = false,
   allowOverviews = false,
+  dialogueBytes = 3072,
 ): LinkRequest | undefined {
-  return planLinkedSupplement(question, result, allowTurns, allowOverviews)?.request;
+  return planLinkedSupplement(question, result, allowTurns, allowOverviews, dialogueBytes)?.request;
 }

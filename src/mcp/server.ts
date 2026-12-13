@@ -1,7 +1,12 @@
 import { McpServer, ResourceTemplate } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import { packageVersion } from '../version.js';
-import { planLinkedSupplement, planSupplement, visibleText } from '../service/auto-read.js';
+import {
+  planLinkedSupplement,
+  planSupplement,
+  validDialogueBytes,
+  visibleText,
+} from '../service/auto-read.js';
 import { nativeId, pinnedBlocks } from '../service/pinned-selector.js';
 import { compatibleWindows } from '../service/read-around.js';
 import { untrustedEnvelope } from '../security/memory-trust.js';
@@ -151,13 +156,16 @@ function matchesLinks(plan: NonNullable<ReturnType<typeof planLinkedSupplement>>
     return checkedText(item.text, key, page.page_id);
   }
   if (turns) {
-    if (!limited || (!args.dialogue_overviews && (excerpt || passages.length))) return false;
+    if (
+      !limited ||
+      (!args.dialogue_overviews && !args.extend_dialogue && (excerpt || passages.length))
+    )
+      return false;
     const pending = new Set(args.turn_previews?.map((p) => p.chunk_id));
-    if (args.dialogue_overviews) {
+    if (args.dialogue_overviews)
       for (const item of args.overviews ?? []) pending.add(item.chunk_id);
-      for (const item of passages) pending.delete(item.expand.chunk_ids[0]);
-      if (excerpt) pending.delete(excerpt.expand.chunk_ids[0]);
-    }
+    for (const item of passages) pending.delete(item.expand.chunk_ids[0]);
+    if (excerpt) pending.delete(excerpt.expand.chunk_ids[0]);
     for (const { chunk_id, text, start, end } of turns) {
       const page = plan.turnPages.get(chunk_id);
       const source = args.sources.find(
@@ -201,10 +209,11 @@ async function supplement(
   evidence: unknown,
   mode: 'auto' | 'linked' | 'dialogue',
   allowOverviews: boolean,
+  dialogueBytes: number,
 ) {
   const plan =
     mode !== 'auto'
-      ? planLinkedSupplement(question, evidence, mode === 'dialogue', allowOverviews)
+      ? planLinkedSupplement(question, evidence, mode === 'dialogue', allowOverviews, dialogueBytes)
       : planSupplement(question, evidence);
   if (!plan) return { status: 'skipped', reason: 'no_eligible_lead' };
   const { request } = plan;
@@ -398,13 +407,21 @@ function registerMemoryContext(
             .enum(['true', 'false', 'auto', 'linked', 'dialogue'])
             .exactOptional()
             .describe(
-              'Use auto, linked or dialogue for at most one extra read (3072 result bytes). Defaults to false. Incompatible with as_of_iso when enabled.',
+              'Use auto, linked or dialogue for at most one extra read (3072 result bytes by default). Defaults to false. Incompatible with as_of_iso when enabled.',
             ),
           dialogue_overviews: z
             .literal('true')
             .exactOptional()
             .describe(
               'With follow_clues set to dialogue, pass "true" to also read complete lines from clipped single-block L1 previews alongside other passages.',
+            ),
+          dialogue_bytes: z
+            .string()
+            .regex(/^[1-9][0-9]{3}$/u)
+            .refine((value) => validDialogueBytes(Number(value)))
+            .exactOptional()
+            .describe(
+              'With dialogue_overviews set to "true", allow 3072 to 8192 result bytes for the same supplemental read. Extra space is available only for eligible conversations.',
             ),
           asked_at: z.iso.datetime({ offset: true }).max(64).exactOptional(),
           scope: z
@@ -422,9 +439,21 @@ function registerMemoryContext(
         .refine(
           (args) => args.dialogue_overviews === undefined || args.follow_clues === 'dialogue',
           'Use dialogue_overviews only with follow_clues set to dialogue.',
+        )
+        .refine(
+          (args) => args.dialogue_bytes === undefined || args.dialogue_overviews === 'true',
+          'Use dialogue_bytes only with dialogue_overviews set to "true".',
         ),
     },
-    async ({ question, asked_at, pin_sources, follow_clues, dialogue_overviews, ...filters }) => {
+    async ({
+      question,
+      asked_at,
+      pin_sources,
+      follow_clues,
+      dialogue_overviews,
+      dialogue_bytes,
+      ...filters
+    }) => {
       const linked = follow_clues === 'linked' || follow_clues === 'dialogue';
       const automatic = follow_clues === 'auto' || linked;
       const follow = automatic || follow_clues === 'true';
@@ -437,7 +466,14 @@ function registerMemoryContext(
         ...filters,
       });
       const extra = automatic
-        ? await supplement(memory, question, evidence, follow_clues, dialogue_overviews === 'true')
+        ? await supplement(
+            memory,
+            question,
+            evidence,
+            follow_clues,
+            dialogue_overviews === 'true',
+            Number(dialogue_bytes ?? 3072),
+          )
         : undefined;
       const turnAdvice =
         linked && extra?.status === 'read' && extra.evidence?.turns

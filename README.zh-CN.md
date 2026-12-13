@@ -214,6 +214,8 @@ notion-agent-memory doctor
 
 在上述提示词中加上 `"dialogue_overviews":"true"`，可以保留原有对话模式返回的证据，再用剩余空间补全被截断的发言。请分别读取 `passages`、`excerpt` 和 `turns`，同一次补读可能同时包含这三类内容。
 
+跨页回答缺少原话时，可在 `"follow_clues":"dialogue"` 和 `"dialogue_overviews":"true"` 的基础上加 `"dialogue_bytes":"8192"`。补读仍只有一次，先保留原来 3,072 字节能显示的证据，再用额外空间补齐对话。发送给模型的文字可能增多。[了解预算和原文核验](docs/MEMORY.md#choose-a-dialogue-budget)。
+
 可用[跨页对照工具](docs/TRANSCRIPTS.md#find-missing-pages-and-clipped-turns)分别检查所需页面和完整发言。实验选项 `KB_MEMORY_TRANSCRIPT_SELECTION=1` 可能找回更多页面，也可能挤掉之前能读到的原话。默认关闭。
 
 如果已经找到讨论方案的段落，却缺少最后拍板的那句话，可让智能体调用一次 `memory_expand` [补读上下文](docs/MEMORY.md#read-around-a-paragraph)。传入 `read_around: { expand: hit.expand, direction: "after" }`，保留完整版本和筛选条件。它只读同一层级相邻的原文，最多向后四段，默认返回上限为 3,072 字节。每段都有可单独核对的引用。页面有改动时需重新召回，找不到决定时仍应明确说明。

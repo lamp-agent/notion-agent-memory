@@ -210,6 +210,8 @@ For transcripts, try `"follow_clues":"dialogue"` in `answer-from-memory`. This e
 
 To keep the dialogue results and spend any remaining space on more complete lines, add `"dialogue_overviews":"true"` to that prompt. Read `passages`, `excerpt` and `turns` independently. All three can now appear in one supplemental result.
 
+For a deeper read, add `"dialogue_bytes":"8192"` alongside `"dialogue_overviews":"true"` and `"follow_clues":"dialogue"`. The reader keeps the usual 3,072-byte selection and spends extra space on complete lines from those pinned conversations. This can send more text to your model. [Choose a budget](docs/MEMORY.md#choose-a-dialogue-budget).
+
 [Compare transcript page selection](docs/TRANSCRIPTS.md#find-missing-pages-and-clipped-turns) before trying the optional server setting `KB_MEMORY_TRANSCRIPT_SELECTION=1`. It can retrieve more relevant pages while losing some previously complete turns. It is off by default.
 
 To [follow clues across notes](docs/MEMORY.md#follow-clues-across-notes), set `follow_clues: true`, `pin_sources: "compact"` and `detail_level: "auto_budget"` on a current `memory_recall` request. The local lookup uses only space left after normal retrieval. Check each new citation before relying on a connection.
