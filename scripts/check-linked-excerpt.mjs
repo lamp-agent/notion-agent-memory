@@ -108,7 +108,11 @@ async function auditSpan(reader, pos, expand, item, turn) {
 export async function auditLinkedExcerpt(reader, positions, links, body, copy, pins) {
   const requested = requestedPreviews(links, copy, 'l1');
   if (body?.excerpt === undefined) return;
-  assert.equal(body.turns, undefined);
+  if (body.turns !== undefined) {
+    assert.equal(links.dialogue_overviews, true);
+    assert.ok([...requested.values()].some((source) => source.chunk_ids.length === 1));
+    assert.ok(!body.turns.some((t) => body.excerpt.expand.chunk_ids.includes(t.chunk_id)));
+  }
   assert.equal(body.limited, true, 'Partial source must be marked limited');
   const item = body.excerpt;
   const [id] = item.expand.chunk_ids;
@@ -123,6 +127,20 @@ export async function auditLinkedExcerpt(reader, positions, links, body, copy, p
 
 export async function auditLinkedTurns(reader, positions, links, body, copy, pins) {
   const requested = requestedPreviews(links, copy, 'l0');
+  const previews = [...requested.values()];
+  const overviews = [];
+  if (links.dialogue_overviews !== undefined) {
+    assert.equal(links.dialogue_overviews, true);
+    // Only a displayed single-block L1 can supply its own version for a
+    // turn. An excerpt can instead reopen one member of a displayed group.
+    for (const [id, source] of requestedPreviews(links, copy, 'l1')) {
+      if (source.chunk_ids.length !== 1) continue;
+      assert.ok(!requested.has(id));
+      requested.set(id, source);
+      overviews.push(source);
+    }
+    assert.ok(overviews.length && requested.size <= 10);
+  }
   for (const [id, source] of requested) {
     assert.deepEqual(
       source,
@@ -131,13 +149,14 @@ export async function auditLinkedTurns(reader, positions, links, body, copy, pin
     );
     assert.ok(!links.skip_chunk_ids?.includes(id));
   }
-  const previews = [...requested.values()];
   const turns = [];
   if (body?.turns !== undefined) {
-    assert.equal(body.excerpt, undefined);
+    if (body.excerpt !== undefined || body.passages.length)
+      assert.ok(overviews.length, 'Mixed turns require dialogue overviews');
     assert.equal(body.limited, true);
     assert.ok(Array.isArray(body.turns) && body.turns.length && body.turns.length <= 8);
     const seen = new Set(body.passages.flatMap((p) => p.expand.chunk_ids));
+    if (body.excerpt) seen.add(body.excerpt.expand.chunk_ids[0]);
     for (const item of body.turns) {
       const id = item.chunk_id;
       const expand = requested.get(id);
@@ -148,5 +167,5 @@ export async function auditLinkedTurns(reader, positions, links, body, copy, pin
       turns.push({ ...span, expand });
     }
   }
-  return { previews, turns };
+  return { previews, overviews, turns };
 }

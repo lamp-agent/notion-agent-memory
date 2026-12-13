@@ -104,6 +104,7 @@ export function packTranscript(conversation) {
 function turnSources(pages, observed) {
   return observed.extra
     .filter((p) => p.partial)
+    .slice(observed.check ? 1 : 0) // A preceding L1 excerpt need not span complete lines.
     .map(({ page, block, intervals }) => {
       const [[start, end]] = intervals;
       const points = [...pages[page][block]];

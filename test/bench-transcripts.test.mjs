@@ -3,7 +3,11 @@ import test from 'node:test';
 import { canonicalHash } from '../dist/domain/types.js';
 import { untrustedEnvelope } from '../dist/security/memory-trust.js';
 import { citation } from '../dist/service/evidence.js';
-import { auditLinkedTurns, checkLinkedQuote } from '../scripts/check-linked-excerpt.mjs';
+import {
+  auditLinkedExcerpt,
+  auditLinkedTurns,
+  checkLinkedQuote,
+} from '../scripts/check-linked-excerpt.mjs';
 import { evaluateTranscripts, packTranscript } from '../scripts/bench-transcripts.mjs';
 import { sha } from '../scripts/evidence-utils.mjs';
 import { observeTranscripts, previewIntervals } from '../scripts/transcript-observer.mjs';
@@ -270,7 +274,7 @@ test('replay rejects audit-only credit and excerpts without a matching quote che
   assert.throws(() => summarize(run));
 });
 
-test('turn ranges require a displayed single L0 selector, exact LF boundaries and trusted provenance', async () => {
+test('turn ranges require a displayed single-block selector, exact LF boundaries and trusted provenance', async () => {
   const block_id = '1'.repeat(36),
     page_id = '2'.repeat(36);
   const chunk_id = 'block:' + block_id,
@@ -316,8 +320,8 @@ test('turn ranges require a displayed single L0 selector, exact LF boundaries an
       ],
     },
   });
-  const audit = ({ links, copy, body, opened }) =>
-    auditLinkedTurns(
+  const audit = ({ links, copy, body, opened }, inspect = auditLinkedTurns) =>
+    inspect(
       {
         async expand(args) {
           assert.deepEqual(args, pin);
@@ -332,8 +336,47 @@ test('turn ranges require a displayed single L0 selector, exact LF boundaries an
     );
   const fixture = make();
   const { previews, turns } = await audit(fixture);
+  const mixed = make();
+  mixed.body.passages.push({ expand: { ...pin, chunk_ids: ['block:' + '3'.repeat(36)] } });
+  await assert.rejects(audit(mixed), /Mixed turns require dialogue overviews/);
   assert.deepEqual(previews, [pin]);
   assert.deepEqual(turns, [{ page: 0, block: 0, start, end, text: raw, expand: pin }]);
+  const fromOverview = () => {
+    const value = make();
+    const { links, copy } = value;
+    links.dialogue_overviews = true;
+    links.overviews = links.turn_previews;
+    delete links.turn_previews;
+    links.restore_chunk_ids = [chunk_id];
+    Object.assign(copy.hits[0], {
+      detail_level: 'l1',
+      excerpt: wrap('[text] ' + preview + '\n#' + block_id),
+    });
+    return value;
+  };
+  // A requested restoration can fail to fit. Only an actual restoration
+  // prevents the same source from supplying a dialogue window.
+  const overview = fromOverview();
+  assert.deepEqual(await audit(overview), { previews: [], overviews: [pin], turns });
+  for (const change of [
+    ({ links }) => delete links.dialogue_overviews,
+    ({ links }) => delete links.overviews,
+    ({ links }) => (links.overviews[0].digest = sha(preview)),
+    ({ links, copy }) =>
+      (links.sources[0] = copy.hits[0].expand = { ...pin, chunk_ids: [chunk_id, 'block:other'] }),
+    ({ links, copy }) =>
+      (links.sources[0] = copy.hits[0].expand = { ...pin, expected_version: 'z'.repeat(43) }),
+    ({ copy }) => (copy.hits[0].detail_level = 'l0'),
+    ({ body }) => body.passages.push({ expand: pin }),
+    ({ body }) => (body.excerpt = { expand: pin }),
+  ]) {
+    const value = fromOverview();
+    change(value);
+    await assert.rejects(audit(value));
+  }
+  const overlap = fromOverview();
+  overlap.body.excerpt = { expand: pin };
+  await assert.rejects(audit(overlap, auditLinkedExcerpt));
   const checked = fixture.opened;
   checked.text_offset = start;
   checked.chunks[0].text = wrap([...text].slice(start).join(''));
@@ -454,6 +497,21 @@ test('replay binds each turn to the first pin, reopened source, displayed range 
   assert.doesNotMatch(JSON.stringify(run), /red 😀|milk|continuation|blue|orange/u);
   const replay = () => JSON.parse(JSON.stringify(run));
   assert.deepEqual(summarize(replay()), run.summary);
+  const mixed = replay();
+  delete mixed.summary;
+  const [r] = mixed.groups[0].rows;
+  const o = r.observed;
+  const block = layout[2][0];
+  o.extra.unshift({
+    ...o.first[2],
+    level: 'l2',
+    visible: block.digest,
+    points: block.points,
+    intervals: [[0, block.points]],
+  });
+  o.reopened.splice(3, 0, structuredClone(o.reopened[2]));
+  r.linked = coverage([...o.first, ...o.extra], r.targets);
+  assert.throws(() => summarize(mixed), /Mixed turns require dialogue overviews/);
   for (const change of [
     (o) => (o.limited = false),
     (o) => (o.check = o.turnChecks[0]),
@@ -487,4 +545,97 @@ test('replay binds each turn to the first pin, reopened source, displayed range 
     change(r.observed, r, next);
     assert.throws(() => summarize(copy));
   }
+});
+
+test('replay keeps a restored passage, a mid-line excerpt and an L1 turn bound to different blocks', async () => {
+  const conversation = {
+    ...session(turn('a', 'red'), turn('b', 'blue', 'B')),
+    session_2: [turn('c', 'green'), turn('d', 'gold', 'B')],
+    session_3: [turn('e', '😀'), turn('f', 'grey', 'B')],
+  };
+  const { pages, layout, index } = packTranscript(conversation);
+  const receipt = { sha: sha('wire'), bytes: 101 };
+  const rpc = (id) => ({ id, request: receipt, response: receipt });
+  const first = pages.map((_, page) => ({
+    page,
+    block: 0,
+    level: 'l1',
+    pin: sha('pin/' + page),
+    visible: sha('A: …'),
+    points: 4,
+    matches: 1,
+    intervals: [[0, 3]],
+  }));
+  const opened = first.map(({ pin }, page) => [pin, sha('opened/' + page)]);
+  function part(page, start, end) {
+    const visible = sha([...pages[page][0]].slice(start, end).join(''));
+    return { ...first[page], level: 'l2', visible, points: end - start, intervals: [[start, end]] };
+  }
+  const whole = part(0, 0, layout[0][0].points);
+  const excerpt = { ...part(1, 3, index.get('d').end), partial: true };
+  const window = { ...part(2, index.get('f').start, index.get('f').end), partial: true };
+  const verify = (item, id) => ({
+    ...rpc(id),
+    page: item.page,
+    block: item.block,
+    pin: item.pin,
+    quote: item.visible,
+    found: true,
+    start: item.intervals[0][0],
+    end: item.intervals[0][1],
+  });
+  const observed = {
+    query: sha('Q'),
+    recall: receipt,
+    initial: receipt,
+    request: receipt,
+    response: receipt,
+    status: 'read',
+    limited: true,
+    selection: sha('selected'),
+    overviews: 3,
+    first,
+    extra: [whole, excerpt, window],
+    prompt: rpc(1),
+    reopened: [...opened, ...structuredClone(opened)],
+    turnOverviews: first.map((p) => p.pin),
+    check: verify(excerpt, 2),
+    turnChecks: [verify(window, 3)],
+  };
+  const qa = [{ question: 'Q', category: 1, evidence: ['b', 'd', 'f'] }];
+  const run = await evaluateTranscripts([{ conversation, qa }], async () => [observed], 'dialogue');
+  const [row] = run.groups[0].rows;
+  assert.deepEqual(row.linked.bits, [true, true, true]);
+  assert.equal(row.turnSources.length, 1);
+  assert.equal(row.turnSources[0].page, window.page);
+  assert.equal(run.summary.all.withTurnPreviews, 1);
+  assert.equal(run.summary.all.excerpt, 1);
+  assert.equal(run.summary.all.turnChecks, 1);
+  assert.deepEqual(summarize(structuredClone(run)), run.summary);
+  for (const change of [
+    (o) => delete o.turnOverviews,
+    (o) => (o.overviews = 2),
+    (o) => o.turnOverviews.pop(),
+    (o) => (o.turnPreviews = [o.first[2].pin]),
+    (o) => (o.first[2].level = 'l0'),
+    (o) => (o.check.id = 3),
+    (o) => (o.turnChecks[0].id = 2),
+    (o) => (o.check.pin = o.first[2].pin),
+    (o) => (o.reopened[3][1] = sha('changed restoration')),
+    (o) => (o.reopened[4][1] = sha('changed excerpt')),
+    (o) => (o.reopened[4] = o.reopened[5]),
+    (o) => (o.reopened[5] = o.reopened[4]),
+    (o) => (o.extra[0] = o.extra[2]),
+    (o) => o.extra.reverse(),
+    (o, r) => r.turnSources.unshift(r.turnSources[0]),
+  ]) {
+    const copy = structuredClone(run);
+    delete copy.summary;
+    const [r] = copy.groups[0].rows;
+    change(r.observed, r);
+    assert.throws(() => summarize(copy));
+  }
+  const changed = structuredClone(run);
+  changed.groups[0].rows[0].observed.turnOverviews.reverse();
+  assert.throws(() => compareTranscripts(run, changed));
 });

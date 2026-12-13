@@ -228,7 +228,7 @@ async function audit({ positions, expansion, exchange }, evidence, links, body) 
   }
   const args = [reader, positions, links, body, copy, pins];
   const span = await auditLinkedExcerpt(...args);
-  const { previews, turns } = await auditLinkedTurns(...args);
+  const { previews, overviews, turns } = await auditLinkedTurns(...args);
   async function verify(item, range, expand) {
     const { page, block, start, end, text } = range;
     const id = checkPin(expand);
@@ -271,6 +271,7 @@ async function audit({ positions, expansion, exchange }, evidence, links, body) 
     reopened,
     check,
     ...(previews.length && { turnPreviews: previews.map(hash) }),
+    ...(overviews.length && { turnOverviews: overviews.map(hash) }),
     ...(turnChecks.length && { turnChecks }),
   };
 }
@@ -334,6 +335,7 @@ async function capture(state, query) {
     reopened: views.reopened,
     check: views.check,
     ...(views.turnPreviews && { turnPreviews: views.turnPreviews }),
+    ...(views.turnOverviews && { turnOverviews: views.turnOverviews }),
     ...(views.turnChecks && { turnChecks: views.turnChecks }),
   };
 }

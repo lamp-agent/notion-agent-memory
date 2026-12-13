@@ -155,14 +155,19 @@ function validateObservation(layout, obs, seq, turnSources) {
   }
   const initialReopens = obs.reopened.slice(0, obs.reopened.length - extra.length);
   const previews = new Map();
-  if (Object.hasOwn(obs, 'turnPreviews')) {
-    const pins = obs.turnPreviews;
-    assert.ok(request && Array.isArray(pins) && pins.length && pins.length <= 10);
+  for (const [key, level] of [
+    ['turnPreviews', 'l0'],
+    ['turnOverviews', 'l1'],
+  ]) {
+    if (!Object.hasOwn(obs, key)) continue;
+    const pins = obs[key];
+    assert.ok(request && Array.isArray(pins) && pins.length && previews.size + pins.length <= 10);
+    if (level === 'l1') assert.ok(pins.length <= overviews);
     for (const pin of pins) {
       digest(pin);
       assert.ok(!previews.has(pin));
       const parts = first.filter((p) => p.pin === pin);
-      assert.ok(parts.length === 1 && parts[0].level === 'l0');
+      assert.ok(parts.length === 1 && parts[0].level === level);
       // A narrow selector derived by opening a group did not appear in
       // recall. Require the actual initial single-block reopen as well.
       const opened = initialReopens.filter(([id]) => id === pin);
@@ -170,22 +175,36 @@ function validateObservation(layout, obs, seq, turnSources) {
       previews.set(pin, opened[0]);
     }
   }
-  let checks = [];
-  if (Object.hasOwn(obs, 'turnChecks')) {
-    checks = obs.turnChecks;
-    assert.equal(check, null);
-    assert.ok(Array.isArray(checks) && checks.length && checks.length <= 8);
-    assert.ok(checks.length <= previews.size);
-    assert.ok(Array.isArray(turnSources) && turnSources.length === checks.length);
-  } else {
-    assert.equal(turnSources, undefined);
-    if (check !== null) {
-      assert.ok(overviews && check);
-      checks = [check];
-    }
+  // Whole passages are reopened first, then an optional L1 excerpt,
+  // then dialogue windows. Only the latter have line-boundary receipts.
+  const checks = [];
+  if (check !== null) {
+    assert.ok(overviews && check);
+    checks.push(check);
   }
+  const turnBase = checks.length;
+  if (Object.hasOwn(obs, 'turnChecks')) {
+    const turns = obs.turnChecks;
+    assert.ok(Array.isArray(turns) && turns.length && turns.length <= 8);
+    assert.ok(turns.length <= previews.size);
+    assert.ok(Array.isArray(turnSources) && turnSources.length === turns.length);
+    checks.push(...turns);
+  } else assert.equal(turnSources, undefined);
   const whole = extra.length - checks.length;
   assert.ok(whole >= 0 && extra.slice(0, whole).every((p) => !p.partial));
+  if (obs.turnChecks && (check || whole))
+    assert.ok(obs.turnOverviews, 'Mixed turns require dialogue overviews');
+  // The same single-block selector must reopen the identical source, even
+  // when its final use was a restoration or an excerpt rather than a turn.
+  if (obs.turnOverviews || obs.turnChecks) {
+    for (const [i, part] of extra.entries()) {
+      const opened = obs.reopened.at(i - extra.length);
+      assert.equal(opened[0], part.pin);
+      const origin = initial.get([part.page, part.block].join('/'));
+      if (origin) assert.equal(part.pin, origin.pin);
+      if (previews.has(part.pin)) assert.deepEqual(opened, previews.get(part.pin));
+    }
+  }
   for (const [i, verified] of checks.entries()) {
     const part = extra[whole + i];
     const origin = initial.get([verified.page, verified.block].join('/'));
@@ -199,11 +218,10 @@ function validateObservation(layout, obs, seq, turnSources) {
     );
     assert.deepEqual(part.intervals, [[verified.start, verified.end]]);
     assert.equal(origin.pin, part.pin);
-    if (check) assert.equal(origin.level, 'l1');
+    if (i < turnBase) assert.equal(origin.level, 'l1');
     else {
-      assert.equal(origin.level, 'l0');
-      assert.deepEqual(obs.reopened.at(i - checks.length), previews.get(part.pin));
-      checkTurnSource(layout, turnSources[i], part, verified);
+      assert.ok(previews.has(part.pin));
+      checkTurnSource(layout, turnSources[i - turnBase], part, verified);
     }
   }
   assert.equal(prompt.id, seq);
@@ -250,7 +268,9 @@ function samples(run) {
       const { observed, targets } = r;
       if (mode === 'linked') {
         assert.ok(
-          !Object.hasOwn(observed, 'turnPreviews') && !Object.hasOwn(observed, 'turnChecks'),
+          !Object.hasOwn(observed, 'turnPreviews') &&
+            !Object.hasOwn(observed, 'turnOverviews') &&
+            !Object.hasOwn(observed, 'turnChecks'),
           'Dialogue previews require an explicit dialogue mode',
         );
       }
@@ -312,6 +332,7 @@ function totals(rows) {
       rate: rows.length ? allTurnsFull / rows.length : null,
     };
   };
+  const requested = (r) => !!(r.observed.turnPreviews || r.observed.turnOverviews);
   const reads = {};
   for (const {
     observed: { status },
@@ -326,8 +347,8 @@ function totals(rows) {
     reads,
     withOverviews: sum((r) => !!r.observed.overviews),
     excerpt: sum((r) => !!r.observed.check),
-    ...(rows.some((r) => r.observed.turnPreviews) && {
-      withTurnPreviews: sum((r) => !!r.observed.turnPreviews),
+    ...(rows.some(requested) && {
+      withTurnPreviews: sum(requested),
       withTurns: sum((r) => !!r.observed.turnChecks),
       turnChecks: sum((r) => r.observed.turnChecks?.length ?? 0),
     }),
@@ -389,7 +410,10 @@ export function compareTranscripts(before, after) {
     const request = !equal(x.request, y.request),
       response = !equal(x.response, y.response);
     const wholeChanged = !equal(whole(x), whole(y));
-    if (!request) assert.deepEqual(x.turnPreviews, y.turnPreviews);
+    if (!request) {
+      assert.deepEqual(x.turnPreviews, y.turnPreviews);
+      assert.deepEqual(x.turnOverviews, y.turnOverviews);
+    }
     if (!response) assert.deepEqual(x.extra, y.extra);
     if (initial || request || response || wholeChanged)
       changedRows.push({
