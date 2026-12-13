@@ -175,6 +175,18 @@ test('the same MCP client opts into dialogue windows without changing the initia
   );
   assert.deepEqual(opted.first, base.first);
   assert.deepEqual(summarize(JSON.parse(JSON.stringify(dialogue))), dialogue.summary);
+  const extended = await evaluateTranscripts(worlds, observeTranscripts, 'dialogue_overviews');
+  const expanded = extended.groups[0].rows[0].observed;
+  assert.deepEqual(expanded.first, opted.first);
+  assert.equal(
+    expanded.prompt.request.bytes - opted.prompt.request.bytes,
+    Buffer.byteLength(',"dialogue_overviews":"true"'),
+  );
+  assert.deepEqual(compareTranscripts(dialogue, extended).modes, {
+    before: 'dialogue',
+    after: 'dialogue_overviews',
+  });
+  assert.deepEqual(summarize(JSON.parse(JSON.stringify(extended))), extended.summary);
   const missingMode = structuredClone(dialogue);
   delete missingMode.mode;
   assert.throws(() => summarize(missingMode), /explicit dialogue mode/);
@@ -187,7 +199,7 @@ test('the same MCP client opts into dialogue windows without changing the initia
   assert.deepEqual(compareTranscripts(dialogue, linked).turnLosses, paired.turnWins);
   assert.throws(() => compareTranscripts(linked, { ...dialogue, runner: sha('other') }));
   assert.throws(() => compareTranscripts(linked, { ...dialogue, settings: { limit: 1 } }));
-  for (const mode of [null, 'auto', true, '']) {
+  for (const mode of [null, 'auto', 'dialogue-overviews', true, '']) {
     await assert.rejects(observeTranscripts([], [], mode));
     assert.throws(() => summarize({ ...dialogue, mode }));
     assert.throws(() => compareTranscripts(linked, { ...dialogue, mode }));
@@ -512,6 +524,8 @@ test('replay binds each turn to the first pin, reopened source, displayed range 
   o.reopened.splice(3, 0, structuredClone(o.reopened[2]));
   r.linked = coverage([...o.first, ...o.extra], r.targets);
   assert.throws(() => summarize(mixed), /Mixed turns require dialogue overviews/);
+  mixed.mode = 'dialogue_overviews';
+  assert.throws(() => summarize(mixed), /Mixed turns require dialogue overviews/);
   for (const change of [
     (o) => (o.limited = false),
     (o) => (o.check = o.turnChecks[0]),
@@ -603,7 +617,21 @@ test('replay keeps a restored passage, a mid-line excerpt and an L1 turn bound t
     turnChecks: [verify(window, 3)],
   };
   const qa = [{ question: 'Q', category: 1, evidence: ['b', 'd', 'f'] }];
-  const run = await evaluateTranscripts([{ conversation, qa }], async () => [observed], 'dialogue');
+  const run = await evaluateTranscripts(
+    [{ conversation, qa }],
+    async (_pages, _queries, mode) => {
+      assert.equal(mode, 'dialogue_overviews');
+      return [observed];
+    },
+    'dialogue_overviews',
+  );
+  assert.equal(run.mode, 'dialogue_overviews');
+  const missingMode = structuredClone(run);
+  delete missingMode.mode;
+  assert.throws(() => summarize(missingMode), /explicit dialogue mode/);
+  const legacy = { ...run, mode: 'dialogue' };
+  assert.throws(() => summarize(legacy), /dialogue_overviews mode/);
+  assert.throws(() => compareTranscripts(run, legacy), /dialogue_overviews mode/);
   const [row] = run.groups[0].rows;
   assert.deepEqual(row.linked.bits, [true, true, true]);
   assert.equal(row.turnSources.length, 1);

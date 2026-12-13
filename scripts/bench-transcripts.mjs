@@ -116,7 +116,7 @@ function turnSources(pages, observed) {
 }
 
 export async function evaluateTranscripts(worlds, observe = observeTranscripts, mode = 'linked') {
-  assert.ok(mode === 'linked' || mode === 'dialogue');
+  assert.ok(['linked', 'dialogue', 'dialogue_overviews'].includes(mode));
   assert.ok(Array.isArray(worlds) && worlds.length);
   const groups = [],
     skipped = { adversarial: 0, noEvidence: 0, unresolved: 0 };
@@ -163,7 +163,7 @@ export async function evaluateTranscripts(worlds, observe = observeTranscripts, 
     }
     // This is the only engine boundary. No answer, label or position enters.
     const observed =
-      mode === 'dialogue' ? await observe(pages, queries, mode) : await observe(pages, queries);
+      mode === 'linked' ? await observe(pages, queries) : await observe(pages, queries, mode);
     assert.equal(hash(pages), source);
     assert.equal(observed.length, table.length);
     const rows = observed.map((run, i) => {
@@ -179,7 +179,7 @@ export async function evaluateTranscripts(worlds, observe = observeTranscripts, 
     });
     groups.push({ group, original, source, layout, omitted, rows });
   }
-  const run = { ...(mode === 'dialogue' && { mode }), total, n, marked, skipped, groups };
+  const run = { ...(mode !== 'linked' && { mode }), total, n, marked, skipped, groups };
   return { ...run, summary: summarize(run) };
 }
 
@@ -269,7 +269,7 @@ if (import.meta.main) {
   const [first, second, third, ...rest] = process.argv.slice(2);
   const check = first === '--check',
     compare = first === '--compare',
-    dialogue = first === '--dialogue';
+    dialogue = first === '--dialogue' || first === '--dialogue-overviews';
   if (
     !first ||
     !second ||
@@ -279,14 +279,14 @@ if (import.meta.main) {
     (!check && !compare && !dialogue && first.startsWith('--'))
   )
     throw new Error(
-      'Expected [--dialogue] locomo10.json LICENSE.txt (CC BY-NC 4.0), --check run.json or --compare before.json after.json',
+      'Expected [--dialogue | --dialogue-overviews] locomo10.json LICENSE.txt (CC BY-NC 4.0), --check run.json or --compare before.json after.json',
     );
   try {
     const report =
       check || compare
         ? replay(second, third)
         : dialogue
-          ? await measure(second, third, 'dialogue')
+          ? await measure(second, third, first === '--dialogue' ? 'dialogue' : 'dialogue_overviews')
           : await measure(first, second);
     console.log(JSON.stringify(report));
   } catch (error) {

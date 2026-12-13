@@ -278,10 +278,12 @@ async function audit({ positions, expansion, exchange }, evidence, links, body) 
 
 async function capture(state, query) {
   const { calls, exchange, mode } = state;
+  const overviews = mode === 'dialogue_overviews';
   calls.length = 0;
   const wire = await exchange('prompts/get', 'answer-from-memory', {
     question: query,
-    follow_clues: mode,
+    follow_clues: overviews ? 'dialogue' : mode,
+    ...(overviews && { dialogue_overviews: 'true' }),
   });
   const { messages } = wire.got.result;
   assert.equal(messages.length, 4);
@@ -297,8 +299,11 @@ async function capture(state, query) {
   const request = calls[1]?.request ?? null;
   const extra = calls[1]?.extra ?? null;
   const initialView = structuredClone(evidence);
-  const planned =
-    mode === 'dialogue' ? planLinks(query, initialView, true) : planLinks(query, initialView);
+  const planned = overviews
+    ? planLinks(query, initialView, true, true)
+    : mode === 'dialogue'
+      ? planLinks(query, initialView, true)
+      : planLinks(query, initialView);
   assert.deepEqual(request, planned ?? null);
   assert.equal(calls.length, request ? 2 : 1);
   if (request) {
@@ -341,7 +346,7 @@ async function capture(state, query) {
 }
 
 export async function observeTranscripts(pages, queries, mode = 'linked') {
-  assert.ok(mode === 'linked' || mode === 'dialogue');
+  assert.ok(['linked', 'dialogue', 'dialogue_overviews'].includes(mode));
   const { engine, positions, close } = buildStore(pages);
   const expansion = new MemoryExpansion(engine.store, {}, 1024);
   const calls = [];

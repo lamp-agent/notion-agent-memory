@@ -239,10 +239,10 @@ function validateObservation(layout, obs, seq, turnSources) {
 }
 
 // The original wire format omits the prompt mode. Only the explicit
-// dialogue option adds a field, so old linked files remain replayable.
+// dialogue options add a field, so old linked files remain replayable.
 export function transcriptMode(run) {
   if (!Object.hasOwn(run, 'mode')) return 'linked';
-  assert.equal(run.mode, 'dialogue');
+  assert.ok(run.mode === 'dialogue' || run.mode === 'dialogue_overviews');
   return run.mode;
 }
 
@@ -272,6 +272,11 @@ function samples(run) {
             !Object.hasOwn(observed, 'turnOverviews') &&
             !Object.hasOwn(observed, 'turnChecks'),
           'Dialogue previews require an explicit dialogue mode',
+        );
+      } else if (mode === 'dialogue') {
+        assert.ok(
+          !Object.hasOwn(observed, 'turnOverviews'),
+          'L1 previews require dialogue_overviews mode',
         );
       }
       for (const t of targets) {
