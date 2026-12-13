@@ -1362,3 +1362,36 @@ test('a focused subject favors nearby continuation and a clipped word cannot cre
   const clipped = sentenceFocus('piano relocate', [{ body, shown }]);
   assert.ok(clipped.length && clipped.every(({ score }) => Number.isFinite(score)));
 });
+
+test('a focused L1 can clip a paragraph shorter than 158 code points when it contains emoji', async (t) => {
+  const { createFocusLocator, excerptAt } = await import('../dist/storage/segmenter.js');
+  const { recallQuery } = await import('../dist/storage/recall-query.js');
+  const question = 'Pear dock';
+  const answer = 'Pear east.';
+  const body = answer + ' ' + '雨'.repeat(116) + '🛶'.repeat(16) + '。Pear dock.';
+  assert.ok([...body].length < 158 && body.length > 158);
+  const offset = createFocusLocator(recallQuery(question).terms)(body, 158);
+  const view = excerptAt(body, offset, 158);
+  assert.ok(view.startsWith('…') && view.endsWith('Pear dock.') && !view.includes(answer));
+  const {
+    ids: [a],
+    pin,
+    read,
+    reader,
+  } = fixture(t, [body]);
+  const { excerpt } = await read([await pin(a)], {
+    question,
+    overviews: [{ chunk_id: a[0], digest: canonicalHash(view) }],
+  });
+  assert.ok(excerpt?.text.includes(answer));
+  assert.equal(excerpt.start, 0);
+  const quote = [...body].slice(excerpt.start, excerpt.end).join('');
+  assert.ok(quote.startsWith(answer));
+  assert.ok(excerpt.text.includes(quote));
+  const verified = decode(
+    await reader.expand({ ...excerpt.expand, text_offset: excerpt.start, verify_quote: quote }),
+  );
+  assert.equal(verified.quote_check.status, 'found');
+  assert.equal(verified.quote_check.start, excerpt.start);
+  assert.equal(verified.quote_check.end, excerpt.end);
+});

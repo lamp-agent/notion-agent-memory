@@ -14,7 +14,8 @@ export type LinkedExcerpt = Mention & { start: number; end: number };
 function shownRange(source: Source, locate: ReturnType<typeof createFocusLocator>) {
   const { row, digest } = source;
   const body = row.text;
-  if (body !== row.original || row.text_length <= 158 || /\p{Surrogate}/u.test(body)) return;
+  // Focused previews are clipped in UTF-16 units, even when SQLite counts fewer code points.
+  if (body !== row.original || body.length <= 158 || /\p{Surrogate}/u.test(body)) return;
   const points = [...body];
   const sample = points.slice(0, 620);
   const length = Buffer.byteLength(sample.join('')) > sample.length * 1.6 ? 158 : 620;
