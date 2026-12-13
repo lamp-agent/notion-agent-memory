@@ -7,7 +7,7 @@
 需要 **Node.js 24.22.1+**。在本地克隆并运行内置演示：
 
 ```sh
-git clone https://github.com/GoldArowana/notion-agent-memory.git
+git clone https://github.com/lamp-agent/notion-agent-memory.git
 cd notion-agent-memory
 npm ci
 npm run demo

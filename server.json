@@ -1,10 +1,10 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
-  "name": "io.github.GoldArowana/notion-agent-memory",
+  "name": "io.github.lamp-agent/notion-agent-memory",
   "title": "Notion Agent Memory",
   "description": "Recall, capture, and update human-editable Notion memories with block-level citations.",
   "repository": {
-    "url": "https://github.com/GoldArowana/notion-agent-memory",
+    "url": "https://github.com/lamp-agent/notion-agent-memory",
     "source": "github"
   },
   "version": "2.1.0",

@@ -10,7 +10,7 @@ Thank you for helping make local AI harnesses remember user and project context 
 ## Local Development Workflow
 
 ```sh
-git clone https://github.com/GoldArowana/notion-agent-memory.git
+git clone https://github.com/lamp-agent/notion-agent-memory.git
 cd notion-agent-memory
 npm ci
 npm run check

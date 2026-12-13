@@ -4,56 +4,30 @@
 
 # Notion Agent Memory
 
-**Turn Notion into a sub-15 ms, human-editable long-term memory layer for Claude Code, Codex, Cursor, Windsurf, Antigravity & OpenClaw.**
+**Give Claude Code, Codex, Cursor and OpenClaw long-term memory you can edit in Notion.**
 
-_Your AI coding harness is brilliant — until every new session forgets who you are, how you work, and why you ditched MySQL for PostgreSQL._
+Correct a decision on your phone. After the next sync, your agent can find it locally and cite the original Notion block. When two notes disagree, open the passages side by side.
 
-[![CI](https://github.com/GoldArowana/notion-agent-memory/actions/workflows/ci.yml/badge.svg)](https://github.com/GoldArowana/notion-agent-memory/actions/workflows/ci.yml)
+[![CI](https://github.com/lamp-agent/notion-agent-memory/actions/workflows/ci.yml/badge.svg)](https://github.com/lamp-agent/notion-agent-memory/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Node.js >= 24.22.1](https://img.shields.io/badge/Node.js-%3E%3D24.22.1-339933?logo=node.js&logoColor=white)](.nvmrc)
-[![Tests](https://img.shields.io/badge/Tests-477%20passing-22c55e)](https://github.com/GoldArowana/notion-agent-memory/actions/workflows/ci.yml)
 [![Runtime Deps](https://img.shields.io/badge/Runtime%20Deps-2-38bdf8)](package.json)
-[![Glama MCP](https://img.shields.io/badge/MCP-Glama%20Directory-f59e0b)](https://glama.ai/mcp/servers/GoldArowana/notion-agent-memory)
 
-**English** · **[简体中文](README.zh-CN.md)** · [10s Offline Demo](#-try-it-in-10-seconds-zero-accounts-zero-api-keys) · [60s Setup](#-60-second-setup-with-your-notion) · [Harness Guide](docs/HARNESS.md) · [Architecture](docs/ARCHITECTURE.md)
+**English** · **[简体中文](README.zh-CN.md)** · [10s Offline Demo](#try-it-in-10-seconds-zero-accounts-zero-api-keys) · [60s Setup](#60-second-setup-with-your-notion) · [Harness Guide](docs/HARNESS.md) · [Architecture](docs/ARCHITECTURE.md)
 
 </div>
 
 ---
 
-## Why This Exists
+## How memory works
 
-Modern AI harnesses don't fail because the underlying model is weak — they fail because **they wake up with total amnesia about you and your projects**:
-
-- **`CLAUDE.md` / `AGENTS.md` files rot.** They are static text files that bloat quickly, stay stuck on one machine, can't be edited cleanly from your phone, have no temporal history, and don't adapt by relevance.
-- **Cloud memory SaaS (Mem0 / Zep / hosted memory)** locks your personal context inside an opaque black box you can't easily read, curate, or fix when an agent remembers something wrong.
-- **Official Notion MCP** hits the live Notion API on every call — slow, rate-limited, noisy in raw block JSON, with no offline index, no temporal belief history, no token budgeter, and no prompt-injection firewall.
-
-**Notion Agent Memory** takes a first-principles split:
-
-1. **Notion is the human-editable source of truth.** Read, organize, and edit your AI's brain from desktop or phone in native Notion blocks (zero ugly base64 hacks; minimal-diff block patching preserves your block IDs, comments, and edits).
-2. **Local SQLite is the sub-15 ms cognitive runtime.** FTS5 multilingual BM25, optional SIMD vector search, 12-iteration Personalized PageRank over Notion relations/mentions, temporal supersession & time-travel (`as_of_iso`), Ebbinghaus activation decay, L0/L1/L2 token budgeting, and a provenance firewall for untrusted web clippings.
-3. **One command bridges every local AI harness.** `SessionStart` hooks + native MCP Resources (`memory://profile`, `memory://context/{scope}`) + MCP Prompts + a lean 8-tool `--toolset memory` profile inject your **Global User Profile + Auto-Scoped Project Context** automatically before you even type your first prompt.
+1. **Edit in Notion.** Keep preferences, project decisions and reminders in ordinary pages. Each result links back to its source.
+2. **Search locally.** Sync to SQLite and filter by project, time and keywords. Offline reads use your last synced copy.
+3. **Check the evidence.** Ask the [`answer-from-memory` MCP prompt](docs/MEMORY.md#answer-from-memory) for sources. For questions that span sessions, you can [search other conversations](docs/MEMORY.md#search-other-conversations). If a source has changed, recall it again before quoting.
 
 <p align="center">
   <img src="docs/assets/context-loop.svg" alt="The Harness Context Loop" width="100%" />
 </p>
-
----
-
-## How It Compares
-
-| Capability                                               | `CLAUDE.md` / `AGENTS.md` | Official Notion MCP | Cloud Memory SaaS |          **Notion Agent Memory**          |
-| :------------------------------------------------------- | :-----------------------: | :-----------------: | :---------------: | :---------------------------------------: |
-| Human-editable on desktop & phone                        |          Partial          |         Yes         |     Opaque UI     |      **Yes (Native Notion Blocks)**       |
-| Auto-injected at session start (Hooks + MCP Resources)   |        Static file        |  Manual tool call   |     SDK / MCP     |    **Yes (`SessionStart` Hook + MCP)**    |
-| Global user profile + auto-scoped repo context           |          Manual           |       Manual        |      Partial      | **Yes (Layered + `.notion-memory.json`)** |
-| Sub-15 ms local recall & offline fallback                |            N/A            |  Live API latency   |   Cloud latency   | **Yes (Local SQLite WAL + FTS5 + SIMD)**  |
-| Temporal supersession & `as_of` time-travel              |            No             |         No          |      Partial      | **Yes (`MySQL` → `PostgreSQL` lineage)**  |
-| Minimal-diff Notion editing (keeps block IDs & comments) |            N/A            |     Overwrites      |        N/A        |    **Yes (1 PATCH on 20-block page)**     |
-| Multimodal search (Images, PDFs, Audio, Video citations) |            No             |         No          |      Rarely       | **Yes (Page # & ms timestamp citations)** |
-| Prompt-injection firewall for untrusted clippings        |            No             |         No          |      Rarely       |  **Yes (`<untrusted_external_memory>`)**  |
-| Zero SaaS fees / zero vendor lock-in                     |            Yes            |         Yes         |  Paid / Lock-in   |      **Yes (MIT · 2 runtime deps)**       |
 
 ---
 
@@ -62,7 +36,7 @@ Modern AI harnesses don't fail because the underlying model is weak — they fai
 Requires **Node.js 24.22.1+**. Run the full offline Harness Context Demo — two real MCP sessions talking to a simulated Notion API and a temporary SQLite index, cleaned up automatically on exit:
 
 ```sh
-git clone https://github.com/GoldArowana/notion-agent-memory.git
+git clone https://github.com/lamp-agent/notion-agent-memory.git
 cd notion-agent-memory
 npm ci
 npm run demo
@@ -238,7 +212,7 @@ To [follow clues across notes](docs/MEMORY.md#follow-clues-across-notes), set `f
 
 [Measure evidence in long transcripts](docs/TRANSCRIPTS.md) to see what happens when a session becomes a multiline note. A turn only counts when the agent can read its speaker and entire text in one displayed span.
 
-All numbers measured on the real SQLite + compiled WebAssembly SIMD vector kernel and real test harnesses (excluding remote LLM/network latency):
+These earlier local measurements cover specific workloads. They exclude remote model and network latency. Check the [latest CI run](https://github.com/lamp-agent/notion-agent-memory/actions/workflows/ci.yml) for the current test results.
 
 | Workload                                                    | Measured Result                     | Notes                                                              |
 | :---------------------------------------------------------- | :---------------------------------- | :----------------------------------------------------------------- |
@@ -247,7 +221,6 @@ All numbers measured on the real SQLite + compiled WebAssembly SIMD vector kerne
 | Exact Top-10 vector search (50,000 × 384-d vectors)         | **14.22 ms** p50 / **14.40 ms** p95 | Compiled WASM float64 SIMD kernel (`src/search/dot-kernel.wat`)    |
 | 12-iteration PPR graph recall (20,000 pages / 60,000 edges) | **4.08 ms** p50 / **4.50 ms** p95   | Bounded 3-hop neighborhood honoring scope & validity boundaries    |
 | Single-paragraph edit in 20-block page with media           | **1 Notion PATCH**                  | All 20 native block IDs preserved; identical round-trip = 0 writes |
-| Automated test suite (Linux, Windows, macOS CI)             | **477 / 477 passed**                | 0 failed, 0 skipped · Only **2** runtime npm dependencies          |
 
 ---
 
@@ -268,9 +241,9 @@ All numbers measured on the real SQLite + compiled WebAssembly SIMD vector kerne
 
 ## Contributing & Security
 
-- Found a bug or want a new harness connector? Open an [Issue](https://github.com/GoldArowana/notion-agent-memory/issues) or read [CONTRIBUTING.md](CONTRIBUTING.md).
+- Found a bug or want a new harness connector? Open an [Issue](https://github.com/lamp-agent/notion-agent-memory/issues) or read [CONTRIBUTING.md](CONTRIBUTING.md).
 - Security & privacy model (local SQLite permissions, SSRF pinning, prompt-injection boundaries): see [SECURITY.md](SECURITY.md).
-- Run the full verification suite locally with `npm run check` (strict TypeScript 7, Prettier, and all 477 tests).
+- Run the full verification suite locally with `npm run check` (strict TypeScript 7, Prettier, and the full test suite).
 
 <div align="center">
 

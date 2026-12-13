@@ -4,58 +4,30 @@
 
 # Notion Agent Memory
 
-**把 Notion 变成 Claude Code、Codex、Cursor、Windsurf、Antigravity 与 OpenClaw 的毫秒级本地长期记忆大脑。**
+**用 Notion 编辑长期记忆，让 Claude Code、Codex、Cursor 和 OpenClaw 从本地检索并引用原文。**
 
-_本地 AI Harness 并不笨——它只是每次开新窗口都会彻底失忆：忘了你是谁、忘了你的代码规范、忘了为什么团队把 MySQL 换成了 PostgreSQL。_
+在手机上更正一次决定，下次同步后，智能体就能查到新记录。遇到前后冲突的说法，可以打开对应的 Notion 段落核对。
 
-[![CI](https://github.com/GoldArowana/notion-agent-memory/actions/workflows/ci.yml/badge.svg)](https://github.com/GoldArowana/notion-agent-memory/actions/workflows/ci.yml)
+[![CI](https://github.com/lamp-agent/notion-agent-memory/actions/workflows/ci.yml/badge.svg)](https://github.com/lamp-agent/notion-agent-memory/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Node.js >= 24.22.1](https://img.shields.io/badge/Node.js-%3E%3D24.22.1-339933?logo=node.js&logoColor=white)](.nvmrc)
-[![Tests](https://img.shields.io/badge/Tests-477%20passing-22c55e)](https://github.com/GoldArowana/notion-agent-memory/actions/workflows/ci.yml)
 [![Runtime Deps](https://img.shields.io/badge/Runtime%20Deps-2-38bdf8)](package.json)
-[![Glama MCP](https://img.shields.io/badge/MCP-Glama%20Directory-f59e0b)](https://glama.ai/mcp/servers/GoldArowana/notion-agent-memory)
 
-[English](README.md) · **简体中文** · [10 秒免账号体验](#-10-秒免账号体验零密钥零配置) · [60 秒接入你的 Notion](#-60-秒接入你自己的-notion) · [Harness 接入指南](docs/HARNESS.md) · [系统架构](docs/ARCHITECTURE.md)
+[English](README.md) · **简体中文** · [10 秒免账号体验](#10-秒免账号体验零密钥零配置) · [60 秒接入你的 Notion](#60-秒接入你自己的-notion) · [Harness 接入指南](docs/HARNESS.md) · [系统架构](docs/ARCHITECTURE.md)
 
 </div>
 
 ---
 
-## 为什么做这个项目？（第一性原理）
+## 记忆如何工作
 
-今天的本地 AI 编程工具（Claude Code、Codex、Cursor、OpenClaw 等）在推理和工具调用上已经很强了，但实际用起来依然经常「答非所问、反复踩同一个坑」。根因只有一个：**Harness 缺乏持续演进、跨会话、跨工具的用户上下文。**
-
-现有方案各有硬伤：
-
-- **本地 `CLAUDE.md` / `AGENTS.md`**：静态死文档。越写越长、跨设备不同步、手机上没法随手改、没有时间版本、无法按相关性动态召回。
-- **云端记忆 SaaS（Mem0 / Zep 等）**：黑盒托管。AI 记错了你很难像改笔记一样直接打开修订，存在厂商锁定与持续月费。
-- **Notion 官方 MCP**：每次提问实时打公网 API，慢、限流、塞进大量冗余 JSON 消耗上下文窗口，既没有本地离线索引，也没有时间线替代与提示词注入防护。
-
-**Notion Agent Memory 用最干净的架构彻底补齐这块短板：**
-
-1. **Notion 是你随时可看可改的「人类友好大脑」**：电脑和手机都能直接编辑原生 Notion 块（不塞难看的 Base64 垃圾块；最小差异块更新，改一段只发 1 次 PATCH，完整保留你的块 ID、评论和手工编辑）。
-2. **本地 SQLite 是亚 15 毫秒「认知检索引擎」**：内置中英文分词 FTS5、可选 SIMD 向量检索、12 轮 Personalized PageRank 多跳关系图谱、信念替代与时间旅行（`as_of_iso`）、艾宾浩斯遗忘/强化、L0/L1/L2 分层预算裁剪，以及外部剪藏的提示词注入防火墙。
-3. **一条命令打通所有本地 AI Harness**：通过 `SessionStart` Hook + 原生 MCP Resources（`memory://profile`、`memory://context/{scope}`）+ 精简 8 工具 `--toolset memory`，在你敲下第一句话之前，就把 **全局个人画像 + 当前仓库项目上下文 + 到期提醒** 自动注入到位。
+1. **在 Notion 里维护原文。** 用页面记录偏好、项目决定和待办。每条结果保留来源，便于回到原文修改。
+2. **在本地搜索。** 同步到 SQLite 后，按项目、时间和关键词查找。断网时能读到上次同步的内容。
+3. **回答前核对。** 用 MCP 提示词 [`answer-from-memory`](docs/MEMORY.md#answer-from-memory) 查找依据。问题涉及几次谈话时，可按需[查找其他对话](docs/MEMORY.md#search-other-conversations)。如果原文已变更，请重新检索再引用。
 
 <p align="center">
   <img src="docs/assets/context-loop.svg" alt="Harness 上下文闭环" width="100%" />
 </p>
-
----
-
-## 方案对比
-
-| 核心能力                                         | `CLAUDE.md` / `AGENTS.md` | Notion 官方 MCP | 云端记忆 SaaS |           **Notion Agent Memory**            |
-| :----------------------------------------------- | :-----------------------: | :-------------: | :-----------: | :------------------------------------------: |
-| 电脑 & 手机随时直接阅读、修改记忆                |           勉强            |      支持       |  黑盒难编辑   |        **原生 Notion 块，所见即所得**        |
-| 会话启动自动注入上下文（Hook + MCP）             |         静态全量          |   需手动调用    |   依赖 SDK    |    **`SessionStart` Hook + MCP 原生注入**    |
-| 全局个人画像 + 仓库级项目上下文分层              |         手工维护          |    手工维护     |   部分支持    |       **自动识别仓库作用域，分层叠加**       |
-| 亚 15ms 本地检索 & 断网离线可用                  |          无检索           |   实时 API 慢   |   云端延迟    |      **本地 SQLite WAL + FTS5 + SIMD**       |
-| 决策演进替代 & 历史时间旅行（`as_of`）           |          不支持           |     不支持      |   部分支持    | **搜旧词 `MySQL` 自动指向最新 `PostgreSQL`** |
-| 最小差异更新（保留块 ID、评论与人工修改）        |          不适用           |     易覆盖      |    不适用     |      **20 块页面改一段仅发 1 次 PATCH**      |
-| 多模态检索（图片 OCR / PDF 页码 / 音视频时间戳） |          不支持           |     不支持      |   极少支持    |    **直接定位到 PDF 页码与录音秒级片段**     |
-| 外部剪藏提示词注入防火墙                         |          不支持           |     不支持      |   极少支持    |  **`<untrusted_external_memory>` 隔离告警**  |
-| 零月费 / 零厂商锁定 / 极简依赖                   |            是             |       是        |   付费锁定    |       **MIT 开源 · 仅 2 个运行时依赖**       |
 
 ---
 
@@ -64,7 +36,7 @@ _本地 AI Harness 并不笨——它只是每次开新窗口都会彻底失忆�
 安装 **Node.js 24.22.1+** 后，直接克隆运行离线演示。整个演示启动两个真实 MCP 会话、连接本地模拟 Notion 与临时 SQLite，退出自动清理，**不需要 Notion 账号或任何模型 Key**：
 
 ```sh
-git clone https://github.com/GoldArowana/notion-agent-memory.git
+git clone https://github.com/lamp-agent/notion-agent-memory.git
 cd notion-agent-memory
 npm ci
 npm run demo
@@ -240,16 +212,15 @@ notion-agent-memory doctor
 
 [长会话评测](docs/TRANSCRIPTS.md)把同一会话里的发言按原顺序合成多行笔记。即使检索到了正确的页，也要在显示给智能体的同一段原文中看全说话人和整条发言，才算找回这条证据。
 
-以下均为真实 SQLite 与编译态 WASM SIMD 内核实测数据（不含远端大模型网络耗时）：
+下表记录了此前在特定负载下的本地测量，不含远端模型与网络耗时。当前版本的测试结果见 [CI 记录](https://github.com/lamp-agent/notion-agent-memory/actions/workflows/ci.yml)。
 
-| 测试场景                                    | 实测结果                            | 说明                                                       |
-| :------------------------------------------ | :---------------------------------- | :--------------------------------------------------------- |
-| 会话上下文简报编译（`demo` 进程内）         | **3.8 ms**                          | 全局核心 + 项目核心 + 情境提醒，严格 UTF-8 字节预算        |
-| 5 万页合成库 `memory_bootstrap`             | **55 ms** 中位数                    | 稳定优先装入核心记忆，剩余空间按激活度填充                 |
-| 5 万条 384 维精确 Top-10 向量检索           | **14.22 ms** p50 / **14.40 ms** p95 | 原生 WASM float64 SIMD 内核（`src/search/dot-kernel.wat`） |
-| 2 万页 / 6 万边 12 轮 PPR 多跳图检索        | **4.08 ms** p50 / **4.50 ms** p95   | 跨 3 跳无共同关键词也能找回关联记忆，严守权限与有效期      |
-| 20 块含图视频页面修改其中 1 段              | **仅 1 次 Notion PATCH**            | 20 个块 ID 全部保留；原文无变更写回产生 0 次写入           |
-| 三平台自动化测试（Linux / Windows / macOS） | **477 / 477 全过**                  | 0 失败、0 跳过 · 仅 **2 个**运行时 npm 依赖                |
+| 测试场景                             | 实测结果                            | 说明                                                       |
+| :----------------------------------- | :---------------------------------- | :--------------------------------------------------------- |
+| 会话上下文简报编译（`demo` 进程内）  | **3.8 ms**                          | 全局核心 + 项目核心 + 情境提醒，严格 UTF-8 字节预算        |
+| 5 万页合成库 `memory_bootstrap`      | **55 ms** 中位数                    | 稳定优先装入核心记忆，剩余空间按激活度填充                 |
+| 5 万条 384 维精确 Top-10 向量检索    | **14.22 ms** p50 / **14.40 ms** p95 | 原生 WASM float64 SIMD 内核（`src/search/dot-kernel.wat`） |
+| 2 万页 / 6 万边 12 轮 PPR 多跳图检索 | **4.08 ms** p50 / **4.50 ms** p95   | 跨 3 跳无共同关键词也能找回关联记忆，严守权限与有效期      |
+| 20 块含图视频页面修改其中 1 段       | **仅 1 次 Notion PATCH**            | 20 个块 ID 全部保留；原文无变更写回产生 0 次写入           |
 
 ---
 
@@ -270,9 +241,9 @@ notion-agent-memory doctor
 
 ## 参与贡献与安全说明
 
-- 欢迎提 [Issue](https://github.com/GoldArowana/notion-agent-memory/issues) 反馈问题或建议新增支持的 AI 客户端，贡献流程见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+- 欢迎提 [Issue](https://github.com/lamp-agent/notion-agent-memory/issues) 反馈问题或建议新增支持的 AI 客户端，贡献流程见 [CONTRIBUTING.md](CONTRIBUTING.md)。
 - 本地缓存权限、SSRF 防护与提示词注入信任模型见 [SECURITY.md](SECURITY.md)。
-- 本地运行 `npm run check` 即可执行 TypeScript 严格检查、Prettier 格式校验和全部 477 项测试。
+- 本地运行 `npm run check` 即可执行 TypeScript 严格检查、Prettier 格式校验和全部测试。
 
 <div align="center">
 

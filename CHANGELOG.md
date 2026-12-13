@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+### Recall and citations
+
+- Improve multilingual matching and follow superseded terms to current memories. Recall can now show separately cited supporting passages, including nearby replies, within the response budget.
+- Add optional source versions to `memory_recall`. Use `--compact` or `--grouped` with CLI recall and `--json` to get reusable selectors. Direct recall still defaults to unpinned overviews.
+- Preserve historical filters when expanding a passage. Use `memory_expand` to verify one or several exact quotes, read surrounding paragraphs or trace a phrase across notes. If a source version no longer matches, repeat recall with the original filters.
+- Add the [`answer-from-memory` MCP prompt](docs/MEMORY.md#answer-from-memory) for checking claims, citing conflicting evidence and identifying gaps. It distinguishes the question date, the source’s explicit Notion `Occurred At` date and the validity filter. Filtering by date cannot recover earlier wording from an edited page.
+
+### Optional follow-up reads and evaluation
+
+- Use `recall --follow-clues` for related passages on current queries. The prompt also offers one extra read to recover clipped text, follow references across pages or retrieve complete dialogue lines. Searching additional conversations and changing transcript page selection are opt-in.
+- Add offline [recall](docs/RECALL.md) and [transcript](docs/TRANSCRIPTS.md) benchmarks to compare page coverage, visible quotes and complete turns under byte limits.
+
 ## 2.1.0 (2026-12-05)
 
 ### Harness-First Context Engine & Zero-Friction DX
