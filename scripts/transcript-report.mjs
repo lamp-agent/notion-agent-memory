@@ -220,7 +220,16 @@ function validateObservation(layout, obs, seq, turnSources) {
   return costs;
 }
 
+// The original wire format omits the prompt mode. Only the explicit
+// dialogue option adds a field, so old linked files remain replayable.
+export function transcriptMode(run) {
+  if (!Object.hasOwn(run, 'mode')) return 'linked';
+  assert.equal(run.mode, 'dialogue');
+  return run.mode;
+}
+
 function samples(run) {
+  const mode = transcriptMode(run);
   const skipped = { adversarial: 0, noEvidence: 0, unresolved: 0 };
   const rows = [];
   let marked = 0,
@@ -239,6 +248,12 @@ function samples(run) {
       indexes.push(r.index);
       digest(r.untrimmed);
       const { observed, targets } = r;
+      if (mode === 'linked') {
+        assert.ok(
+          !Object.hasOwn(observed, 'turnPreviews') && !Object.hasOwn(observed, 'turnChecks'),
+          'Dialogue previews require an explicit dialogue mode',
+        );
+      }
       for (const t of targets) {
         count(t.page);
         count(t.turn);
@@ -344,7 +359,7 @@ export function summarize(run) {
   return summary;
 }
 
-function controls({ engine, groups, summary, ...meta }) {
+function controls({ engine, groups, summary, mode, ...meta }) {
   return { ...meta, groups: groups.map(({ rows, ...group }) => group) };
 }
 export function compareTranscripts(before, after) {
@@ -395,6 +410,7 @@ export function compareTranscripts(before, after) {
   }
   const changed = (k) => changedRows.filter((r) => r[k]).length;
   return {
+    modes: { before: transcriptMode(before), after: transcriptMode(after) },
     initialChanged: changed('initial'),
     requestChanged: changed('request'),
     responseChanged: changed('response'),

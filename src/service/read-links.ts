@@ -17,6 +17,18 @@ import {
 import { nativeId, pinnedBlocks, skipBlocks } from './pinned-selector.js';
 import { compatibleWindows } from './read-around.js';
 import { complementaryExcerpt, type LinkedExcerpt } from './linked-excerpt.js';
+import { indirectDialogue, transcriptTurns, type TurnWindow } from './transcript-turns.js';
+
+const previewPins = z
+  .array(
+    z.strictObject({
+      chunk_id: nativeId,
+      digest: z.string().regex(/^[0-9a-f]{64}$/u),
+    }),
+  )
+  .min(1)
+  .max(10)
+  .exactOptional();
 
 export const linkOptions = z
   .strictObject({
@@ -29,24 +41,23 @@ export const linkOptions = z
         'Allow a repeat passage to point to a prior full row by zero-based same_page_as. It keeps its own text and expand. Default false.',
       ),
     restore_chunk_ids: z.array(nativeId).min(1).max(48).exactOptional(),
-    overviews: z
-      .array(
-        z.strictObject({
-          chunk_id: nativeId,
-          digest: z.string().regex(/^[0-9a-f]{64}$/u),
-        }),
-      )
-      .min(1)
-      .max(10)
-      .exactOptional()
-      .describe(
-        'Request at most one additional excerpt using spare bytes. For clipped, selected L1 blocks supply the SHA-256 of the UTF-8 JSON string of the decoded preview, retaining clipping marks but excluding badge and block locator.',
-      ),
+    turn_previews: previewPins.describe(
+      'For clipped single-block L0 dialogue previews, use the digest convention of overviews. Allow complete lines from partial dialogues in place of an empty or indirect read. Reuse the selected source pin by chunk_id.',
+    ),
+    overviews: previewPins.describe(
+      'Request at most one additional excerpt using spare bytes. For clipped, selected L1 blocks supply the SHA-256 of the UTF-8 JSON string of the decoded preview, retaining clipping marks but excluding badge and block locator.',
+    ),
     skip_chunk_ids: skipBlocks,
     max_bytes: paragraphBudget,
   })
   .refine(
-    ({ sources, overviews = [], restore_chunk_ids: restore = [], skip_chunk_ids: skip = [] }) => {
+    ({
+      sources,
+      overviews = [],
+      turn_previews: turns = [],
+      restore_chunk_ids: restore = [],
+      skip_chunk_ids: skip = [],
+    }) => {
       const ids = sources.flatMap((s) => s.chunk_ids);
       return (
         ids.length <= 48 &&
@@ -54,7 +65,13 @@ export const linkOptions = z
         new Set(ids).size === ids.length &&
         new Set(restore).size === restore.length &&
         restore.every((id) => ids.includes(id)) &&
-        new Set(overviews.map((o) => o.chunk_id)).size === overviews.length &&
+        new Set([...overviews, ...turns].map((o) => o.chunk_id)).size ===
+          overviews.length + turns.length &&
+        turns.every(
+          ({ chunk_id }) =>
+            !restore.includes(chunk_id) &&
+            sources.some((s) => s.chunk_ids.length === 1 && s.chunk_ids[0] === chunk_id),
+        ) &&
         overviews.every((o) => ids.includes(o.chunk_id)) &&
         skip.every((id) => !ids.includes(id)) &&
         sources.every(
@@ -198,11 +215,17 @@ export function readLinks(
   type Shared = Pick<Mention, 'text' | 'expand'> & { same_page_as: number };
   const passages: (Mention | Shared)[] = [];
   const origins = new Map<string, number>();
-  const result = (excerpt?: LinkedExcerpt) => ({
+  const result = (excerpt?: LinkedExcerpt, turns?: TurnWindow[]) => ({
     content: [
       {
         type: 'text' as const,
-        text: JSON.stringify({ selection, limited: excerpt ? true : limited, passages, excerpt }),
+        text: JSON.stringify({
+          selection,
+          limited: excerpt || turns ? true : limited,
+          passages: turns ? [] : passages,
+          excerpt,
+          turns,
+        }),
       },
     ],
   });
@@ -274,22 +297,49 @@ export function readLinks(
   }
   // Only selected, admitted seeds can contribute. A discovered neighbor
   // cannot turn a rejected secondary selection into a readable overview.
-  if (!args.overviews || max_bytes - size() < minimum) return result();
+  if (!args.overviews && !args.turn_previews) return result();
   const eligible = new Set(seeds.map((seed) => seed.id));
-  for (const { expand } of passages)
-    if ('chunk_ids' in expand) eligible.delete(expand.chunk_ids[0]!);
-  const excerptSources = args.overviews.flatMap(({ chunk_id, digest }) => {
-    const item = rows.get(chunk_id);
-    if (!item || !eligible.has(chunk_id)) return [];
-    const { row } = item;
-    const expand = pin(row);
-    return [{ row, digest, expand, ...metadata(row) }];
-  });
-  return result(
-    complementaryExcerpt(
+  const returned: Row[] = [];
+  for (const { expand } of passages) {
+    if (!('chunk_ids' in expand)) return result();
+    const id = expand.chunk_ids[0]!;
+    eligible.delete(id);
+    returned.push(rows.get(id)!.row);
+  }
+  if (args.overviews && max_bytes - size() >= minimum) {
+    const excerptSources = args.overviews.flatMap(({ chunk_id, digest }) => {
+      if (!eligible.has(chunk_id)) return [];
+      const { row } = rows.get(chunk_id)!;
+      return [{ row, digest, expand: pin(row), ...metadata(row) }];
+    });
+    const excerpt = complementaryExcerpt(
       question,
       excerptSources,
       (item) => Buffer.byteLength(JSON.stringify(result(item))) <= max_bytes,
-    ),
+    );
+    if (excerpt) return result(excerpt);
+  }
+  // A lead restoration, a physical reply or a completed trail always wins.
+  // Only trade an independent, indirect dialogue for direct evidence.
+  if (
+    !args.turn_previews ||
+    replies.length ||
+    (complete && trail.length) ||
+    returned.some((row) => pages.has(row.page_id)) ||
+    (returned.length &&
+      !indirectDialogue(
+        question,
+        returned.map((row) => row.original!),
+      ))
+  )
+    return result();
+  const previews = args.turn_previews.flatMap(({ chunk_id, digest }) =>
+    eligible.has(chunk_id) ? [{ row: rows.get(chunk_id)!.row, digest }] : [],
   );
+  const turns = transcriptTurns(
+    question,
+    previews,
+    (items) => Buffer.byteLength(JSON.stringify(result(undefined, items))) <= max_bytes,
+  );
+  return turns.length ? result(undefined, turns) : result();
 }

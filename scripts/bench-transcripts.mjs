@@ -12,6 +12,7 @@ import {
   maxPoints,
   stratum,
   summarize,
+  transcriptMode,
 } from './transcript-report.mjs';
 
 const dataset = '79fa87e90f04081343b8c8debecb80a9a6842b76a7aa537dc9fdf651ea698ff4';
@@ -113,7 +114,8 @@ function turnSources(pages, observed) {
     });
 }
 
-export async function evaluateTranscripts(worlds, observe = observeTranscripts) {
+export async function evaluateTranscripts(worlds, observe = observeTranscripts, mode = 'linked') {
+  assert.ok(mode === 'linked' || mode === 'dialogue');
   assert.ok(Array.isArray(worlds) && worlds.length);
   const groups = [],
     skipped = { adversarial: 0, noEvidence: 0, unresolved: 0 };
@@ -159,7 +161,8 @@ export async function evaluateTranscripts(worlds, observe = observeTranscripts) 
       marked += targets.length;
     }
     // This is the only engine boundary. No answer, label or position enters.
-    const observed = await observe(pages, queries);
+    const observed =
+      mode === 'dialogue' ? await observe(pages, queries, mode) : await observe(pages, queries);
     assert.equal(hash(pages), source);
     assert.equal(observed.length, table.length);
     const rows = observed.map((run, i) => {
@@ -175,7 +178,7 @@ export async function evaluateTranscripts(worlds, observe = observeTranscripts) 
     });
     groups.push({ group, original, source, layout, omitted, rows });
   }
-  const run = { total, n, marked, skipped, groups };
+  const run = { ...(mode === 'dialogue' && { mode }), total, n, marked, skipped, groups };
   return { ...run, summary: summarize(run) };
 }
 
@@ -203,7 +206,12 @@ function read(path) {
   const raw = readFileSync(path);
   const run = JSON.parse(raw[0] === 31 && raw[1] === 139 ? gunzipSync(raw) : raw);
   checkProtocol(run);
-  const report = { engine: run.engine, runSha256: sha(raw), ...summarize(run) };
+  const report = {
+    mode: transcriptMode(run),
+    engine: run.engine,
+    runSha256: sha(raw),
+    ...summarize(run),
+  };
   return { run, report };
 }
 function replay(path, other) {
@@ -227,7 +235,7 @@ function replay(path, other) {
   return result;
 }
 
-async function measure(dataPath, licensePath) {
+async function measure(dataPath, licensePath, mode = 'linked') {
   const file = readFileSync(dataPath);
   assert.equal(sha(file), dataset, 'Wrong LoCoMo data revision');
   assert.equal(sha(readFileSync(licensePath)), license, 'Wrong LoCoMo license revision');
@@ -248,7 +256,7 @@ async function measure(dataPath, licensePath) {
     longBytes,
     separator: 'LF',
     maxReadBytes,
-    ...(await evaluateTranscripts(JSON.parse(file))),
+    ...(await evaluateTranscripts(JSON.parse(file), observeTranscripts, mode)),
   };
   checkProtocol(run);
   assert.equal(buildDigest(), engine, 'Build changed during run');
@@ -259,19 +267,26 @@ async function measure(dataPath, licensePath) {
 if (import.meta.main) {
   const [first, second, third, ...rest] = process.argv.slice(2);
   const check = first === '--check',
-    compare = first === '--compare';
+    compare = first === '--compare',
+    dialogue = first === '--dialogue';
   if (
     !first ||
     !second ||
     rest.length ||
-    (compare ? !third : third !== undefined) ||
-    (!check && !compare && first.startsWith('--'))
+    (compare || dialogue ? !third : third !== undefined) ||
+    (dialogue && second.startsWith('--')) ||
+    (!check && !compare && !dialogue && first.startsWith('--'))
   )
     throw new Error(
-      'Expected locomo10.json LICENSE.txt (CC BY-NC 4.0), --check run.json or --compare before.json after.json',
+      'Expected [--dialogue] locomo10.json LICENSE.txt (CC BY-NC 4.0), --check run.json or --compare before.json after.json',
     );
   try {
-    const report = check || compare ? replay(second, third) : await measure(first, second);
+    const report =
+      check || compare
+        ? replay(second, third)
+        : dialogue
+          ? await measure(second, third, 'dialogue')
+          : await measure(first, second);
     console.log(JSON.stringify(report));
   } catch (error) {
     // Assertion diffs and malformed input errors can contain licensed text.

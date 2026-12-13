@@ -8,6 +8,7 @@ import { untrustedEnvelope } from '../security/memory-trust.js';
 import { nativeId, pinnedBlocks } from './pinned-selector.js';
 import { aroundRequest, compatibleWindows, type AroundRequest } from './read-around.js';
 import { linkRequest, type LinkRequest } from './read-links.js';
+import { conversation } from './transcript-turns.js';
 
 const preview = z.object({
   detail_level: z.enum(['l0', 'l1', 'l2']),
@@ -243,7 +244,7 @@ export function planRead(question: string, result: unknown): AroundRequest | und
 
 // Anchor on the first hit. Keep each subsequent page's selector intact so
 // that the expansion can validate every edition and the order of its blocks.
-export function planLinkedSupplement(question: string, result: unknown) {
+export function planLinkedSupplement(question: string, result: unknown, allowTurns = false) {
   const parsed = views.safeParse(result);
   if (!parsed.success) return;
   const lead = section.safeParse(parsed.data.hits[0]).data;
@@ -255,6 +256,9 @@ export function planLinkedSupplement(question: string, result: unknown) {
   const restore: string[] = [];
   const overviews: { chunk_id: string; digest: string }[] = [];
   const overviewPages = new Map<string, string>();
+  const turnPages = new Map<string, string>();
+  const turnPreviews: typeof overviews = [];
+  let dialogue = false;
   for (const [index, hit] of parsed.data.hits.entries()) {
     if (sources.length === 10 || selected.size === 48) break;
     const item = index ? section.safeParse(hit).data : lead;
@@ -276,10 +280,16 @@ export function planLinkedSupplement(question: string, result: unknown) {
     }
     pages.add(item.page_id);
     sources.push(expand);
-    for (const { id, view, overview } of group) {
+    for (const { id, view, overview, level } of group) {
+      if (allowTurns && group.length === 1 && level !== 'l0' && view && conversation(view.text))
+        dialogue = true;
       selected.add(id);
       if (!view?.clipped) continue;
       if (index === 0) restore.push(id);
+      else if (allowTurns && group.length === 1 && level === 'l0') {
+        turnPreviews.push({ chunk_id: id, digest: canonicalHash(view.text) });
+        turnPages.set(id, item.page_id);
+      }
       // Bind the decoded preview, including any visible ellipses. The page
       // association comes from recall and stays local to the prompt.
       if (
@@ -310,13 +320,19 @@ export function planLinkedSupplement(question: string, result: unknown) {
       share_page_metadata: true,
       max_bytes: 3072,
       ...(overviews.length ? { overviews } : {}),
+      ...(dialogue && turnPreviews.length ? { turn_previews: turnPreviews } : {}),
       ...(restore.length ? { restore_chunk_ids: restore } : {}),
       ...(skip.length ? { skip_chunk_ids: skip } : {}),
     },
   });
-  if (choice.success) return { request: choice.data, tier: lead.trust_tier, overviewPages };
+  if (choice.success)
+    return { request: choice.data, tier: lead.trust_tier, overviewPages, turnPages };
 }
 
-export function planLinks(question: string, result: unknown): LinkRequest | undefined {
-  return planLinkedSupplement(question, result)?.request;
+export function planLinks(
+  question: string,
+  result: unknown,
+  allowTurns = false,
+): LinkRequest | undefined {
+  return planLinkedSupplement(question, result, allowTurns)?.request;
 }

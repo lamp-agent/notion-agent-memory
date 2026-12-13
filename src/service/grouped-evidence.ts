@@ -4,6 +4,7 @@ import type { RetrievalInput } from '../storage/retrieval.js';
 import type { SqliteStore } from '../storage/sqlite-store.js';
 import { renderMemoryMarkdown } from '../notion/markdown-codec.js';
 import { untrustedEnvelope } from '../security/memory-trust.js';
+import { extendedLines } from './line-preview.js';
 import { completeClue } from './clue-disclosure.js';
 import { eligibleParagraph } from './compact-recovery.js';
 import { sourceVersion, type SourcePins } from './evidence.js';
@@ -51,25 +52,6 @@ function matchesPreview(page: CompactHit, hit: MemoryHit, raw: string) {
     return;
   // A date or participant header may have clipped the preview again.
   return page.excerpt === quote(hit, raw);
-}
-
-// Complete the lines already in view. Never cross into a neighboring
-// record when an existing edge is itself a newline.
-function* extendedLines(text: string, start: number, end: number) {
-  const left = !start || text[start] === '\n' ? start : text.lastIndexOf('\n', start - 1) + 1;
-  const next = text.indexOf('\n', end);
-  const right = text[end - 1] === '\n' ? end : next < 0 ? text.length : next;
-  const render = (a: number, b: number) =>
-    '[text] ' + (a ? '…' : '') + text.slice(a, b) + (b < text.length ? '…' : '');
-  const before = text.slice(left, start).trim();
-  const after = text.slice(end, right).trim();
-  if (before || after) yield render(left, right);
-  // Spending the last bytes on half of one long line may prevent a
-  // shorter record on another page from fitting.
-  if (before && after && text.slice(start, end).includes('\n')) {
-    yield render(start, right);
-    yield render(left, end);
-  }
 }
 
 // Membership, order, filters and the page edition all participate in the
@@ -158,7 +140,7 @@ export function groupEvidence(
         const hit = originals.get(id);
         if (!hit || !preview) continue;
         const whole = typeof preview === 'string';
-        if (!matchesPreview(page, hit, whole ? preview : preview.raw)) continue;
+        if (!matchesPreview(page, hit, whole ? preview : '[text] ' + preview.raw)) continue;
         const text = whole ? hit.excerpt : preview.text;
         if (
           !whole &&
@@ -168,9 +150,9 @@ export function groupEvidence(
         )
           continue;
         const limit = whole ? 1800 : Buffer.byteLength(text);
-        const offers = whole ? [text] : extendedLines(text, preview.start, preview.end);
-        for (const raw of offers) {
-          const excerpt = quote(hit, raw);
+        const offers = whole ? [{ raw: text }] : extendedLines(text, preview);
+        for (const { raw } of offers) {
+          const excerpt = quote(hit, whole ? raw : '[text] ' + raw);
           if (!excerpt) continue;
           const delta = bytes(excerpt) - bytes(page.excerpt);
           if (wireSize(payload + delta) > budget) continue;

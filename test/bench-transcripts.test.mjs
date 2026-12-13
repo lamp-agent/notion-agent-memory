@@ -6,7 +6,7 @@ import { citation } from '../dist/service/evidence.js';
 import { auditLinkedTurns, checkLinkedQuote } from '../scripts/check-linked-excerpt.mjs';
 import { evaluateTranscripts, packTranscript } from '../scripts/bench-transcripts.mjs';
 import { sha } from '../scripts/evidence-utils.mjs';
-import { previewIntervals } from '../scripts/transcript-observer.mjs';
+import { observeTranscripts, previewIntervals } from '../scripts/transcript-observer.mjs';
 import { compareTranscripts, coverage, stratum, summarize } from '../scripts/transcript-report.mjs';
 
 const turn = (dia_id, text, speaker = 'A') => ({ dia_id, speaker, text });
@@ -136,6 +136,58 @@ test('real linked prompt exposes receipts, never answer text, and replays paired
   assert.throws(() => compareTranscripts(run, copy));
   row.targets[0].end--;
   assert.throws(() => summarize(run));
+});
+
+test('the same MCP client opts into dialogue windows without changing the initial recall', async () => {
+  const conversation = session(
+    turn('a', 'Aurora telescope booking?', 'Sky'),
+    turn('b', 'I have a telescope list.', 'Kai'),
+    turn('c', 'Thanks!', 'Sky'),
+  );
+  const evidence = [];
+  for (let i = 0; i < 9; i++) {
+    const id = 'gate' + i;
+    evidence.push(id);
+    conversation['session_' + (i + 2)] = [
+      turn('before' + i, 'b'.repeat(1260), 'Kai'),
+      turn(id, 'The aurora telescope is at gate ' + i + ' & pier 🐢' + 'a'.repeat(160), 'Sky'),
+      turn('after' + i, 'c'.repeat(1480), 'Kai'),
+    ];
+  }
+  const worlds = [
+    { conversation, qa: [{ category: 1, question: 'Where is the aurora telescope?', evidence }] },
+  ];
+  const linked = await evaluateTranscripts(worlds);
+  const dialogue = await evaluateTranscripts(worlds, observeTranscripts, 'dialogue');
+  assert.ok(!Object.hasOwn(linked, 'mode'));
+  assert.equal(dialogue.mode, 'dialogue');
+  const [base, opted] = [linked, dialogue].map((run) => run.groups[0].rows[0].observed);
+  assert.equal(base.turnPreviews, undefined);
+  assert.equal(base.turnChecks, undefined);
+  assert.ok(opted.turnChecks.length > 1);
+  assert.equal(
+    opted.prompt.request.bytes - base.prompt.request.bytes,
+    'dialogue'.length - 'linked'.length,
+  );
+  assert.deepEqual(opted.first, base.first);
+  assert.deepEqual(summarize(JSON.parse(JSON.stringify(dialogue))), dialogue.summary);
+  const missingMode = structuredClone(dialogue);
+  delete missingMode.mode;
+  assert.throws(() => summarize(missingMode), /explicit dialogue mode/);
+  assert.throws(() => compareTranscripts(linked, missingMode), /explicit dialogue mode/);
+  const paired = compareTranscripts(linked, dialogue);
+  assert.deepEqual(paired.modes, { before: 'linked', after: 'dialogue' });
+  assert.equal(paired.initialChanged, 0);
+  assert.equal(paired.requestChanged, 1);
+  assert.ok(paired.turnWins.length > 0);
+  assert.deepEqual(compareTranscripts(dialogue, linked).turnLosses, paired.turnWins);
+  assert.throws(() => compareTranscripts(linked, { ...dialogue, runner: sha('other') }));
+  assert.throws(() => compareTranscripts(linked, { ...dialogue, settings: { limit: 1 } }));
+  for (const mode of [null, 'auto', true, '']) {
+    await assert.rejects(observeTranscripts([], [], mode));
+    assert.throws(() => summarize({ ...dialogue, mode }));
+    assert.throws(() => compareTranscripts(linked, { ...dialogue, mode }));
+  }
 });
 
 test('replay rejects audit-only credit and excerpts without a matching quote check', async () => {
@@ -390,6 +442,7 @@ test('replay binds each turn to the first pin, reopened source, displayed range 
         observation,
       ];
     },
+    'dialogue',
   );
   const [row, noTurns] = run.groups[0].rows;
   assert.deepEqual(row.linked.bits, [true, false, true, false]);

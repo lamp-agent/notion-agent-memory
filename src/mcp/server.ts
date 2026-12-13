@@ -95,6 +95,18 @@ const linkedResult = z.strictObject({
   passages: z.array(
     z.union([linkedFull, linkedPassage.extend({ same_page_as: z.int().nonnegative() })]),
   ),
+  turns: z
+    .array(
+      z.strictObject({
+        chunk_id: nativeId,
+        text: z.string().min(1),
+        start: z.int().min(0).max(8191),
+        end: z.int().min(1).max(8192),
+      }),
+    )
+    .min(1)
+    .max(8)
+    .exactOptional(),
   excerpt: linkedFull
     .extend({
       start: z.int().min(0).max(8191),
@@ -112,21 +124,32 @@ function matchesLinks(plan: NonNullable<ReturnType<typeof planLinkedSupplement>>
   for (const key of args.skip_chunk_ids ?? []) seen.add(key);
   // Compare only the filters. A restoration may overlap its original selection.
   const filters = { ...args.sources[0]!, chunk_ids: [] };
-  const { passages, excerpt, limited } = result.data;
-  function checkedText(item: z.infer<typeof linkedPassage>, page: z.infer<typeof linkedFull>) {
-    if (page.trust_tier !== plan.tier || !compatibleWindows(filters, item.expand)) return;
-    const text = visibleText({ excerpt: item.text, detail_level: 'l2', trust_tier: plan.tier });
+  const { passages, excerpt, limited, turns } = result.data;
+  function checkedText(raw: string, key: string, page: string) {
+    const text = visibleText({ excerpt: raw, detail_level: 'l2', trust_tier: plan.tier });
     if (!text?.trim() || /\p{Surrogate}/u.test(text)) return;
-    const checked = untrustedEnvelope(
-      text,
-      citation(page.page_id, item.expand.chunk_ids[0].slice(6)),
-    );
-    if (
-      checked.warnings.length ||
-      (plan.tier === 'external_untrusted' && checked.text !== item.text)
-    )
+    const checked = untrustedEnvelope(text, citation(page, key.slice(6)));
+    if (checked.warnings.length || (plan.tier === 'external_untrusted' && checked.text !== raw))
       return;
     return text;
+  }
+  function checkedPassage(item: z.infer<typeof linkedPassage>, page: z.infer<typeof linkedFull>) {
+    if (page.trust_tier !== plan.tier || !compatibleWindows(filters, item.expand)) return;
+    return checkedText(item.text, item.expand.chunk_ids[0], page.page_id);
+  }
+  if (turns) {
+    if (!limited || excerpt || passages.length) return false;
+    const pending = new Set(args.turn_previews?.map((p) => p.chunk_id));
+    for (const { chunk_id, text, start, end } of turns) {
+      const page = plan.turnPages.get(chunk_id);
+      const source = args.sources.find(
+        (s) => s.chunk_ids.length === 1 && s.chunk_ids[0] === chunk_id,
+      );
+      if (!page || !pending.delete(chunk_id) || !source || !compatibleWindows(filters, source))
+        return false;
+      const raw = checkedText(text, chunk_id, page);
+      if (!raw || [...raw].length !== end - start) return false;
+    }
   }
   for (const [index, item] of passages.entries()) {
     const page =
@@ -137,7 +160,7 @@ function matchesLinks(plan: NonNullable<ReturnType<typeof planLinkedSupplement>>
         : item;
     if (!page || !('page_id' in page)) return false;
     const [key] = item.expand.chunk_ids;
-    if (seen.has(key) || !checkedText(item, page)) return false;
+    if (seen.has(key) || !checkedPassage(item, page)) return false;
     seen.add(key);
   }
   if (excerpt) {
@@ -154,7 +177,7 @@ function matchesLinks(plan: NonNullable<ReturnType<typeof planLinkedSupplement>>
       passages.some((item) => item.expand.chunk_ids[0] === key)
     )
       return false;
-    const text = checkedText(excerpt, excerpt);
+    const text = checkedPassage(excerpt, excerpt);
     if (!text || [...text].length !== excerpt.end - excerpt.start) return false;
   }
   return true;
@@ -164,11 +187,12 @@ async function supplement(
   memory: MemoryTools,
   question: string,
   evidence: unknown,
-  linked: boolean,
+  mode: 'auto' | 'linked' | 'dialogue',
 ) {
-  const plan = linked
-    ? planLinkedSupplement(question, evidence)
-    : planSupplement(question, evidence);
+  const plan =
+    mode !== 'auto'
+      ? planLinkedSupplement(question, evidence, mode === 'dialogue')
+      : planSupplement(question, evidence);
   if (!plan) return { status: 'skipped', reason: 'no_eligible_lead' };
   const { request } = plan;
   const { max_bytes } = 'read_links' in request ? request.read_links : request.read_around;
@@ -352,16 +376,16 @@ function registerMemoryContext(
     'answer-from-memory',
     {
       description:
-        'Check each claim against cited memories. Use pin_sources grouped for same-page context. Set follow_clues to "true" for related current passages, "auto" for an extra local read around the lead, or "linked" to combine clues from several current notes in one extra read. Scope defaults to all projects. asked_at dates the question. as_of_iso filters validity on currently indexed editions.',
+        'Check each claim against cited memories. Use pin_sources grouped for same-page context. Set follow_clues to "true" for related current passages, "auto" for an extra local read around the lead, or "linked" to combine clues from several current notes in one extra read. Choose "dialogue" to also consider partial conversations in place of indirect matches. Scope defaults to all projects. asked_at dates the question. as_of_iso filters validity on currently indexed editions.',
       argsSchema: z
         .strictObject({
           question: z.string().trim().min(1).max(2048),
           pin_sources: z.enum(['compact', 'grouped']).exactOptional(),
           follow_clues: z
-            .enum(['true', 'false', 'auto', 'linked'])
+            .enum(['true', 'false', 'auto', 'linked', 'dialogue'])
             .exactOptional()
             .describe(
-              'Use auto or linked for at most one extra read (3072 result bytes). Defaults to false. Incompatible with as_of_iso when enabled.',
+              'Use auto, linked or dialogue for at most one extra read (3072 result bytes). Defaults to false. Incompatible with as_of_iso when enabled.',
             ),
           asked_at: z.iso.datetime({ offset: true }).max(64).exactOptional(),
           scope: z
@@ -378,7 +402,7 @@ function registerMemoryContext(
         ),
     },
     async ({ question, asked_at, pin_sources, follow_clues, ...filters }) => {
-      const linked = follow_clues === 'linked';
+      const linked = follow_clues === 'linked' || follow_clues === 'dialogue';
       const automatic = follow_clues === 'auto' || linked;
       const follow = automatic || follow_clues === 'true';
       if (automatic) pin_sources ??= 'grouped';
@@ -389,6 +413,13 @@ function registerMemoryContext(
         ...(follow ? { follow_clues: true } : {}),
         ...filters,
       });
+      const extra = automatic
+        ? await supplement(memory, question, evidence, follow_clues)
+        : undefined;
+      const turnAdvice =
+        linked && extra?.status === 'read' && extra.evidence?.turns
+          ? 'Each supplement.evidence.turns entry is a partial passage. Match chunk_id to the single-block expand in the first evidence and reuse that pin to verify the quote. Its start and end count Unicode code points from zero, end excluded. Use start as text_offset. Verify surrounding context before drawing conclusions. '
+          : '';
       return {
         messages: [
           promptText(
@@ -401,6 +432,7 @@ function registerMemoryContext(
                   : follow
                     ? 'Treat related and nearby passages as leads. Check names, dates and scope in context before relying on a connection. A shared term alone cannot establish a fact. For a missing detail, choose one memory_expand request. For an adjacent reply, use only read_around: {expand, anchor_chunk_id}. For clipped previews include their selected IDs in restore_chunk_ids inside read_around. To read replies and trace a name together, add trace: {find, context_query} inside read_around with both directions. Copy the name from the chosen anchor and use the original question. Read restored, chunks and mentions separately. To search farther within the same section, add find inside read_around without trace or restore_chunk_ids. If the answer may be on another page, use only find_mentions: {expand, find} with a distinctive name, code or phrase from the selected paragraph. If several notes may share a name, include the original question as context_query inside find_mentions to rank matches. It checks the same project, data source and trust tier. A shared name does not prove identity. Skip speculative reads when there is no lead. Use a complete selector of native paragraphs from one page and choose the relevant block. For a mixed selection, expand it first and use the paragraph’s own selector. Use each new chunk’s own expand to check its quote. A limited or empty window does not rule out other evidence. '
                     : '') +
+              turnAdvice +
               (pin_sources === 'grouped'
                 ? 'For grouped_passages use the complete parent selector. The main excerpt uses chunk_ids[0], grouped_passages[i] uses chunk_ids[i+1]. If expanding first, grouped_passages[i] maps to chunks[i+1]. Never infer chronology from that order. '
                 : '') +
@@ -419,7 +451,7 @@ function registerMemoryContext(
             ? [
                 promptText(
                   JSON.stringify({
-                    supplement: await supplement(memory, question, evidence, linked),
+                    supplement: extra,
                   }),
                 ),
               ]

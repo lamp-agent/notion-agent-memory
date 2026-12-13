@@ -210,6 +210,8 @@ notion-agent-memory doctor
 
 如果线索分散在几页笔记里，可以把上面的参数改为 `"follow_clues":"linked"`，尝试[多页补读](docs/MEMORY.md#follow-leads-across-several-pages)。例如一页写着要领横幅，旁边的回复里才提到寄存处的名称，系统可以用这个名称去找另一页的取件说明。补读仍限一次、3,072 字节。对话中会优先保留首个命中附近的回复。同页段落可通过 `same_page_as` 指向前面一条完整记录，索引从 0 开始。只共用页面信息，请用每段自己的 `expand` 核实原文。如果长段摘要里没有答案，剩余空间还可以容纳一处带原文起止位置的连续片段。请用它自己的引用展开核对上下文。
 
+如果会议记录或聊天原文被截断，可以在 MCP 提示词 `answer-from-memory` 中试用 `{"question":"小乔推荐坐哪班船？","follow_clues":"dialogue"}`。这个实验选项可能用多页里的完整发言替换间接匹配的段落。对 `supplement.evidence.turns` 中的每条摘录，用 `chunk_id` 找到首轮对应的单段 `expand`，再[核对原文和上下文](docs/MEMORY.md#follow-leads-across-several-pages)。可以[在本地逐题对比两种模式](docs/TRANSCRIPTS.md)，检查多找到了哪些原话，又丢掉了哪些线索。
+
 如果已经找到讨论方案的段落，却缺少最后拍板的那句话，可让智能体调用一次 `memory_expand` [补读上下文](docs/MEMORY.md#read-around-a-paragraph)。传入 `read_around: { expand: hit.expand, direction: "after" }`，保留完整版本和筛选条件。它只读同一层级相邻的原文，最多向后四段，默认返回上限为 3,072 字节。每段都有可单独核对的引用。页面有改动时需重新召回，找不到决定时仍应明确说明。
 
 如果首轮摘要被截断，可以在 `read_around` 里用 `restore_chunk_ids` 指定要补全的已选段落。若下一句省略了主语、另一页又记录了时间，可同时加上 `trace: { find: "青松集市", context_query: "青松集市的货几点到，用哪个门禁码？" }`。名称须来自起始段落。工具在[一次补读](docs/MEMORY.md#restore-a-preview-and-follow-a-name)里分别返回补全原文、相邻段落和同名记录，三者共用字节上限。请核对每条记录的来源和日期。
