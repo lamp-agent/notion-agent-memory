@@ -226,6 +226,8 @@ To [follow clues across notes](docs/MEMORY.md#follow-clues-across-notes), set `f
 
 [Run the offline recall benchmarks](docs/RECALL.md) to check page coverage and measure how often complete supporting passages reach the agent within 8 KiB on LongMemEval_S and LoCoMo10. The [time-bounded MobileMem check](docs/RECALL.md#check-earlier-evidence-at-the-time-of-a-question) measures whether earlier sessions still contribute evidence when the newest message also matches.
 
+[Measure evidence in long transcripts](docs/TRANSCRIPTS.md) to see what happens when a session becomes a multiline note. A turn only counts when the agent can read its speaker and entire text in one displayed span.
+
 All numbers measured on the real SQLite + compiled WebAssembly SIMD vector kernel and real test harnesses (excluding remote LLM/network latency):
 
 | Workload                                                    | Measured Result                     | Notes                                                              |

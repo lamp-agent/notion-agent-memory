@@ -27,6 +27,8 @@ Use the synthetic tests in `test/focused-excerpt.test.mjs`, `test/superseded-rec
 
 ## Check the actual words in long overviews
 
+For multi-line conversation notes, use the [session transcript benchmark](TRANSCRIPTS.md). It follows each marked turn to its exact position inside the merged paragraph and reports which turns are lost or recovered between two runs.
+
 After building the project, run the offline bilingual benchmark. Both synthetic sets are checked into `scripts/overview-cases/` and are known regression material. Each set has 32 questions in eight separate notebooks. In `shared`, both single-fact questions in a notebook need the same long paragraph. In `paired`, they need different pages. Each notebook also has one question combining two pages and one asking about a short correction.
 
 ```sh

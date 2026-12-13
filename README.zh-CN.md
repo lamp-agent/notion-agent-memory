@@ -228,6 +228,8 @@ notion-agent-memory doctor
 
 [离线记忆召回评测](docs/RECALL.md)分别统计前 5 条、前 10 条结果找齐证据会话的比例，并在 LongMemEval_S 和 LoCoMo10 上检查 8 KiB 预算内实际返回了多少完整证据。 [MobileMem 时序评测](docs/RECALL.md#check-earlier-evidence-at-the-time-of-a-question)按提问时间截断记录，检查最新消息也匹配时，能否找回更早会话中的原文。
 
+[长会话评测](docs/TRANSCRIPTS.md)把同一会话里的发言按原顺序合成多行笔记。即使检索到了正确的页，也要在显示给智能体的同一段原文中看全说话人和整条发言，才算找回这条证据。
+
 以下均为真实 SQLite 与编译态 WASM SIMD 内核实测数据（不含远端大模型网络耗时）：
 
 | 测试场景                                    | 实测结果                            | 说明                                                       |

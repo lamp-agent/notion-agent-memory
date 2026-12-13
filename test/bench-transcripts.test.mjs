@@ -1,0 +1,215 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { evaluateTranscripts, packTranscript } from '../scripts/bench-transcripts.mjs';
+import { sha } from '../scripts/evidence-utils.mjs';
+import { previewIntervals } from '../scripts/transcript-observer.mjs';
+import { compareTranscripts, coverage, stratum, summarize } from '../scripts/transcript-report.mjs';
+
+const turn = (dia_id, text, speaker = 'A') => ({ dia_id, speaker, text });
+const session = (...turns) => ({ session_1: turns });
+
+test('session packing maps equal texts to distinct origins in Unicode code points', () => {
+  const { pages, index, layout } = packTranscript({
+    ...session(turn('a', '📖'), turn('b', '📖'), turn('c', '中', '李')),
+    session_2: [turn('d', '📖')],
+    session_1_date_time: 'not indexed',
+  });
+  assert.deepEqual(pages, [['A: 📖\nA: 📖\n李: 中'], ['A: 📖']]);
+  assert.equal(layout[0][0].points, 14);
+  assert.equal(layout[0][0].bytes, 24);
+  assert.deepEqual(index.get('b'), { page: 0, block: 0, turn: 1, start: 5, end: 9 });
+  assert.deepEqual(index.get('d'), { page: 1, block: 0, turn: 0, start: 0, end: 4 });
+  const targets = [...index.values()];
+  assert.deepEqual(coverage([{ page: 0, block: 0, intervals: [[5, 9]] }], targets), {
+    fullTurns: 1,
+    allTurnsFull: false,
+    bits: [false, true, false, false],
+  });
+});
+
+test('an exact fit includes the LF, then the next whole turn starts at offset zero', () => {
+  const { pages, index } = packTranscript(
+    session(turn('a', 'x'.repeat(5992)), turn('b', '😀'), turn('c', 'next')),
+  );
+  assert.equal(pages[0].length, 2);
+  assert.equal([...pages[0][0]].length, 6000);
+  assert.equal(pages[0][1], 'A: next');
+  assert.equal(index.get('b').end, 6000);
+  assert.deepEqual(index.get('c'), { page: 0, block: 1, turn: 2, start: 0, end: 7 });
+  assert.throws(() => packTranscript(session(turn('a', 'x'.repeat(5998)))), /paragraph limit/);
+});
+
+test('long means more than 2400 UTF-8 bytes in the packed block', () => {
+  const { layout, index } = packTranscript({
+    ...session(turn('a', '中'.repeat(799))),
+    session_2: [turn('b', '中'.repeat(799)), turn('c', 'x')],
+  });
+  assert.equal(stratum(layout, [index.get('a')]), 'short');
+  assert.equal(stratum(layout, [index.get('c')]), 'allLong');
+  assert.equal(stratum(layout, [...index.values()]), 'mixed');
+});
+
+test('ambiguous previews intersect plausible spans and keep only literal characters', () => {
+  const align = (source, view, level = 'l1') => previewIntervals(source, view, level);
+  assert.deepEqual(align('A: ok\nA: ok', 'A: ok'), { matches: 2, intervals: [] });
+  assert.deepEqual(align('aaaa', 'aaa'), { matches: 2, intervals: [[1, 3]] });
+  assert.deepEqual(align('…😀', '…😀'), { matches: 2, intervals: [[1, 2]] });
+  assert.deepEqual(align('😀\nB: yes', '😀 B: yes', 'l0'), {
+    matches: 1,
+    intervals: [
+      [0, 1],
+      [2, 8],
+    ],
+  });
+  assert.deepEqual(align('😀\t中', '😀 中'), {
+    matches: 1,
+    intervals: [
+      [0, 1],
+      [2, 3],
+    ],
+  });
+  assert.deepEqual(align('A: x', 'A: y'), { matches: 0, intervals: [] });
+});
+
+test('a whole turn must fit a single displayed interval at the correct location', () => {
+  const targets = [{ page: 0, block: 1, start: 10, end: 20 }];
+  const part = (a, b) => ({ page: 0, block: 1, intervals: [[a, b]] });
+  const fragments = [
+    part(8, 17),
+    part(15, 24),
+    { ...part(0, 30), page: 1 },
+    { ...part(0, 30), block: 0 },
+  ];
+  assert.equal(coverage(fragments, targets).fullTurns, 0);
+  assert.equal(coverage([...fragments, { ...part(9, 20), partial: true }], targets).fullTurns, 1);
+  assert.equal(coverage([...fragments, part(0, 30), part(0, 30)], targets).fullTurns, 1);
+  assert.throws(() => coverage([], []));
+});
+
+test('invalid or ambiguous source layouts never become benchmark labels', () => {
+  for (const value of [
+    {},
+    session(),
+    session(turn('x', '')),
+    session(turn('x', '\u0000')),
+    session(turn('x', '\ud800')),
+    session(turn('x', '1'), turn('x', '2')),
+    { session_2: [turn('x', '1')] },
+  ])
+    assert.throws(() => packTranscript(value));
+});
+
+test('real linked prompt exposes receipts, never answer text, and replays paired scores', async () => {
+  const world = {
+    conversation: session(turn('one', 'The indigo ledger is on shelf Z31.')),
+    qa: [
+      { category: 5, evidence: ['one'] },
+      { category: 1, evidence: [] },
+      { category: 2, evidence: ['unknown'] },
+      {
+        category: 1,
+        evidence: ['one', 'one'],
+        question: '  Where is the indigo ledger? ',
+        answer: 'hidden label',
+      },
+    ],
+  };
+  const run = await evaluateTranscripts([world]);
+  assert.deepEqual(run.skipped, { adversarial: 1, noEvidence: 1, unresolved: 1 });
+  const row = run.groups[0].rows[0];
+  assert.equal(row.index, 3);
+  assert.equal(row.observed.query, sha('Where is the indigo ledger?'));
+  assert.equal(run.summary.all.marked, 1);
+  assert.equal(run.summary.short.n, 1);
+  assert.equal(run.summary.anyLong.n, 0);
+  assert.equal(run.summary.all.first.allTurnsFull, 1);
+  assert.ok(run.summary.all.costs.promptTotal.total > 0);
+  assert.doesNotMatch(JSON.stringify(run), /indigo|hidden label|Z31/u);
+  assert.deepEqual(summarize(run), run.summary);
+  const copy = structuredClone(run);
+  assert.deepEqual(compareTranscripts(run, copy).changedRows, []);
+  copy.groups[0].rows[0].untrimmed = sha('different');
+  assert.throws(() => compareTranscripts(run, copy));
+  row.targets[0].end--;
+  assert.throws(() => summarize(run));
+});
+
+test('replay rejects audit-only credit and excerpts without a matching quote check', async () => {
+  const world = {
+    conversation: session(turn('one', 'A short reply'), turn('two', 'Another reply')),
+    qa: [{ question: ' Q ', category: 1, evidence: ['one', 'two'] }],
+  };
+  const receipt = { sha: sha('wire'), bytes: 100 };
+  const rpc = (id) => ({ id, request: receipt, response: receipt });
+  const first = {
+    page: 0,
+    block: 0,
+    level: 'l1',
+    pin: sha('pin'),
+    visible: sha('A: A short reply'),
+    points: 16,
+    matches: 1,
+    intervals: [[0, 16]],
+  };
+  const extra = {
+    ...first,
+    level: 'l2',
+    partial: true,
+    visible: sha('A: Another reply'),
+    intervals: [[17, 33]],
+  };
+  const run = await evaluateTranscripts([world], async (pages, queries) => {
+    assert.deepEqual(pages, [['A: A short reply\nA: Another reply']]);
+    assert.deepEqual(queries, ['Q']);
+    return [
+      {
+        query: sha('Q'),
+        recall: receipt,
+        initial: receipt,
+        request: receipt,
+        response: receipt,
+        status: 'read',
+        limited: true,
+        selection: sha('plan'),
+        overviews: 1,
+        first: [first],
+        extra: [extra],
+        prompt: rpc(1),
+        reopened: [
+          [sha('first'), sha('full')],
+          [sha('extra'), sha('full')],
+        ],
+        check: {
+          ...rpc(2),
+          page: 0,
+          block: 0,
+          start: 17,
+          end: 33,
+          found: true,
+          quote: extra.visible,
+          pin: extra.pin,
+        },
+      },
+    ];
+  });
+  const row = run.groups[0].rows[0];
+  assert.deepEqual(row.first.bits, [true, false]);
+  assert.deepEqual(row.linked.bits, [true, true]);
+  assert.equal(run.summary.all.costs.serviceTotal.total, 400);
+  assert.equal(run.summary.all.costs.promptTotal.total, 200);
+  const before = structuredClone(run);
+  delete before.summary;
+  const prior = before.groups[0].rows[0];
+  prior.observed.extra = [];
+  prior.observed.reopened.pop();
+  prior.observed.check = null;
+  prior.observed.response = { sha: sha('other'), bytes: 90 };
+  prior.linked = prior.first;
+  assert.deepEqual(compareTranscripts(before, run).wins, [[0, 0]]);
+  assert.deepEqual(compareTranscripts(run, before).losses, [[0, 0]]);
+  row.first.bits[1] = true;
+  assert.throws(() => summarize(run));
+  row.first.bits[1] = false;
+  row.observed.check = null;
+  assert.throws(() => summarize(run));
+});

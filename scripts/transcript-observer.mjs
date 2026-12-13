@@ -1,0 +1,392 @@
+// Exercise the same local MCP prompt as a client. Only its four returned messages
+// supply evidence. Subsequent reopens and quote checks are audit receipts.
+import assert from 'node:assert/strict';
+import { InMemoryTransport } from '@modelcontextprotocol/server';
+import { canonicalHash } from '../dist/domain/types.js';
+import { createMcpServer } from '../dist/mcp/server.js';
+import { untrustedEnvelope } from '../dist/security/memory-trust.js';
+import { planLinks, visibleText } from '../dist/service/auto-read.js';
+import { citation } from '../dist/service/evidence.js';
+import { MemoryExpansion } from '../dist/service/memory-expansion.js';
+import { ParagraphUnavailable } from '../dist/service/native-paragraph.js';
+import { linkedPage } from './bench-auto.mjs';
+import { scoringCopy } from './bench-groups.mjs';
+import { auditLinkedExcerpt } from './check-linked-excerpt.mjs';
+import { buildStore, sha } from './evidence-utils.mjs';
+
+export const settings = Object.freeze({
+  pin_sources: 'grouped',
+  include_source_time: true,
+  reinforce: false,
+  detail_level: 'auto_budget',
+  max_tokens: 8192,
+  limit: 10,
+  follow_clues: true,
+});
+export const maxReadBytes = 3072;
+const meta = {
+  'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+  'io.modelcontextprotocol/clientInfo': { name: 'notes', version: '1' },
+  'io.modelcontextprotocol/clientCapabilities': {},
+};
+const hash = (value) => sha(JSON.stringify(value));
+function receipt(value) {
+  const wire = JSON.stringify(value);
+  return { sha: sha(wire), bytes: Buffer.byteLength(wire) };
+}
+function pair({ send, got }) {
+  return { id: send.id, request: receipt(send), response: receipt(got) };
+}
+function parse(result) {
+  assert.ok(!result.isError && result.content.length === 1 && result.content[0].type === 'text');
+  return JSON.parse(result.content[0].text);
+}
+
+// For previews there is no offset on the wire. Intersect all plausible matches,
+// including literal ellipses and overlapping occurrences. A flattened newline
+// or tab splits a verbatim span, even when its neighbors align.
+export function previewIntervals(source, view, level) {
+  assert.ok(['l0', 'l1'].includes(level) && view.trim());
+  const flattened = source.replace(level === 'l0' ? /[\r\n\t]/gu : /\t/gu, ' ');
+  const candidates = new Map();
+  for (const left of view.startsWith('…') ? [0, 1] : [0]) {
+    for (const right of view.endsWith('…') ? [0, 1] : [0]) {
+      const part = view.slice(left, view.length - right);
+      if (!part.trim()) continue;
+      for (const text of new Set([source, flattened])) {
+        for (
+          let i = text.indexOf(part, left);
+          i !== -1 && i + part.length + right <= text.length;
+          i = text.indexOf(part, i + 1)
+        ) {
+          const end = i + part.length;
+          candidates.set(i + '-' + end, { i, end, part });
+        }
+      }
+    }
+  }
+  // Offsets above are JavaScript string indexes. Convert only the common
+  // span to code points. Source and flattened strings are equal in length.
+  const spans = [...candidates.values()];
+  const matches = spans.length,
+    intervals = [];
+  let start = 0,
+    end = source.length;
+  for (const c of spans) {
+    start = Math.max(start, c.i);
+    end = Math.min(end, c.end);
+  }
+  if (!matches || start >= end) return { matches, intervals };
+  let a = [...source.slice(0, start)].length,
+    b = a;
+  for (let i = start; i < end;) {
+    const point = source.codePointAt(i);
+    if (spans.some((c) => c.part.codePointAt(i - c.i) !== point)) {
+      if (a < b) intervals.push([a, b]);
+      a = b + 1;
+    }
+    b++;
+    i += point > 0xffff ? 2 : 1;
+  }
+  if (a < b) intervals.push([a, b]);
+  return { matches, intervals };
+}
+
+function checkPin(pin) {
+  const { chunk_ids, expected_version } = pin;
+  assert.deepEqual(pin, { chunk_ids, expected_version });
+  assert.ok(Array.isArray(chunk_ids) && chunk_ids.length === 1);
+  assert.match(chunk_ids[0], /^block:[a-f0-9-]{36}$/u);
+  assert.match(expected_version, /^[\w-]{43}$/u);
+  return chunk_ids[0];
+}
+function checkChunk(chunk, id, pos, text) {
+  assert.equal(chunk.chunk_id, id);
+  assert.equal(chunk.block_id, id.slice(6));
+  assert.equal(chunk.page_id, pos.page_id);
+  assert.equal(chunk.url, citation(pos.page_id, id.slice(6)));
+  assert.equal(chunk.content_trust_tier, 'external_untrusted');
+  assert.equal(chunk.trust_tier, chunk.content_trust_tier);
+  assert.equal(chunk.next_text_offset, null);
+  assert.equal(chunk.text, untrustedEnvelope(text, chunk.url).text);
+}
+
+function displayed(pos, pin, view, span) {
+  const { detail_level: level, trust_tier, excerpt } = view;
+  assert.equal(trust_tier, 'external_untrusted');
+  const text = visibleText(view);
+  assert.ok(text?.trim());
+  const id = checkPin(pin).slice(6);
+  const body = level === 'l2' ? text : '[text] ' + text + (level === 'l1' ? '\n#' + id : '');
+  assert.equal(excerpt, untrustedEnvelope(body, citation(pos.page_id, id)).text);
+  if (level === 'l2' && !span) assert.equal(text, pos.text);
+  const points = [...text].length;
+  const info = span
+    ? { matches: 1, intervals: [[span.start, span.end]], partial: true }
+    : level === 'l2'
+      ? { matches: 1, intervals: [[0, points]] }
+      : previewIntervals(pos.text, text, level);
+  return {
+    page: pos.session,
+    block: pos.turn,
+    level,
+    pin: hash(pin),
+    visible: sha(text),
+    points,
+    ...info,
+  };
+}
+
+async function audit({ positions, expansion, exchange }, evidence, links, body) {
+  const reopened = [],
+    first = [],
+    extra = [],
+    pins = [];
+  const copy = scoringCopy(JSON.stringify(evidence));
+  assert.ok(copy.hits.length <= settings.limit);
+  const shown = new Map();
+  const reader = {
+    async expand(pin) {
+      const result = await expansion.expand(pin);
+      reopened.push([hash(pin), hash(result)]);
+      const opened = parse(result);
+      assert.equal(opened.source_version, pin.expected_version);
+      assert.equal(opened.next_offset, null);
+      assert.equal(opened.chunks.length, pin.chunk_ids.length);
+      for (const [i, id] of pin.chunk_ids.entries()) {
+        const pos = positions.get(id.slice(6));
+        checkChunk(opened.chunks[i], id, pos, pos.text);
+      }
+      return result;
+    },
+  };
+  for (const hit of copy.hits) {
+    const parts = [hit, ...(hit.supporting_passages ?? [])];
+    const groups = hit.grouped_passages ? [parts] : parts.map((p) => [p]);
+    for (const group of groups) {
+      const parent = group[0].expand;
+      const { chunks } = parse(await reader.expand(parent));
+      for (const [i, part] of group.entries()) {
+        const pos = positions.get(part.block_id);
+        assert.equal(pos.page_id, hit.page_id);
+        assert.equal(pos.page_id, part.page_id);
+        assert.ok(!shown.has(part.chunk_id));
+        const pin = group.length === 1 ? parent : chunks[i].expand;
+        assert.equal(checkPin(pin), part.chunk_id);
+        const info = displayed(pos, pin, part);
+        shown.set(part.chunk_id, info);
+        first.push(info);
+        pins.push(pin);
+      }
+    }
+  }
+  if (!links) return { first, extra, reopened, check: null };
+  assert.deepEqual(links.sources[0], copy.hits[0].expand);
+  assert.equal(links.share_page_metadata, true);
+  const selected = new Set();
+  for (const pin of links.sources) {
+    assert.ok(copy.hits.some((h) => hash(h.expand) === hash(pin)));
+    for (const id of pin.chunk_ids) {
+      assert.ok(shown.has(id) && !selected.has(id));
+      selected.add(id);
+    }
+  }
+  for (const id of links.restore_chunk_ids ?? []) assert.ok(selected.has(id));
+  const seen = new Set(links.skip_chunk_ids ?? []);
+  for (const id of seen) {
+    const pos = positions.get(id.slice(6));
+    assert.ok(!selected.has(id) && shown.get(id)?.visible === sha(pos.text));
+  }
+  if (body) {
+    assert.equal(body.selection, canonicalHash(links));
+    assert.equal(typeof body.limited, 'boolean');
+    for (const [i, item] of body.passages.entries()) {
+      const page = linkedPage(body.passages, i, links.share_page_metadata);
+      const id = checkPin(item.expand);
+      assert.ok(!seen.has(id) && (!selected.has(id) || links.restore_chunk_ids?.includes(id)));
+      seen.add(id);
+      const [chunk] = parse(await reader.expand(item.expand)).chunks;
+      for (const key of [
+        'page_id',
+        'trust_tier',
+        'epistemic_status',
+        'valid_from',
+        'valid_until',
+        'page_last_edited_time',
+        'source_occurred_at',
+      ])
+        assert.equal(page[key], chunk[key]);
+      assert.equal(item.text, chunk.text);
+      extra.push(
+        displayed(positions.get(id.slice(6)), item.expand, {
+          detail_level: 'l2',
+          trust_tier: page.trust_tier,
+          excerpt: item.text,
+        }),
+      );
+    }
+  }
+  const span = await auditLinkedExcerpt(reader, positions, links, body, copy, pins);
+  if (!span) return { first, extra, reopened, check: null };
+  const { page, block, start, end, text } = span;
+  const { expand, trust_tier } = body.excerpt;
+  const id = checkPin(expand);
+  assert.ok(!seen.has(id));
+  const pos = positions.get(id.slice(6));
+  extra.push(
+    displayed(pos, expand, { detail_level: 'l2', trust_tier, excerpt: body.excerpt.text }, span),
+  );
+  const args = { ...expand, text_offset: start, verify_quote: text };
+  const wire = await exchange('tools/call', 'memory_expand', args);
+  const checked = parse(wire.got.result);
+  assert.equal(checked.source_version, expand.expected_version);
+  assert.equal(checked.text_offset, start);
+  assert.equal(checked.chunks.length, 1);
+  checkChunk(checked.chunks[0], id, pos, [...pos.text].slice(start).join(''));
+  assert.deepEqual(checked.quote_check, {
+    status: 'found',
+    url: citation(pos.page_id, id.slice(6)),
+    start,
+    end,
+  });
+  const check = {
+    ...pair(wire),
+    page,
+    block,
+    start,
+    end,
+    found: true,
+    quote: sha(text),
+    pin: hash(expand),
+  };
+  return { first, extra, reopened, check };
+}
+
+async function capture(state, query) {
+  const { calls, exchange } = state;
+  calls.length = 0;
+  const wire = await exchange('prompts/get', 'answer-from-memory', {
+    question: query,
+    follow_clues: 'linked',
+  });
+  const { messages } = wire.got.result;
+  assert.equal(messages.length, 4);
+  assert.deepEqual(JSON.parse(messages[1].content.text), { question: query });
+  const { evidence } = JSON.parse(messages[2].content.text);
+  const { supplement } = JSON.parse(messages[3].content.text);
+  const { recall, first } = calls[0];
+  assert.deepEqual(recall, { query, ...settings });
+  assert.equal(hash(first), hash(evidence));
+  const initial = receipt(first);
+  assert.equal(initial.bytes, first.tokens_used);
+  assert.ok(first.tokens_used <= settings.max_tokens);
+  const request = calls[1]?.request ?? null;
+  const extra = calls[1]?.extra ?? null;
+  assert.deepEqual(request, planLinks(query, structuredClone(evidence)) ?? null);
+  assert.equal(calls.length, request ? 2 : 1);
+  if (request) {
+    assert.equal(request.read_links.question, query);
+    assert.equal(request.read_links.max_bytes, maxReadBytes);
+  }
+  const response = extra ? receipt(extra) : null;
+  if (!request) assert.deepEqual(supplement, { status: 'skipped', reason: 'no_eligible_lead' });
+  else if (!extra) {
+    assert.equal(calls[1].unavailable, true);
+    assert.deepEqual(supplement, { status: 'skipped', reason: 'ineligible_paragraph' });
+  } else {
+    assert.ok(response.bytes <= maxReadBytes);
+    assert.deepEqual(supplement, { status: 'read', evidence: parse(extra) });
+  }
+  const views = await audit(state, evidence, request?.read_links, supplement.evidence);
+  assert.equal(calls.length, 1 + Number(!!request) + Number(!!views.check));
+  return {
+    query: sha(query),
+    recall: receipt(recall),
+    initial,
+    request: request ? receipt(request) : null,
+    response,
+    status: supplement.reason ?? supplement.status,
+    selection: supplement.evidence?.selection ?? null,
+    limited: supplement.evidence?.limited ?? null,
+    overviews: request?.read_links.overviews?.length ?? 0,
+    first: views.first,
+    extra: views.extra,
+    prompt: pair(wire),
+    reopened: views.reopened,
+    check: views.check,
+  };
+}
+
+export async function observeTranscripts(pages, queries) {
+  const { engine, positions, close } = buildStore(pages);
+  const expansion = new MemoryExpansion(engine.store, {}, 1024);
+  const calls = [];
+  const server = createMcpServer(
+    {},
+    false,
+    {
+      async recall(input) {
+        const call = { recall: structuredClone(input) };
+        calls.push(call);
+        const reply = await engine.recall(input);
+        call.first = structuredClone(reply);
+        return reply;
+      },
+      async expand(input) {
+        const call = { request: structuredClone(input) };
+        calls.push(call);
+        try {
+          const reply = await expansion.expand(input);
+          call.extra = structuredClone(reply);
+          return reply;
+        } catch (error) {
+          if (error instanceof ParagraphUnavailable) call.unavailable = true;
+          throw error;
+        }
+      },
+    },
+    { toolset: 'minimal' },
+  );
+  const [client, transport] = InMemoryTransport.createLinkedPair();
+  let seq = 0;
+  async function exchange(method, name, args) {
+    const send = {
+      jsonrpc: '2.0',
+      id: ++seq,
+      method,
+      params: { name, arguments: args, _meta: meta },
+    };
+    const pending = Promise.withResolvers();
+    client.onmessage = (m) => {
+      if (m.id === send.id) pending.resolve(m);
+    };
+    const timer = setTimeout(() => pending.reject(new Error('Local MCP timeout')), 20000);
+    try {
+      await client.send(send);
+      const got = await pending.promise;
+      assert.equal(got.error, undefined);
+      assert.ok(got.result && !got.result.isError);
+      if (method === 'tools/call') {
+        assert.deepEqual(calls.at(-1).request, args);
+        assert.deepEqual(parse(got.result), parse(calls.at(-1).extra));
+      }
+      return { send, got };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  try {
+    await server.connect(transport);
+    await client.start();
+    const rows = [];
+    for (const query of queries)
+      rows.push(await capture({ positions, expansion, calls, exchange }, query));
+    return rows;
+  } finally {
+    try {
+      await server.close();
+    } finally {
+      close();
+    }
+  }
+}
