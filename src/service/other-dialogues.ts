@@ -7,7 +7,7 @@ import { createFocusLocator, literalIdentifier, tokenize } from '../storage/segm
 import { isLineText, locateLinePreview, locateOverviewPreview } from './line-preview.js';
 import type { LinkedExcerpt } from './linked-excerpt.js';
 import { protectParagraph } from './native-paragraph.js';
-import { dialogueLines, type TurnWindow } from './transcript-turns.js';
+import { dialogueLines, dialogueTopics, type TurnWindow } from './transcript-turns.js';
 
 type Row = ExpansionRow & { original?: string };
 type Preview = { row: Row; digest: string; overview: boolean };
@@ -64,7 +64,10 @@ export function otherDialogues(
   function matchingTerms(line: string) {
     const body = line.toLowerCase();
     const hits = new Set(han.filter((w) => body.includes(w)));
-    for (const word of body.match(/[\p{L}\p{M}\p{N}_]+/gu) ?? []) {
+    // A Latin term can touch Han text on either side. Match Han terms
+    // above using the original body and keep identifiers like Q720 whole.
+    const separated = body.replace(/\p{Script=Han}+/gu, ' ');
+    for (const word of separated.match(/[\p{L}\p{M}\p{N}_]+/gu) ?? []) {
       if (!starts.has(word.slice(0, 2))) continue;
       const base = stem(word);
       if (topics.has(base)) hits.add(base);
@@ -74,13 +77,17 @@ export function otherDialogues(
 
   // Protect the smaller read and the span of all query matches. Only
   // peripheral context can pay for a sufficiently focused new lead.
+  // Search can discount names shared across previews. Preservation must
+  // use the original per-conversation topics, including alternate forms.
+  const originalTopics = dialogueTopics(question);
   const context = extended.map((window) => {
     const row = previews.find((p) => p.row.chunk_id === window.chunk_id)?.row;
     if (!row) return;
-    const parts = dialogueLines(row.text, true)?.parts.filter(
-      (l) => l.offset >= window.start && l.limit <= window.end,
-    );
-    if (!parts || parts[0]?.offset !== window.start || parts.at(-1)?.limit !== window.end) return;
+    const chat = dialogueLines(row.text, true);
+    if (!chat) return;
+    const local = originalTopics.filter((t) => !chat.names.has(t.word));
+    const parts = chat.parts.filter((l) => l.offset >= window.start && l.limit <= window.end);
+    if (parts[0]?.offset !== window.start || parts.at(-1)?.limit !== window.end) return;
     const prior = original.find((p) => p.chunk_id === window.chunk_id);
     let a = parts.length,
       b = -1;
@@ -89,7 +96,7 @@ export function otherDialogues(
         a = Math.min(a, index);
         b = Math.max(b, index);
       }
-      if (matchingTerms(line.body).size) {
+      if (matchingTerms(line.body).size || local.some((t) => t.matches(line.body))) {
         a = Math.min(a, index);
         b = Math.max(b, index);
       }

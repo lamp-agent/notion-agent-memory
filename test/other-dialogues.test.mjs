@@ -255,3 +255,58 @@ test('only a focused hit may shorten peripheral context and must keep the topic 
   assert.ok(full.turns.length >= 4);
   assert.deepEqual(incidental.turns, full.turns);
 });
+
+test('search_dialogues finds a Latin word between Han characters', async (t) => {
+  const line = 'Mira: 我把telescope放进了蓝柜。';
+  const { run, ids } = await fixture(t, log(line), log('Mira: 我把telescope2放进了绿柜。'));
+  const out = await run({ question: 'Where is the telescope?' });
+  assert.deepEqual(
+    out.dialogue_matches?.map((m) => m.expand.chunk_ids[0]),
+    [ids[1]],
+  );
+  assert.ok(out.dialogue_matches[0].text.includes(line));
+});
+
+for (const [topic, claim] of [
+  ['Rose', 'The event is called Rose.'],
+  ['telescope', '我把telescope放在蓝柜。'],
+  ['menu', 'The menus are in the cabinet.'],
+]) {
+  test(`a festival hit cannot displace the selected ${topic} line`, async (t) => {
+    const source = [
+      'Mira: ' + 'a'.repeat(120),
+      'Lee: The festival starts tomorrow.',
+      'Mira: ' + claim + '春'.repeat(1200),
+      'Lee: ' + 'z'.repeat(3300),
+    ].join('\n');
+    const speaker = 'Rose: ' + 'p'.repeat(120) + '\nLee: Hi.\nRose: Bye.';
+    const hit = log('Lee: I booked the festival. ' + 'b'.repeat(800));
+    const { reader, store, ids, run } = await fixture(t, source, speaker, hit);
+    const selected = ids.slice(1, 3);
+    const shown = store.disclosure.rows(selected);
+    const sources = await Promise.all(
+      selected.map(async (id) => {
+        const sel = { chunk_ids: [id] };
+        return { ...sel, expected_version: parse(await reader.expand(sel)).source_version };
+      }),
+    );
+    const fields = {
+      question: `Where is the ${topic} for the festival?`,
+      sources,
+      turn_previews: selected.map((chunk_id) => ({
+        chunk_id,
+        digest: canonicalHash(shown.get(chunk_id).l0_abstract.slice(7)),
+      })),
+      skip_chunk_ids: [ids[0]],
+    };
+    const roomy = await run(fields);
+    assert.deepEqual(
+      roomy.dialogue_matches?.map((m) => m.expand.chunk_ids[0]),
+      [ids[3]],
+    );
+    // The long line fits only in the extended read. Both claims cannot fit at this cap.
+    const tight = await run({ ...fields, max_bytes: 4800 });
+    assert.ok(tight.turns.find((w) => w.chunk_id === ids[1])?.text.includes(claim));
+    assert.equal(tight.dialogue_matches, undefined);
+  });
+}

@@ -60,7 +60,7 @@ export function dialogueLines(text: string, allowSpacing = false) {
   if (parts.length >= 3 && names.size >= 2) return { parts, names };
 }
 
-function topics(question: string) {
+export function dialogueTopics(question: string) {
   return questionTopics(question).map((word) => {
     const variant = alternate(word);
     const patterns = [paragraphPattern(word), ...(variant ? [paragraphPattern(variant)] : [])];
@@ -72,7 +72,7 @@ function topics(question: string) {
 // name alone does not count as a topic, and names are local to their own block.
 export function indirectDialogue(question: string, texts: string[]) {
   if (!texts.length) return false;
-  const terms = topics(question);
+  const terms = dialogueTopics(question);
   return texts.every((text) => {
     const chat = dialogueLines(text);
     if (!chat) return false;
@@ -87,7 +87,7 @@ function candidates(
   overview: boolean,
   locate: ReturnType<typeof createFocusLocator>,
   query: string,
-  terms: ReturnType<typeof topics>,
+  terms: ReturnType<typeof dialogueTopics>,
   progressive: boolean,
   retained?: TurnWindow,
 ) {
@@ -157,7 +157,7 @@ export function transcriptTurns(
   if (!previews.length || limit <= 0) return result;
   const locate = createFocusLocator(recallQuery(question).terms);
   const query = question.normalize('NFKC').toLowerCase();
-  const terms = topics(question);
+  const terms = dialogueTopics(question);
   const previous = new Map(result.map((part) => [part.chunk_id, part]));
   const options = previews
     .flatMap(({ row, digest, overview }) =>
