@@ -135,11 +135,29 @@ function matchesLinks(plan: NonNullable<ReturnType<typeof planLinkedSupplement>>
   }
   function checkedPassage(item: z.infer<typeof linkedPassage>, page: z.infer<typeof linkedFull>) {
     if (page.trust_tier !== plan.tier || !compatibleWindows(filters, item.expand)) return;
-    return checkedText(item.text, item.expand.chunk_ids[0], page.page_id);
+    const [key] = item.expand.chunk_ids;
+    const overviewPage = plan.overviewPages.get(key);
+    if (overviewPage !== undefined || args.restore_chunk_ids?.includes(key)) {
+      const source = args.sources.find((s) => s.chunk_ids.includes(key));
+      // Restorations and excerpts use a single-block pin. A group version
+      // binds the ordered set and cannot be compared to one member's version.
+      if (
+        !source ||
+        (overviewPage !== undefined && overviewPage !== page.page_id) ||
+        (source.chunk_ids.length === 1 && source.expected_version !== item.expand.expected_version)
+      )
+        return;
+    }
+    return checkedText(item.text, key, page.page_id);
   }
   if (turns) {
-    if (!limited || excerpt || passages.length) return false;
+    if (!limited || (!args.dialogue_overviews && (excerpt || passages.length))) return false;
     const pending = new Set(args.turn_previews?.map((p) => p.chunk_id));
+    if (args.dialogue_overviews) {
+      for (const item of args.overviews ?? []) pending.add(item.chunk_id);
+      for (const item of passages) pending.delete(item.expand.chunk_ids[0]);
+      if (excerpt) pending.delete(excerpt.expand.chunk_ids[0]);
+    }
     for (const { chunk_id, text, start, end } of turns) {
       const page = plan.turnPages.get(chunk_id);
       const source = args.sources.find(
@@ -165,15 +183,9 @@ function matchesLinks(plan: NonNullable<ReturnType<typeof planLinkedSupplement>>
   }
   if (excerpt) {
     const [key] = excerpt.expand.chunk_ids;
-    const source = args.sources.find((s) => s.chunk_ids.includes(key));
-    // A group version binds the ordered set. Only a single-block selector
-    // can be compared directly with the excerpt's own version.
     if (
       !limited ||
-      !source ||
-      plan.overviewPages.get(key) !== excerpt.page_id ||
-      (source.chunk_ids.length === 1 &&
-        source.expected_version !== excerpt.expand.expected_version) ||
+      !plan.overviewPages.has(key) ||
       passages.some((item) => item.expand.chunk_ids[0] === key)
     )
       return false;
@@ -188,10 +200,11 @@ async function supplement(
   question: string,
   evidence: unknown,
   mode: 'auto' | 'linked' | 'dialogue',
+  allowOverviews: boolean,
 ) {
   const plan =
     mode !== 'auto'
-      ? planLinkedSupplement(question, evidence, mode === 'dialogue')
+      ? planLinkedSupplement(question, evidence, mode === 'dialogue', allowOverviews)
       : planSupplement(question, evidence);
   if (!plan) return { status: 'skipped', reason: 'no_eligible_lead' };
   const { request } = plan;
@@ -387,6 +400,12 @@ function registerMemoryContext(
             .describe(
               'Use auto, linked or dialogue for at most one extra read (3072 result bytes). Defaults to false. Incompatible with as_of_iso when enabled.',
             ),
+          dialogue_overviews: z
+            .literal('true')
+            .exactOptional()
+            .describe(
+              'With follow_clues set to dialogue, pass "true" to also read complete lines from clipped single-block L1 previews alongside other passages.',
+            ),
           asked_at: z.iso.datetime({ offset: true }).max(64).exactOptional(),
           scope: z
             .string()
@@ -399,9 +418,13 @@ function registerMemoryContext(
           (args) =>
             !args.follow_clues || args.follow_clues === 'false' || args.as_of_iso === undefined,
           'Use follow_clues only without as_of_iso.',
+        )
+        .refine(
+          (args) => args.dialogue_overviews === undefined || args.follow_clues === 'dialogue',
+          'Use dialogue_overviews only with follow_clues set to dialogue.',
         ),
     },
-    async ({ question, asked_at, pin_sources, follow_clues, ...filters }) => {
+    async ({ question, asked_at, pin_sources, follow_clues, dialogue_overviews, ...filters }) => {
       const linked = follow_clues === 'linked' || follow_clues === 'dialogue';
       const automatic = follow_clues === 'auto' || linked;
       const follow = automatic || follow_clues === 'true';
@@ -414,7 +437,7 @@ function registerMemoryContext(
         ...filters,
       });
       const extra = automatic
-        ? await supplement(memory, question, evidence, follow_clues)
+        ? await supplement(memory, question, evidence, follow_clues, dialogue_overviews === 'true')
         : undefined;
       const turnAdvice =
         linked && extra?.status === 'read' && extra.evidence?.turns

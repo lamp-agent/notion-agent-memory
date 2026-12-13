@@ -244,7 +244,12 @@ export function planRead(question: string, result: unknown): AroundRequest | und
 
 // Anchor on the first hit. Keep each subsequent page's selector intact so
 // that the expansion can validate every edition and the order of its blocks.
-export function planLinkedSupplement(question: string, result: unknown, allowTurns = false) {
+export function planLinkedSupplement(
+  question: string,
+  result: unknown,
+  allowTurns = false,
+  allowOverviews = false,
+) {
   const parsed = views.safeParse(result);
   if (!parsed.success) return;
   const lead = section.safeParse(parsed.data.hits[0]).data;
@@ -259,6 +264,7 @@ export function planLinkedSupplement(question: string, result: unknown, allowTur
   const turnPages = new Map<string, string>();
   const turnPreviews: typeof overviews = [];
   let dialogue = false;
+  let hasSingleOverview = false;
   for (const [index, hit] of parsed.data.hits.entries()) {
     if (sources.length === 10 || selected.size === 48) break;
     const item = index ? section.safeParse(hit).data : lead;
@@ -300,6 +306,10 @@ export function planLinkedSupplement(question: string, result: unknown, allowTur
       ) {
         overviews.push({ chunk_id: id, digest: canonicalHash(view.text) });
         overviewPages.set(id, item.page_id);
+        if (allowTurns && allowOverviews && group.length === 1) {
+          hasSingleOverview = true;
+          turnPages.set(id, item.page_id);
+        }
       }
     }
   }
@@ -320,6 +330,7 @@ export function planLinkedSupplement(question: string, result: unknown, allowTur
       share_page_metadata: true,
       max_bytes: 3072,
       ...(overviews.length ? { overviews } : {}),
+      ...(dialogue && hasSingleOverview ? { dialogue_overviews: true } : {}),
       ...(dialogue && turnPreviews.length ? { turn_previews: turnPreviews } : {}),
       ...(restore.length ? { restore_chunk_ids: restore } : {}),
       ...(skip.length ? { skip_chunk_ids: skip } : {}),
@@ -333,6 +344,7 @@ export function planLinks(
   question: string,
   result: unknown,
   allowTurns = false,
+  allowOverviews = false,
 ): LinkRequest | undefined {
-  return planLinkedSupplement(question, result, allowTurns)?.request;
+  return planLinkedSupplement(question, result, allowTurns, allowOverviews)?.request;
 }

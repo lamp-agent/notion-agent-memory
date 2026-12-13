@@ -44,6 +44,12 @@ export const linkOptions = z
     turn_previews: previewPins.describe(
       'For clipped single-block L0 dialogue previews, use the digest convention of overviews. Allow complete lines from partial dialogues in place of an empty or indirect read. Reuse the selected source pin by chunk_id.',
     ),
+    dialogue_overviews: z
+      .literal(true)
+      .exactOptional()
+      .describe(
+        'Also allow complete lines from the single-block L1 pins in overviews. Windows may share the result with other passages and the excerpt, always from distinct blocks.',
+      ),
     overviews: previewPins.describe(
       'Request at most one additional excerpt using spare bytes. For clipped, selected L1 blocks supply the SHA-256 of the UTF-8 JSON string of the decoded preview, retaining clipping marks but excluding badge and block locator.',
     ),
@@ -54,6 +60,7 @@ export const linkOptions = z
     ({
       sources,
       overviews = [],
+      dialogue_overviews,
       turn_previews: turns = [],
       restore_chunk_ids: restore = [],
       skip_chunk_ids: skip = [],
@@ -73,6 +80,10 @@ export const linkOptions = z
             sources.some((s) => s.chunk_ids.length === 1 && s.chunk_ids[0] === chunk_id),
         ) &&
         overviews.every((o) => ids.includes(o.chunk_id)) &&
+        (!dialogue_overviews ||
+          overviews.some((o) =>
+            sources.some((s) => s.chunk_ids.length === 1 && s.chunk_ids[0] === o.chunk_id),
+          )) &&
         skip.every((id) => !ids.includes(id)) &&
         sources.every(
           (s, i) =>
@@ -215,14 +226,14 @@ export function readLinks(
   type Shared = Pick<Mention, 'text' | 'expand'> & { same_page_as: number };
   const passages: (Mention | Shared)[] = [];
   const origins = new Map<string, number>();
-  const result = (excerpt?: LinkedExcerpt, turns?: TurnWindow[]) => ({
+  const result = (excerpt?: LinkedExcerpt, turns?: TurnWindow[], replace = false) => ({
     content: [
       {
         type: 'text' as const,
         text: JSON.stringify({
           selection,
           limited: excerpt || turns ? true : limited,
-          passages: turns ? [] : passages,
+          passages: replace ? [] : passages,
           excerpt,
           turns,
         }),
@@ -306,40 +317,70 @@ export function readLinks(
     eligible.delete(id);
     returned.push(rows.get(id)!.row);
   }
+  let excerpt: LinkedExcerpt | undefined;
   if (args.overviews && max_bytes - size() >= minimum) {
     const excerptSources = args.overviews.flatMap(({ chunk_id, digest }) => {
       if (!eligible.has(chunk_id)) return [];
       const { row } = rows.get(chunk_id)!;
       return [{ row, digest, expand: pin(row), ...metadata(row) }];
     });
-    const excerpt = complementaryExcerpt(
+    excerpt = complementaryExcerpt(
       question,
       excerptSources,
       (item) => Buffer.byteLength(JSON.stringify(result(item))) <= max_bytes,
     );
-    if (excerpt) return result(excerpt);
+    if (excerpt) {
+      if (!('chunk_ids' in excerpt.expand)) return result(excerpt);
+      eligible.delete(excerpt.expand.chunk_ids[0]!);
+    }
   }
-  // A lead restoration, a physical reply or a completed trail always wins.
-  // Only trade an independent, indirect dialogue for direct evidence.
-  if (
-    !args.turn_previews ||
-    replies.length ||
-    (complete && trail.length) ||
-    returned.some((row) => pages.has(row.page_id)) ||
-    (returned.length &&
-      !indirectDialogue(
+  // A restoration, selected page, nearby reply, full trail or successful
+  // excerpt always keeps its space. Older readers cannot accept mixed results.
+  const independent =
+    !excerpt &&
+    !replies.length &&
+    !(complete && trail.length) &&
+    !returned.some((row) => pages.has(row.page_id));
+  const mayReplace =
+    independent &&
+    !!args.turn_previews &&
+    (!returned.length ||
+      indirectDialogue(
         question,
         returned.map((row) => row.original!),
-      ))
-  )
-    return result();
-  const previews = args.turn_previews.flatMap(({ chunk_id, digest }) =>
-    eligible.has(chunk_id) ? [{ row: rows.get(chunk_id)!.row, digest }] : [],
+      ));
+  if (!mayReplace && !args.dialogue_overviews) return result(excerpt);
+
+  const brief = (args.turn_previews ?? []).flatMap(({ chunk_id, digest }) =>
+    eligible.has(chunk_id) ? [{ row: rows.get(chunk_id)!.row, digest, overview: false }] : [],
   );
-  const turns = transcriptTurns(
+  const fits = (items: TurnWindow[], replace: boolean) =>
+    Buffer.byteLength(JSON.stringify(result(excerpt, items, replace))) <= max_bytes;
+
+  // Finish the original read first, including both neighbors of every L0
+  // match that previously fit. Freeze it before offering any new evidence.
+  const prior = mayReplace ? transcriptTurns(question, brief, (items) => fits(items, true)) : [];
+  const replace = prior.length > 0;
+  const baseline = () => result(excerpt, replace ? prior : undefined, replace);
+  if (!args.dialogue_overviews || prior.length === 8) return baseline();
+
+  // No new window could be shorter than an empty quote with a native ID.
+  const smallestTurn = { chunk_id: first.chunk_id, start: 0, end: 1, text: '' };
+  if (!fits([...prior, smallestTurn], replace)) return baseline();
+  const singles = new Set(
+    sources.filter((s) => s.chunk_ids.length === 1).map((s) => s.chunk_ids[0]!),
+  );
+  // L0 was already exhausted if it could replace the original passages.
+  const remainingPreviews = mayReplace ? [] : brief;
+  for (const { chunk_id, digest } of args.overviews ?? []) {
+    if (eligible.has(chunk_id) && singles.has(chunk_id))
+      remainingPreviews.push({ row: rows.get(chunk_id)!.row, digest, overview: true });
+  }
+  const extra = transcriptTurns(
     question,
-    previews,
-    (items) => Buffer.byteLength(JSON.stringify(result(undefined, items))) <= max_bytes,
+    remainingPreviews,
+    (items) => fits([...prior, ...items], replace),
+    8 - prior.length,
   );
-  return turns.length ? result(undefined, turns) : result();
+  return extra.length ? result(excerpt, [...prior, ...extra], replace) : baseline();
 }

@@ -20,6 +20,15 @@ npm run --silent bench:transcripts -- --dialogue "$LOCOMO_FILE" "$LOCOMO_LICENSE
 npm run --silent bench:transcripts -- --compare before.json after.json > comparison.json
 ```
 
+To test the additional `dialogue_overviews: "true"` prompt argument against ordinary dialogue on the same inputs, keep `after.json` from the previous command.
+
+```sh
+npm run --silent bench:transcripts -- --dialogue-overviews "$LOCOMO_FILE" "$LOCOMO_LICENSE" > mixed.json
+npm run --silent bench:transcripts -- --compare after.json mixed.json > additions.json
+```
+
+This measurement records `mode: "dialogue_overviews"`. The observer checks each additional window against the initial pin and source text. A mixed response must keep the blocks of complete passages, the excerpt and dialogue windows distinct. A response without the opt-in cannot mix windows and other passages.
+
 To compare two builds in the same mode, repeat that mode's measurement on the second build with the same runner and runtime. Both replay commands accept plain or gzip-compressed JSON. Dialogue measurements record `mode: "dialogue"` at the top level. Linked measurements omit the field, preserving the original file format. Replay reports show the effective mode in `before.mode` and, when comparing, `after.mode`.
 
 Each measurement includes `summary` and `groups`. Each group contains its packed `layout`, exclusions and rows identified by the zero-based source question `index`. The runner records SHA-256 digests, positions, sizes and scores. It omits question text, answers, dialogue text and RPC payloads. Keep the reports local. Digests do not guarantee anonymity.
@@ -31,15 +40,15 @@ Both replay commands work without the input files. They check the interval bound
 - Each conversation gets a separate in-memory database. Each session becomes an untitled page. Render each turn as `speaker: text` in the original order. Join with LF until adding the next turn would exceed 6,000 Unicode code points. Start a new paragraph for that turn. Reject a single oversized turn. The engine receives only the packed text and trimmed questions.
 - Of 1,986 questions across 10 conversations, exclude 446 adversarial questions, four without evidence and nine with unresolved references. Deduplicate references within each question. This leaves 1,527 questions and 2,329 marked turn occurrences. Markers, labels and answers stay outside retrieval.
 - Determine strata before querying. A long paragraph has **more than 2,400 UTF-8 bytes**. In `allLong`, every target occurs in a long paragraph. In `short`, none do. `mixed` has both. `anyLong` combines `allLong` and `mixed`. The primary denominator is `all`.
-- Call `prompts/get` for `answer-from-memory` with `follow_clues=linked` by default or `follow_clues=dialogue` with `--dialogue`. The initial grouped recall disables reinforcement and allows up to 10 pages and 8,192 bytes. The prompt can request one additional read with a 3,072-byte result budget. The observer checks that the request can be planned from the first response alone.
+- Call `prompts/get` for `answer-from-memory` with `follow_clues=linked` by default or `follow_clues=dialogue` with either dialogue flag. Only `--dialogue-overviews` enables L1 dialogue windows. The initial grouped recall disables reinforcement and allows up to 10 pages and 8,192 bytes. The prompt can request one additional read with a 3,072-byte result budget. The observer checks that the request can be planned from the first response alone.
 - `first` scores only the initial response. In both modes, the score field `linked` includes the optional supplement. In either case, the speaker and full turn must fit **one** displayed interval on the correct page and paragraph. Coordinates are zero-based Unicode code points, with the end excluded. An excerpt can cover a full turn without covering its paragraph. Two fragments cannot be stitched together.
 - For previews without offsets, allow literal and generated ellipses. Keep the intersection of all plausible matches. Split intervals wherever a tab or newline became a space. Report ambiguous and unaligned previews separately. An unaligned preview earns no credit.
-- After the prompt returns, reopen each selector to verify source version and contents. For each L1 excerpt or L0 dialogue window, use `memory_expand`, `text_offset` and `verify_quote` to check that the decoded text starts and ends at the displayed positions. Each dialogue window must reuse a displayed single-block L0 selector. Check both outer line boundaries against the original text, including any embedded line breaks within a turn. The audit text never supplies evidence or affects planning.
+- After the prompt returns, reopen each selector to verify source version and contents. For each L1 excerpt or dialogue window, use `memory_expand`, `text_offset` and `verify_quote` to check that the decoded text starts and ends at the displayed positions. Each dialogue window must reuse a displayed single-block L0 selector or, with the explicit option enabled, a single-block L1 selector. Check both outer line boundaries against the original text, including any embedded line breaks within a turn. The audit text never supplies evidence or affects planning.
 
 ## Reading the numbers
 
 `allTurnsFull` counts questions with every marked turn visible. `rate` divides by questions in the stratum. `macro` averages the rates of nonempty conversation groups equally. `fullTurns` counts individual marked turns and `fullLongTurns` counts those in long paragraphs. Different questions may share evidence.
 
-When the planner requests dialogue previews, `withTurnPreviews` counts questions with such a request. `withTurns` counts questions that actually received dialogue windows and `turnChecks` counts successfully verified windows. One window may contain multiple utterances. Report losses as well as gains. A window can replace a complete passage that supplied useful indirect context. The separate whole-paragraph benchmark gives no whole-block credit for partial text.
+When the planner requests dialogue previews, `withTurnPreviews` counts questions with such a request. `withTurns` counts questions that actually received dialogue windows and `turnChecks` counts successfully verified windows. One window may contain multiple utterances. Report losses as well as gains. Ordinary dialogue can replace a complete passage that supplied useful indirect context. Enabling dialogue overviews preserves that dialogue result and can append more evidence. The separate whole-paragraph benchmark gives no whole-block credit for partial text.
 
 `serviceTotal` counts serialized recall and linked service arguments and results. A declined read still costs its request. `promptTotal` counts the complete JSON-RPC prompt request and response. These are overlapping views of the same work. Both use UTF-8 JSON bytes and exclude audit calls and model generation. The 95th percentile uses nearest rank.

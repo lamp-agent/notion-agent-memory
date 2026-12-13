@@ -1,9 +1,9 @@
-import { canonicalHash } from '../domain/types.js';
 import { sentenceFocus } from '../search/sentence-focus.js';
 import { recallQuery } from '../storage/recall-query.js';
-import { createFocusLocator, excerptAt, excerptBounds } from '../storage/segmenter.js';
+import { createFocusLocator } from '../storage/segmenter.js';
 import type { ExpansionRow } from '../storage/retrieval.js';
 import type { Mention } from './find-mentions.js';
+import { overviewRanges } from './line-preview.js';
 import { protectParagraph } from './native-paragraph.js';
 
 type Source = Omit<Mention, 'text'> & { row: ExpansionRow & { original?: string }; digest: string };
@@ -13,21 +13,9 @@ export type LinkedExcerpt = Mention & { start: number; end: number };
 // A heading, a changed renderer or a different digest cannot supply a range.
 function shownRange(source: Source, locate: ReturnType<typeof createFocusLocator>) {
   const { row, digest } = source;
-  const body = row.text;
-  // Focused previews are clipped in UTF-16 units, even when SQLite counts fewer code points.
-  if (body !== row.original || body.length <= 158 || /\p{Surrogate}/u.test(body)) return;
-  const points = [...body];
-  const sample = points.slice(0, 620);
-  const length = Buffer.byteLength(sample.join('')) > sample.length * 1.6 ? 158 : 620;
-  const prefix = points.slice(0, length).join('');
-  const render = (s: string) => s.replaceAll('\r', '').replaceAll('\t', ' ');
-  if (points.length > length && canonicalHash(render(prefix).replace(/^ +| +$/gu, '')) === digest)
-    return { start: 0, end: prefix.length };
-  const width = Buffer.byteLength(body) > body.length * 1.6 ? 158 : 620;
-  if (body.length <= width) return;
-  const offset = locate(body, width);
-  if (offset > width / 4 && canonicalHash(render(excerptAt(body, offset, width)).trim()) === digest)
-    return excerptBounds(body, offset, width);
+  if (row.text !== row.original) return;
+  for (const { start, end } of overviewRanges(row.text, digest, locate))
+    if (start || end < row.text.length) return { start, end };
 }
 
 // Run after whole-passage selection. The caller measures the actual nested

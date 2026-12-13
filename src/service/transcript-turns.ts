@@ -4,7 +4,7 @@ import { named, prefix, turnLabel } from '../search/speaker-label.js';
 import { alternate, recallQuery } from '../storage/recall-query.js';
 import type { ExpansionRow } from '../storage/retrieval.js';
 import { createFocusLocator } from '../storage/segmenter.js';
-import { locateLinePreview } from './line-preview.js';
+import { locateLinePreview, locateOverviewPreview } from './line-preview.js';
 import { protectParagraph } from './native-paragraph.js';
 
 type Row = ExpansionRow & { original?: string };
@@ -75,13 +75,14 @@ export function indirectDialogue(question: string, texts: string[]) {
 function candidates(
   row: Row,
   digest: string,
+  overview: boolean,
   locate: ReturnType<typeof createFocusLocator>,
   query: string,
   terms: ReturnType<typeof topics>,
 ) {
   const body = row.text;
   if (body !== row.original) return [];
-  const shown = locateLinePreview(body, digest, locate);
+  const shown = (overview ? locateOverviewPreview : locateLinePreview)(body, digest, locate);
   if (!shown) return [];
   const chat = dialogueLines(body);
   if (!chat) return [];
@@ -89,12 +90,13 @@ function candidates(
   const subjects = terms.filter((t) => !names.has(t.word));
   if (!subjects.length) return [];
   const speakers = new Set([...names].filter((who) => named(query, who)));
+  const covered = parts.map((l) => l.start >= shown.start && l.end <= shown.end);
   const touches = parts.map((l) => l.start < shown.end && l.end > shown.start);
   const matches = parts.map((l) => subjects.reduce((n, t) => n + Number(t.matches(l.body)), 0));
   const containsTopic = matches.some((m, i) => m && touches[i]);
   const centers = [];
   for (const [i, line] of parts.entries()) {
-    if (line.start >= shown.start && line.end <= shown.end) continue;
+    if (covered[i]) continue;
     const nearby = touches[i - 1] || touches[i + 1];
     const direct = matches[i]!;
     if (!direct && !(containsTopic && (touches[i] || nearby))) continue;
@@ -112,6 +114,9 @@ function candidates(
       last = parts[b];
     if (!first || !last || (a === 0 && b === parts.length - 1) || last.end - first.start > 3072)
       return;
+    // Once a window reaches a complete line already shown in an overview,
+    // stop in that direction instead of spending the budget on it again.
+    if (overview && (covered[a] || covered[b])) return;
     const raw = body.slice(first.start, last.end);
     const text = protectParagraph({ ...row, text: raw, original: raw });
     if (text) return { chunk_id: row.chunk_id, text, start: first.offset, end: last.limit };
@@ -125,28 +130,29 @@ function candidates(
 
 export function transcriptTurns(
   question: string,
-  previews: { row: Row; digest: string }[],
+  previews: { row: Row; digest: string; overview: boolean }[],
   fits: (items: TurnWindow[]) => boolean,
+  limit = 8,
 ) {
-  if (!previews.length) return [];
+  if (!previews.length || limit <= 0) return [];
   const locate = createFocusLocator(recallQuery(question).terms);
   const query = question.normalize('NFKC').toLowerCase();
   const terms = topics(question);
-  const options = previews.flatMap(({ row, digest }) =>
-    candidates(row, digest, locate, query, terms),
-  );
+  const options = previews
+    .flatMap(({ row, digest, overview }) => candidates(row, digest, overview, locate, query, terms))
+    .sort((a, b) => b.score - a.score);
   // Cover distinct conversations before expanding context in either direction.
   const result: TurnWindow[] = [];
   const chosen = [];
   const used = new Set<string>();
-  for (const choice of options.sort((a, b) => b.score - a.score)) {
+  for (const choice of options) {
     if (used.has(choice.id)) continue;
     const part = choice.window(choice.a, choice.b);
     if (!part || !fits([...result, part])) continue;
     result.push(part);
     chosen.push(choice);
     used.add(choice.id);
-    if (result.length === 8) break;
+    if (result.length === limit) break;
   }
   for (let pass = 0; pass < 5; pass++) {
     let grew = false;

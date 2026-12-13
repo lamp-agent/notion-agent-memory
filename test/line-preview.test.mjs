@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { canonicalHash } from '../dist/domain/types.js';
 import { createFocusLocator } from '../dist/storage/segmenter.js';
-import { locateLinePreview } from '../dist/service/line-preview.js';
+import { locateLinePreview, locateOverviewPreview } from '../dist/service/line-preview.js';
 
 function locate(text, visible, terms = ['amber']) {
   return locateLinePreview(text, canonicalHash(visible), createFocusLocator(terms));
@@ -86,4 +86,75 @@ test('trimmed or out-of-domain originals cannot supply coordinates', () => {
   for (const tail of ['', '\n\r', '\n\0', '\n\ud800', '\n\udfff', '\n' + 'x'.repeat(8104)]) {
     assert.equal(locate(head + tail, head), undefined);
   }
+});
+
+function overview(text, visible, terms = ['amber']) {
+  return locateOverviewPreview(text, canonicalHash(visible), createFocusLocator(terms));
+}
+
+test('L1 SQL preserves line breaks and uses the leading sample to measure code point width', () => {
+  const opening = 'Jo:\tamber\nKai: 🛶';
+  const display = opening.replace('\t', ' ');
+  for (const [width, fill, tail] of [
+    [620, 'x', '雨'.repeat(900)],
+    [158, '雨', '雨'.repeat(500) + 'x'.repeat(1800)],
+  ]) {
+    const padding = fill.repeat(width - [...opening].length);
+    const text = opening + padding + tail;
+    const visible = display + padding;
+    assert.deepEqual(overview(text, visible), { start: 0, end: width + 1 });
+    assert.equal(overview(text, visible.replace('\n', ' ')), undefined);
+    assert.equal(overview(text, 'Heading\n' + visible), undefined);
+    assert.equal(overview(text, visible + '\n#block'), undefined);
+    assert.equal(overview(text, visible + '…'), undefined);
+  }
+});
+
+test('L1 focus keeps literal ellipses inside a nested cut and replaces tabs only in display', () => {
+  const prefix = 'Kai: 🛶\n';
+  const body = '…' + 'x'.repeat(153) + ' amber\t' + 'y'.repeat(458) + '…';
+  const text = prefix + body + '\nSky: later';
+  assert.equal(body.length, 620);
+  const visible = '…' + body.replace('\t', ' ') + '…';
+  assert.deepEqual(overview(text, visible), { start: prefix.length, end: prefix.length + 620 });
+  assert.equal(overview(text, visible, ['absent']), undefined);
+  assert.equal(overview(text, visible.slice(1, -1)), undefined);
+});
+
+test('L1 focus can clip a paragraph of fewer than 158 code points', () => {
+  const text = 'Kai: \n' + '雨'.repeat(116) + '🛶'.repeat(16) + ' amber';
+  assert.ok([...text].length < 158 && text.length > 158);
+  const start = text.length - 158;
+  assert.deepEqual(overview(text, '…' + text.slice(start)), { start, end: text.length });
+  assert.equal(overview(text, text), undefined);
+  // The same literal ellipsis could also be the generated leading mark.
+  const duplicate = '…' + text.slice(start);
+  assert.equal(overview(duplicate, duplicate), undefined);
+});
+
+test('L1 dialogue skips identical digests with conflicting cached and focused ranges', () => {
+  // Both surrogate pairs straddle the focus cut. Only the second phrase has
+  // a literal space in the source, but the cached rendering converts its tab.
+  const middle = 'x'.repeat(153) + ' amber ' + 'y'.repeat(458);
+  const visible = '…' + middle + '…';
+  const prefix = visible.replace('amber ', 'amber\t') + '\n🛶';
+  const text = prefix + middle + '🛶\n';
+  const terms = ['amber yyy'];
+  assert.equal(visible.length, 620);
+  assert.deepEqual(overview('z' + text, visible, terms), {
+    start: 1 + prefix.length,
+    end: 1 + prefix.length + middle.length,
+  });
+  assert.equal(overview(text, visible, terms), undefined);
+});
+
+test('L1 dialogue requires a stable clipped multiline source', () => {
+  const head = 'x'.repeat(620);
+  for (const tail of ['', 'a', '\n\r', '\n\0', '\n\ud800', '\n\udfff', '\n' + 'x'.repeat(7572)]) {
+    assert.equal(overview(head + tail, head), undefined);
+  }
+  assert.equal(overview(' ' + head + '\n', head.slice(1)), undefined);
+  assert.equal(overview(head.slice(1) + '\t\n', head.slice(1)), undefined);
+  const text = head + ' amber\n';
+  assert.equal(overview(text, '…' + text.slice(-620).trim()), undefined);
 });

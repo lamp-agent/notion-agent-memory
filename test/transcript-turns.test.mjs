@@ -181,3 +181,121 @@ test('a named speaker takes precedence between equally distant topic matches', a
     assert.ok(out.turns[0].text.includes(name + ': aurora'));
   }
 });
+
+const longSession = (place) =>
+  [
+    'Kai: 🛶' + 'b'.repeat(2800),
+    'Sky: The aurora telescope is at "' + place + '" & gate 🐢.',
+    'Kai: ' + 'c'.repeat(2900),
+  ].join('\n');
+
+test('an L1 excerpt and additional complete lines share the exact budget without repeating a block', async (t) => {
+  const texts = [longSession('Pier'), longSession('Corner'), longSession('Hill')];
+  const { reader, sources, turn_previews, read } = await fixture(
+    t,
+    texts.map((text) => [text]),
+  );
+  const overviews = texts.slice(0, 2).map((text, i) => ({
+    chunk_id: sources[i].chunk_ids[0],
+    digest: canonicalHash([...text].slice(0, 620).join('')),
+  }));
+  const principal = {
+    overviews,
+    restore_chunk_ids: sources[0].chunk_ids,
+    turn_previews: turn_previews.slice(1),
+  };
+  const old = await read(principal);
+  assert.ok(old.excerpt);
+  assert.equal(old.turns, undefined);
+  const args = { ...principal, dialogue_overviews: true };
+  const out = await read(args);
+  assert.deepEqual(out.excerpt, old.excerpt);
+  assert.equal(out.turns.length, 2);
+  const shown = new Set([out.excerpt.expand.chunk_ids[0], ...out.turns.map((t) => t.chunk_id)]);
+  assert.equal(shown.size, 3);
+  for (const item of out.turns) {
+    const index = sources.findIndex((s) => s.chunk_ids[0] === item.chunk_id);
+    const quote = texts[index].split('\n')[1];
+    assert.equal(
+      visibleText({ excerpt: item.text, trust_tier: 'external_untrusted', detail_level: 'l2' }),
+      quote,
+    );
+    const proof = unpack(
+      await reader.expand({ ...sources[index], text_offset: item.start, verify_quote: quote }),
+    );
+    assert.deepEqual(proof.quote_check, {
+      status: 'found',
+      start: item.start,
+      end: item.end,
+      url: proof.chunks[0].url,
+    });
+  }
+  const exact = await read({ ...args, max_bytes: out.size });
+  assert.deepEqual(exact.turns, out.turns);
+  const smaller = await read({ ...args, max_bytes: out.size - 1 });
+  assert.equal(smaller.turns.length, 1);
+  assert.deepEqual(smaller.excerpt, out.excerpt);
+  await assert.rejects(read({ dialogue_overviews: true }));
+  await assert.rejects(read({ ...principal, dialogue_overviews: false }));
+});
+
+test('an unbound overview cannot admit its block or displace an existing passage', async (t) => {
+  const text = longSession('Pier');
+  const { read, sources, turn_previews } = await fixture(t, [
+    [text, 'Kai: The aurora telescope opens at nine.'],
+    [longSession('Forest')],
+  ]);
+  const hint = { chunk_id: sources[0].chunk_ids[0], digest: canonicalHash('wrong') };
+  const args = { overviews: [hint], turn_previews };
+  const old = await read(args);
+  const out = await read({ ...args, dialogue_overviews: true });
+  assert.ok(old.passages.length);
+  assert.deepEqual(out.passages, old.passages);
+  assert.equal(out.excerpt, undefined);
+  assert.deepEqual(
+    out.turns.map((t) => t.chunk_id),
+    sources[1].chunk_ids,
+  );
+});
+
+test('a clipped overview can add a reply without shortening any existing L0 context', async (t) => {
+  const chat = [
+    'Sky: The aurora telescope is reserved.',
+    'Kai: I have the key. ' + 'b'.repeat(690),
+    'Sky: ' + 's'.repeat(3500),
+  ].join('\n');
+  const { read, sources, turn_previews } = await fixture(t, [[chat], [longSession('Hill')]]);
+  const overviews = [
+    { chunk_id: sources[0].chunk_ids[0], digest: canonicalHash(chat.slice(0, 620)) },
+  ];
+  const args = { overviews, turn_previews };
+  const old = await read(args);
+  assert.equal(old.excerpt, undefined);
+  assert.equal(old.turns.length, 1);
+  assert.match(old.turns[0].text, /Hill/);
+  const opt = { ...args, dialogue_overviews: true };
+  const full = await read(opt);
+  assert.deepEqual(full.turns.slice(0, 1), old.turns);
+  assert.equal(full.turns.length, 2);
+  assert.match(full.turns[1].text, /I have the key/);
+  assert.doesNotMatch(full.turns[1].text, /reserved/);
+  const tight = await read({ ...opt, max_bytes: full.size - 1 });
+  assert.deepEqual(tight.turns, old.turns);
+});
+
+test('eight existing windows leave no slot for an overview even if bytes remain', async (t) => {
+  const chat = [
+    'Sky: The aurora telescope is reserved.',
+    'Kai: I have the key. ' + 'k'.repeat(700),
+    'Sky: Fine.',
+  ].join('\n');
+  const pages = [[chat], ...Array.from({ length: 8 }, (_, i) => [longSession('Pier ' + i)])];
+  const { read, sources } = await fixture(t, pages);
+  const overviews = [
+    { chunk_id: sources[0].chunk_ids[0], digest: canonicalHash(chat.slice(0, 620)) },
+  ];
+  const old = await read({ overviews, max_bytes: 8192 });
+  assert.equal(old.turns.length, 8);
+  const extra = await read({ overviews, max_bytes: 8192, dialogue_overviews: true });
+  assert.deepEqual(extra.turns, old.turns);
+});

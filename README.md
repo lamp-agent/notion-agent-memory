@@ -208,6 +208,8 @@ If the answer depends on several notes, [try multi-page reading](docs/MEMORY.md#
 
 For transcripts, try `"follow_clues":"dialogue"` in `answer-from-memory`. This experimental option can replace an indirect match with complete lines from clipped conversations. Each window in `supplement.evidence.turns` reuses a single-block selector from the first response. [Verify it in context](docs/MEMORY.md#follow-leads-across-several-pages) and [compare both modes locally](docs/TRANSCRIPTS.md) before relying on the trade-off.
 
+To keep the dialogue results and spend any remaining space on more complete lines, add `"dialogue_overviews":"true"` to that prompt. Read `passages`, `excerpt` and `turns` independently. All three can now appear in one supplemental result.
+
 To [follow clues across notes](docs/MEMORY.md#follow-clues-across-notes), set `follow_clues: true`, `pin_sources: "compact"` and `detail_level: "auto_budget"` on a current `memory_recall` request. The local lookup uses only space left after normal retrieval. Check each new citation before relying on a connection.
 
 ---

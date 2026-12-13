@@ -46,6 +46,46 @@ export function focusPreview(text: string, locate: Locate, overviewOnly = false)
   return { body, offset, overview, preview };
 }
 
+// SQLite measures a prefix in code points and trims ASCII spaces. A focused
+// L1 instead uses the full paragraph's width, cuts in UTF-16 and calls trim().
+// Keep this order for existing excerpt readers, which prefer the cached view.
+export function* overviewRanges(text: string, digest: string, locate: Locate) {
+  if (text.length <= 158 || /\p{Surrogate}/u.test(text)) return;
+  const render = (s: string) => s.replaceAll('\r', '').replaceAll('\t', ' ');
+  const sample = [...text].slice(0, 620);
+  const wide = Buffer.byteLength(sample.join('')) > sample.length * 1.6;
+  const prefix = sample.slice(0, wide ? 158 : 620).join('');
+  const cached = render(prefix);
+  const raw = cached.replace(/^ +| +$/gu, '');
+  if (canonicalHash(raw) === digest)
+    yield { start: 0, end: prefix.length, trimmed: cached !== raw };
+
+  const focused = focusPreview(text, locate, true);
+  if (!focused || focused.offset <= focused.overview / 4) return;
+  const visible = render(focused.body);
+  if (canonicalHash(visible.trim()) === digest)
+    yield {
+      ...excerptBounds(text, focused.offset, focused.overview),
+      trimmed: visible !== visible.trim(),
+    };
+}
+
+/** Only clipped, unambiguous L1 ranges can guide dialogue windows. */
+export function locateOverviewPreview(
+  text: string,
+  digest: string,
+  locate: Locate,
+): Bounds | undefined {
+  if (!isLineText(text)) return;
+  let match: Bounds | undefined;
+  for (const { start, end, trimmed } of overviewRanges(text, digest, locate)) {
+    if (trimmed || (!start && end === text.length)) return;
+    if (match && (match.start !== start || match.end !== end)) return;
+    match = { start, end };
+  }
+  return match;
+}
+
 export function headerPreview(view: string, excerptLength: number, locate: Locate, span?: Bounds) {
   const wide = Buffer.byteLength(view) > view.length * 1.6;
   if (excerptLength <= (wide ? 24 : 88) || view.length >= excerptLength) return;

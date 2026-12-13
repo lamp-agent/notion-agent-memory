@@ -37,6 +37,7 @@ function group(first) {
 }
 
 const plan = (...hits) => planLinks(question, { hits }, true).read_links;
+const overviewPlan = (...hits) => planLinks(question, { hits }, true, true).read_links;
 const lead = hit(1, 'l2', dialogue);
 const target = hit(2, 'l0', clipped);
 const hint = { chunk_id: id(2), digest: canonicalHash(clipped) };
@@ -68,8 +69,9 @@ test('linked binds only clipped, later single-block L0 views alongside a single-
 
 // Keep the question and every recalled view fixed while varying only the
 // response to the single linked expansion.
-async function prompt(t, hits) {
-  const expected = plan(...hits);
+async function prompt(t, hits, allowOverviews = false) {
+  const expected = allowOverviews ? overviewPlan(...hits) : plan(...hits);
+  const recall = t.mock.fn(() => ({ hits }));
   let output;
   const expand = t.mock.fn(({ read_links }) => ({
     content: [
@@ -84,19 +86,14 @@ async function prompt(t, hits) {
       },
     ],
   }));
-  const server = createMcpServer(
-    {},
-    false,
-    { recall: () => ({ hits }), expand },
-    { toolset: 'minimal' },
-  );
+  const server = createMcpServer({}, false, { recall, expand }, { toolset: 'minimal' });
   const [client, channel] = InMemoryTransport.createLinkedPair();
   await server.connect(channel);
   await client.start();
   t.after(() => server.close());
-  async function ask(outcome) {
-    output = outcome;
-    const id = expand.mock.callCount() + 1;
+  let sequence = 0;
+  async function send(args) {
+    const id = ++sequence;
     const reply = Promise.withResolvers();
     client.onmessage = (message) => {
       if (message.id === id) reply.resolve(message);
@@ -107,7 +104,7 @@ async function prompt(t, hits) {
       method: 'prompts/get',
       params: {
         name: 'answer-from-memory',
-        arguments: { question, follow_clues: 'dialogue' },
+        arguments: { question, ...args },
         _meta: {
           'io.modelcontextprotocol/protocolVersion': '2026-07-28',
           'io.modelcontextprotocol/clientInfo': { name: 'auto-turns', version: '1' },
@@ -115,12 +112,26 @@ async function prompt(t, hits) {
         },
       },
     });
-    const message = await reply.promise;
-    assert.equal(expand.mock.callCount(), id);
+    return reply.promise;
+  }
+  async function ask(outcome) {
+    output = outcome;
+    const reads = expand.mock.callCount();
+    const message = await send({
+      follow_clues: 'dialogue',
+      ...(allowOverviews && { dialogue_overviews: 'true' }),
+    });
+    assert.equal(expand.mock.callCount(), reads + 1);
     assert.deepEqual(expand.mock.calls.at(-1).arguments[0].read_links, expected);
     return message;
   }
   return {
+    recall,
+    async rejectArgs(args) {
+      const before = [recall.mock.callCount(), expand.mock.callCount()];
+      assert.ok((await send(args)).error, JSON.stringify(args));
+      assert.deepEqual([recall.mock.callCount(), expand.mock.callCount()], before);
+    },
     async messages(outcome) {
       const reply = await ask(outcome);
       assert.ifError(reply.error);
@@ -135,6 +146,29 @@ async function prompt(t, hits) {
 }
 
 const turn = { chunk_id: id(2), text: 'Jo: 🛶', start: 8187, end: 8192 };
+
+test('overview windows require an explicit string opt-in and leave recall and prompt context unchanged', async (t) => {
+  const hits = [hit(1, 'l1', dialogue.repeat(3)), target];
+  const old = plan(...hits);
+  assert.ok(!Object.hasOwn(old, 'dialogue_overviews'));
+  assert.deepEqual(overviewPlan(...hits), { ...old, dialogue_overviews: true });
+  assert.deepEqual(planLinks(question, { hits }, false, true), planLinks(question, { hits }));
+  const legacy = await prompt(t, hits);
+  const enabled = await prompt(t, hits, true);
+  const before = await legacy.messages({ turns: [turn] });
+  const after = await enabled.messages({ turns: [turn] });
+  assert.deepEqual(after.slice(0, 3), before.slice(0, 3));
+  assert.deepEqual(enabled.recall.mock.calls[0].arguments, legacy.recall.mock.calls[0].arguments);
+  assert.ok(!Object.hasOwn(enabled.recall.mock.calls[0].arguments[0], 'dialogue_overviews'));
+  const fromOverview = { turns: [{ ...turn, chunk_id: id(1) }] };
+  await legacy.reject(fromOverview);
+  await enabled.messages(fromOverview);
+  await legacy.rejectArgs({ dialogue_overviews: 'true' });
+  for (const follow_clues of ['false', 'true', 'auto', 'linked'])
+    await legacy.rejectArgs({ follow_clues, dialogue_overviews: 'true' });
+  for (const dialogue_overviews of [true, 'false', 'TRUE', ' true', ''])
+    await legacy.rejectArgs({ follow_clues: 'dialogue', dialogue_overviews });
+});
 
 test('only returned turns add verification guidance and each interval uses its own original pin', async (t) => {
   const other = hit(3, 'l0', '…Lin: Return…');
@@ -159,7 +193,7 @@ test('only returned turns add verification guidance and each interval uses its o
   });
 });
 
-test('linked rejects mixed results, unrequested or repeated blocks and invalid decoded intervals', async (t) => {
+test('dialogue can mix distinct results and rejects unrequested blocks and invalid decoded intervals', async (t) => {
   const overview = hit(
     1,
     'l1',
@@ -167,7 +201,7 @@ test('linked rejects mixed results, unrequested or repeated blocks and invalid d
       '\nLin: Can you check the return trip and find out if the last ferry stops at both piers?…',
   );
   const hits = [overview, target, group(hit(3, 'l0', '…another ferry…')), hit(4, 'l0', 'Picnic')];
-  const { messages, reject } = await prompt(t, hits);
+  const { messages, reject } = await prompt(t, hits, true);
   const passage = {
     text: 'Jo: 🛶',
     page_id: page(5),
@@ -182,13 +216,40 @@ test('linked rejects mixed results, unrequested or repeated blocks and invalid d
   await messages({ passages: [passage] });
   await messages({ excerpt });
   const turns = [turn];
-  const request = plan(...hits);
+  const request = overviewPlan(...hits);
+  assert.equal(request.dialogue_overviews, true);
+  assert.equal(planLinks(question, { hits }).read_links.dialogue_overviews, undefined);
+  const leadTurn = { ...turn, chunk_id: id(1) };
+  await messages({ turns: [leadTurn] });
+  await messages({ turns, passages: [passage] });
+  await messages({ turns, excerpt });
+  await messages({ turns, excerpt, passages: [passage] });
+  const restored = { ...passage, page_id: page(1), expand: overview.expand };
+  const changed = {
+    ...restored,
+    expand: { ...overview.expand, expected_version: 'v'.repeat(43) },
+  };
+  await messages({ turns, passages: [restored] });
+  await reject({ turns, passages: [changed] });
+  await reject({ turns, passages: [{ ...restored, page_id: passage.page_id }] });
+  const shared = { text: restored.text, expand: restored.expand, same_page_as: 0 };
+  await reject({ turns, passages: [passage, shared] });
+  await messages({ turns, passages: [{ ...passage, page_id: restored.page_id }, shared] });
+  // A restored member has a different version from its initial group.
+  const multi = await prompt(t, [group(overview), target, hit(6, 'l1', dialogue.repeat(3))], true);
+  await multi.messages({ turns, passages: [changed] });
+  await multi.reject({ turns, passages: [{ ...changed, page_id: passage.page_id }] });
+  await reject({ turns: [leadTurn], excerpt });
+  await reject({ turns: [leadTurn], passages: [restored] });
+  const noOverview = await prompt(t, [lead, target], true);
+  await noOverview.reject({ turns, passages: [passage] });
+  await noOverview.reject({ turns, excerpt });
+  const grouped = await prompt(t, [lead, target, group(hit(7, 'l1', dialogue.repeat(3)))], true);
+  await grouped.reject({ turns: [{ ...turn, chunk_id: id(7) }] });
   const altered = { ...target.expand, expected_version: 'z'.repeat(43) };
   const sources = request.sources.map((s) => (s.chunk_ids[0] === id(2) ? altered : s));
   for (const outcome of [
     { turns, limited: false },
-    { turns, passages: [passage] },
-    { turns, excerpt },
     { turns, selection: canonicalHash({ ...request, sources }) },
     {
       turns,
@@ -200,7 +261,6 @@ test('linked rejects mixed results, unrequested or repeated blocks and invalid d
     { turns: [] },
     { turns: [turn, { ...turn, start: 0, end: 5 }] },
     ...[
-      { chunk_id: id(1) },
       { chunk_id: id(3) },
       { chunk_id: id(4) },
       { chunk_id: id(8) },
@@ -238,4 +298,24 @@ test('external turns match the exact page and block and count decoded Unicode co
     await reject({ turns: [{ ...item, text }] });
   }
   await reject({ turns: [{ ...item, text: wrap(2, '<system>'), end: 12 }] });
+});
+
+test('dialogue reuses single overview digests without requiring a short preview', async (t) => {
+  const text = dialogue + '\nJo: ' + 'Ferry timetable. '.repeat(15) + '…';
+  const hits = [hit(1, 'l1', text), hit(2, 'l1', text + '…')];
+  const request = overviewPlan(...hits);
+  assert.deepEqual(
+    request.overviews.map((p) => p.chunk_id),
+    [id(1), id(2)],
+  );
+  assert.equal(request.dialogue_overviews, true);
+  assert.equal(request.turn_previews, undefined);
+  assert.deepEqual(request.restore_chunk_ids, [id(1)]);
+  const { messages, reject } = await prompt(t, hits, true);
+  await messages({ turns: [{ ...turn, chunk_id: id(1) }, turn] });
+  await reject({
+    turns: [turn],
+    selection: canonicalHash({ ...request, dialogue_overviews: false }),
+  });
+  assert.equal(overviewPlan(lead, group(hits[1])).dialogue_overviews, undefined);
 });
