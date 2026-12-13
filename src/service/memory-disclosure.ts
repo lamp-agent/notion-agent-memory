@@ -23,6 +23,7 @@ type Ranked = {
   hits: MemoryHit[];
   support: PageSupport;
   readingPlan?: ReadingPlan;
+  transcriptHeaders?: Set<string>;
   dialogue?: DialoguePlan;
   lineage: Lineage[];
   lineage_truncated: boolean;
@@ -446,13 +447,17 @@ export function packRecall(
       if (
         detail === 'l0' &&
         compactBudget &&
-        (time || ranked.readingPlan?.participants.has(h.chunk_id)) &&
+        (time ||
+          ranked.readingPlan?.participants.has(h.chunk_id) ||
+          ranked.transcriptHeaders?.has(h.chunk_id)) &&
         row &&
         locate &&
         h.retrieval?.lexical_rank &&
         nativeParagraph(h)
-      )
+      ) {
         focusedHeader(h, row, locate, grouping?.lines?.get(h.chunk_id));
+        if (ranked.transcriptHeaders?.has(h.chunk_id)) grouping?.lines?.delete(h.chunk_id);
+      }
       return display(
         h,
         detail,

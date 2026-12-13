@@ -1,6 +1,7 @@
 import type { SourcePins } from '../service/evidence.js';
 import { groupEvidence } from '../service/grouped-evidence.js';
 import { appendClues } from '../service/clue-disclosure.js';
+import { selectTranscriptPages } from './transcript-selection.js';
 import { selectPassages } from './passage-selection.js';
 import { orderSupport } from './support-order.js';
 import { dialogueEvidence } from './dialogue-evidence.js';
@@ -61,6 +62,8 @@ export type BootstrapEntry = BootstrapRow & { summary: string };
 type DecayingTier = Exclude<MemoryTier, 'core'>;
 const defaultDays = { episodic: 14, semantic: 180, procedural: 365 };
 export interface RankingOptions {
+  /** Experimental topic matching for grouped lexical transcript results. */
+  transcriptSelection?: boolean;
   now?: () => number;
   halfLives?: Partial<Record<DecayingTier, number>>;
 }
@@ -75,7 +78,10 @@ export function loadMemoryRankingConfig(env: NodeJS.ProcessEnv): RankingOptions 
     if (!Number.isFinite(days) || days <= 0) throw new Error(name + ' must be positive and finite');
     halfLives[tier] = days;
   }
-  return { halfLives };
+  const selection = env.KB_MEMORY_TRANSCRIPT_SELECTION?.trim();
+  if (selection && selection !== '0' && selection !== '1')
+    throw new Error('KB_MEMORY_TRANSCRIPT_SELECTION must be 0 or 1');
+  return selection === '1' ? { halfLives, transcriptSelection: true } : { halfLives };
 }
 
 function bounded(value: number, max: number) {
@@ -125,6 +131,7 @@ export type MemoryHit = SearchHit & {
 
 export class MemoryRanking {
   private readonly now: () => number;
+  private readonly transcriptSelection: boolean;
   private readonly halfLives: Record<DecayingTier, number>;
   private readonly pending = new Map<string, Access>();
   private timer: NodeJS.Timeout | undefined;
@@ -136,6 +143,7 @@ export class MemoryRanking {
     options: RankingOptions = {},
   ) {
     this.now = options.now ?? Date.now;
+    this.transcriptSelection = options.transcriptSelection === true;
     this.halfLives = { ...defaultDays, ...options.halfLives };
     if (Object.values(this.halfLives).some((days) => !Number.isFinite(days) || days <= 0))
       throw new Error('Memory half-lives must be positive and finite');
@@ -196,6 +204,11 @@ export class MemoryRanking {
         input.as_of_iso !== undefined,
         !history && input.detail_level !== 'l0' && input.detail_level !== 'l2',
         format.pin_sources === 'compact' && input.detail_level === 'auto_budget',
+        this.transcriptSelection &&
+          grouped &&
+          input.follow_clues === true &&
+          !input.context_query &&
+          !input.include_compact_scores,
       );
       const grouping = grouped
         ? {
@@ -247,6 +260,7 @@ export class MemoryRanking {
     historical: boolean,
     includeSupport: boolean,
     compactBudget: boolean,
+    transcriptSelection: boolean,
   ) {
     const { retrieval } = this.store;
     const pages = new Map(
@@ -377,6 +391,7 @@ export class MemoryRanking {
       h.relevance += gain;
       h.memory_score += 0.65 * gain;
     }
+    let replacements = false;
     if (!history) {
       // A weak match on a shared word (or any dense result) must not suppress a
       // stronger match on an obsolete name. Prefer live evidence on close calls.
@@ -387,6 +402,7 @@ export class MemoryRanking {
       const discount = 0.8;
       const scores = retrieval.replacementScores(search, memory, live / discount);
       if (scores.size) {
+        replacements = true;
         const records = new Map(
           this.store.memory
             .list({ ...memory, page_ids: [...scores.keys()] })
@@ -426,6 +442,20 @@ export class MemoryRanking {
         a.page_id.localeCompare(b.page_id),
     );
     const ranked = ordered.slice(0, limit);
+    let transcriptHeaders: Set<string> | undefined;
+    if (
+      transcriptSelection &&
+      !history &&
+      !historical &&
+      !search.modality &&
+      !reranked &&
+      !activationScores.length &&
+      !replacements &&
+      !verified.some(
+        ({ prior }) => prior.retrieval.mode !== 'lexical' || prior.retrieval.degraded_stages.length,
+      )
+    )
+      transcriptHeaders = selectTranscriptPages(ordered, ranked, search.query, retrieval, memory);
     // Preserve a supported multi-hop association in a broad result page even if lexical
     // duplicates occupy every slot. Narrow and exact single-result lookups keep their direct answer.
     const bridge = (h: MemoryHit) =>
@@ -481,6 +511,7 @@ export class MemoryRanking {
     return {
       hits: ranked,
       support,
+      ...(transcriptHeaders?.size ? { transcriptHeaders } : {}),
       ...(readingPlan ? { readingPlan } : {}),
       ...(dialogue ? { dialogue } : {}),
       lineage: history ? lineage : [],

@@ -35,6 +35,24 @@ Each measurement includes `summary` and `groups`. Each group contains its packed
 
 Both replay commands work without the input files. They check the interval bounds, label positions, per-question scores, receipt structure, quote bindings and totals. A comparison allows the prompt mode and engine build to differ. It requires matching input hashes, layout, labels, runtime, recall settings and runner. `paired` reports changes to the first view, linked requests, responses and complete passages, then lists both question and individual turn gains and losses. Run hashes cover the exact files, including compression. An offline replay checks internal consistency only. Authenticating the digests, labels and displayed text requires repeating the measurement on the original inputs.
 
+## Find missing pages and clipped turns
+
+For a question that needs evidence from three sessions, finding two of them counts as two delivered pages and zero complete page sets. A question with all three pages can still lack a complete utterance. Compare these outcomes before changing the ranking on a running server.
+
+The optional `KB_MEMORY_TRANSCRIPT_SELECTION=1` setting applies to grouped lexical recall with `follow_clues` enabled. It can therefore affect the first response in linked and dialogue modes. The server and benchmark both default to off. Use `0` or remove the variable to disable it. Restart a running server after changing the setting. In code, pass `{ transcriptSelection: true }` in the ranking options.
+
+```sh
+KB_MEMORY_TRANSCRIPT_SELECTION=0 npm run --silent bench:transcripts -- --dialogue-overviews "$LOCOMO_FILE" "$LOCOMO_LICENSE" > original.json
+KB_MEMORY_TRANSCRIPT_SELECTION=1 npm run --silent bench:transcripts -- --dialogue-overviews "$LOCOMO_FILE" "$LOCOMO_LICENSE" > selected.json
+node scripts/compare-transcript-pages.mjs original.json selected.json > pages.json
+```
+
+Keep the two commands with their outputs. The engine digest identifies compiled files and does not encode environment settings. The comparison accepts JSON or gzip. Inspect `multiPage.allPages`, `multiPage.allTurnsFull` and `multiPage.pagesButIncomplete` together. A larger last count may mean that previously absent pages now appear as snippets. Check `keys.allTurnsFull.losses` to find questions that lost evidence. Page counts deduplicate the initial response and supplement. They give no credit for a separate audit read.
+
+The experiment is intended for notebooks where each page holds a conversation with named speakers. It preserves the first three ranked pages and can replace later pages using up to 32 existing candidates. It considers which topics occur together in an utterance and whether the person named in the question spoke about them. It uses local paragraph reads in the same visibility snapshot. English suffix matching and Chinese topic fragments are approximate. Shorter previews for weak matches can free space for a longer passage elsewhere. The changed selection and packing can also displace previously visible evidence, including during the supplemental read. Verify quotations against their original versioned pins.
+
+Only result limits from 5 to 16 with more candidates than slots qualify. The initial selection must contain eligible dialogue paragraphs from one scope, data source and trust tier. Mixed ordinary notes, history, contextual queries, provider reranking, hybrid or degraded retrieval, replacement matches and graph activation keep the existing path. The experiment adds no provider call.
+
 ## Fixed protocol
 
 - Each conversation gets a separate in-memory database. Each session becomes an untitled page. Render each turn as `speaker: text` in the original order. Join with LF until adding the next turn would exceed 6,000 Unicode code points. Start a new paragraph for that turn. Reject a single oversized turn. The engine receives only the packed text and trimmed questions.
