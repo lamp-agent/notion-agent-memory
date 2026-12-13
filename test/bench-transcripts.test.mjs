@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { canonicalHash } from '../dist/domain/types.js';
+import { untrustedEnvelope } from '../dist/security/memory-trust.js';
+import { citation } from '../dist/service/evidence.js';
+import { auditLinkedTurns, checkLinkedQuote } from '../scripts/check-linked-excerpt.mjs';
 import { evaluateTranscripts, packTranscript } from '../scripts/bench-transcripts.mjs';
 import { sha } from '../scripts/evidence-utils.mjs';
 import { previewIntervals } from '../scripts/transcript-observer.mjs';
@@ -212,4 +216,222 @@ test('replay rejects audit-only credit and excerpts without a matching quote che
   row.first.bits[1] = false;
   row.observed.check = null;
   assert.throws(() => summarize(run));
+});
+
+test('turn ranges require a displayed single L0 selector, exact LF boundaries and trusted provenance', async () => {
+  const block_id = '1'.repeat(36),
+    page_id = '2'.repeat(36);
+  const chunk_id = 'block:' + block_id,
+    url = citation(page_id, block_id);
+  const wrap = (text) => untrustedEnvelope(text, url).text;
+  const pin = { chunk_ids: [chunk_id], expected_version: 'x'.repeat(43) };
+  const text = 'A: 😀\nB: tea & coffee\nA: <thanks>\nB: bye';
+  const pos = { session: 0, turn: 0, page_id, text };
+  const preview = 'A: 😀 B: tea…';
+  const raw = 'B: tea & coffee\nA: <thanks>';
+  const start = 5,
+    end = start + [...raw].length;
+  const tier = 'external_untrusted';
+  const make = () => ({
+    links: { sources: [pin], turn_previews: [{ chunk_id, digest: canonicalHash(preview) }] },
+    copy: {
+      hits: [
+        {
+          expand: pin,
+          chunk_id,
+          detail_level: 'l0',
+          trust_tier: tier,
+          excerpt: wrap('[text] ' + preview),
+        },
+      ],
+    },
+    body: { limited: true, passages: [], turns: [{ chunk_id, start, end, text: wrap(raw) }] },
+    opened: {
+      source_version: pin.expected_version,
+      text_offset: 0,
+      next_offset: null,
+      chunks: [
+        {
+          page_id,
+          block_id,
+          chunk_id,
+          url,
+          trust_tier: tier,
+          content_trust_tier: tier,
+          next_text_offset: null,
+          text: wrap(text),
+        },
+      ],
+    },
+  });
+  const audit = ({ links, copy, body, opened }) =>
+    auditLinkedTurns(
+      {
+        async expand(args) {
+          assert.deepEqual(args, pin);
+          return { content: [{ type: 'text', text: JSON.stringify(opened) }] };
+        },
+      },
+      new Map([[block_id, pos]]),
+      links,
+      body,
+      copy,
+      [pin],
+    );
+  const fixture = make();
+  const { previews, turns } = await audit(fixture);
+  assert.deepEqual(previews, [pin]);
+  assert.deepEqual(turns, [{ page: 0, block: 0, start, end, text: raw, expand: pin }]);
+  const checked = fixture.opened;
+  checked.text_offset = start;
+  checked.chunks[0].text = wrap([...text].slice(start).join(''));
+  checked.quote_check = { status: 'found', url, start, end };
+  checkLinkedQuote(checked, pos, pin, turns[0]);
+  checked.quote_check.start++;
+  assert.throws(() => checkLinkedQuote(checked, pos, pin, turns[0]));
+  for (const change of [
+    ({ links }) => delete links.turn_previews,
+    ({ links }) => links.turn_previews.push(links.turn_previews[0]),
+    ({ links }) => (links.turn_previews[0].digest = sha(preview)),
+    ({ links }) => (links.sources = [{ ...pin, chunk_ids: [chunk_id, 'block:other'] }]),
+    ({ copy }) => (copy.hits[0].detail_level = 'l1'),
+    ({ body }) => (body.limited = false),
+    ({ body }) => (body.excerpt = {}),
+    ({ body }) => body.passages.push({ expand: pin }),
+    ({ body }) => body.turns.push(body.turns[0]),
+    ({ body }) => (body.turns = []),
+    ({ body }) => (body.turns[0].expand = pin),
+    ({ body }) => (body.turns[0].text = raw),
+    ({ body }) => (body.turns[0].text = wrap(raw.toUpperCase())),
+    ({ body }) => Object.assign(body.turns[0], { start: start + 1, text: wrap(raw.slice(1)) }),
+    ({ body }) => Object.assign(body.turns[0], { end: end - 1, text: wrap(raw.slice(0, -1)) }),
+    ({ body }) =>
+      Object.assign(body.turns[0], { start: 0, end: [...text].length, text: wrap(text) }),
+    ({ opened }) => (opened.source_version = 'y'.repeat(43)),
+    ({ opened }) => (opened.chunks[0].text = wrap(text + '!')),
+  ]) {
+    const value = make();
+    change(value);
+    await assert.rejects(audit(value));
+  }
+});
+
+test('replay binds each turn to the first pin, reopened source, displayed range and quote RPC', async () => {
+  const conversation = {
+    ...session(turn('a', 'red 😀'), turn('b', 'milk\ncontinuation'), turn('c', 'black')),
+    session_2: [turn('d', 'white'), turn('e', 'blue'), turn('f', 'green')],
+    session_3: [turn('g', 'orange')],
+  };
+  const { index, layout } = packTranscript(conversation);
+  const question = { question: 'Q', category: 1, evidence: ['a', 'b', 'e', 'g'] };
+  const receipt = { sha: sha('wire'), bytes: 100 };
+  const rpc = (id) => ({ id, request: receipt, response: receipt });
+  const run = await evaluateTranscripts(
+    [{ conversation, qa: [question, question] }],
+    async (pages) => {
+      const first = pages.map((_, page) => ({
+        page,
+        block: 0,
+        level: 'l0',
+        pin: sha('pin/' + page),
+        visible: sha('A: …'),
+        points: 4,
+        matches: 1,
+        intervals: [[0, 3]],
+      }));
+      const opened = first.map(({ pin }, page) => [pin, sha('opened/' + page)]);
+      const observation = {
+        query: sha('Q'),
+        recall: receipt,
+        initial: receipt,
+        request: receipt,
+        response: receipt,
+        status: 'read',
+        limited: true,
+        selection: sha('plan'),
+        overviews: 0,
+        first,
+        extra: [],
+        prompt: rpc(4),
+        reopened: opened,
+        check: null,
+        turnPreviews: first.map((p) => p.pin),
+      };
+      const ranges = [
+        [0, layout[0][0].turns[1].breaks[0]],
+        [index.get('e').start, index.get('e').end],
+      ];
+      const extra = ranges.map(([start, end], page) => ({
+        ...first[page],
+        level: 'l2',
+        partial: true,
+        points: end - start,
+        intervals: [[start, end]],
+        visible: sha([...pages[page][0]].slice(start, end).join('')),
+      }));
+      const turnChecks = extra.map(({ page, block, pin, visible }, i) => ({
+        ...rpc(i + 2),
+        page,
+        block,
+        pin,
+        quote: visible,
+        found: true,
+        start: ranges[i][0],
+        end: ranges[i][1],
+      }));
+      return [
+        {
+          ...observation,
+          extra,
+          turnChecks,
+          prompt: rpc(1),
+          reopened: [...opened, ...opened.slice(0, 2)],
+        },
+        observation,
+      ];
+    },
+  );
+  const [row, noTurns] = run.groups[0].rows;
+  assert.deepEqual(row.linked.bits, [true, false, true, false]);
+  assert.deepEqual(noTurns.linked.bits, [false, false, false, false]);
+  const { withTurnPreviews, withTurns, turnChecks, costs } = run.summary.all;
+  assert.deepEqual([withTurnPreviews, withTurns, turnChecks], [2, 1, 2]);
+  assert.equal(costs.serviceTotal.total, 800);
+  assert.equal(costs.promptTotal.total, 400);
+  assert.doesNotMatch(JSON.stringify(run), /red 😀|milk|continuation|blue|orange/u);
+  const replay = () => JSON.parse(JSON.stringify(run));
+  assert.deepEqual(summarize(replay()), run.summary);
+  for (const change of [
+    (o) => (o.limited = false),
+    (o) => (o.check = o.turnChecks[0]),
+    (o) => o.turnPreviews.shift(),
+    (o) => o.turnPreviews.push(o.turnPreviews[0]),
+    (o) => (o.first[0].level = 'l1'),
+    (o) => (o.reopened[0][0] = sha('group')),
+    (o) => (o.reopened.at(-1)[1] = sha('different')),
+    (o) => o.turnChecks.pop(),
+    (o) => (o.turnChecks = []),
+    (o) => (o.turnChecks[0].found = false),
+    (o) => o.turnChecks[0].id++,
+    (o) => (o.turnChecks[1].pin = o.first[0].pin),
+    (o) => (o.turnChecks[1].quote = sha('forged')),
+    (o) => o.extra.reverse(),
+    (o) => (o.extra[0] = o.extra[1]),
+    (o, r) => delete r.turnSources,
+    (o, r) => {
+      o.turnChecks[0].end--;
+      o.extra[0].intervals[0][1]--;
+      o.extra[0].points--;
+      r.turnSources[0].end--;
+    },
+    (o, r) =>
+      (o.extra[1].visible = o.turnChecks[1].quote = r.turnSources[1].digest = sha('forged')),
+    (o, r, next) => next.observed.prompt.id--,
+  ]) {
+    const copy = replay();
+    delete copy.summary;
+    const [r, next] = copy.groups[0].rows;
+    change(r.observed, r, next);
+    assert.throws(() => summarize(copy));
+  }
 });

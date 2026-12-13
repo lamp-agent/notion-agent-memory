@@ -11,7 +11,7 @@ import { MemoryExpansion } from '../dist/service/memory-expansion.js';
 import { ParagraphUnavailable } from '../dist/service/native-paragraph.js';
 import { linkedPage } from './bench-auto.mjs';
 import { scoringCopy } from './bench-groups.mjs';
-import { auditLinkedExcerpt } from './check-linked-excerpt.mjs';
+import { auditLinkedExcerpt, auditLinkedTurns, checkLinkedQuote } from './check-linked-excerpt.mjs';
 import { buildStore, sha } from './evidence-utils.mjs';
 
 export const settings = Object.freeze({
@@ -226,40 +226,53 @@ async function audit({ positions, expansion, exchange }, evidence, links, body) 
       );
     }
   }
-  const span = await auditLinkedExcerpt(reader, positions, links, body, copy, pins);
-  if (!span) return { first, extra, reopened, check: null };
-  const { page, block, start, end, text } = span;
-  const { expand, trust_tier } = body.excerpt;
-  const id = checkPin(expand);
-  assert.ok(!seen.has(id));
-  const pos = positions.get(id.slice(6));
-  extra.push(
-    displayed(pos, expand, { detail_level: 'l2', trust_tier, excerpt: body.excerpt.text }, span),
-  );
-  const args = { ...expand, text_offset: start, verify_quote: text };
-  const wire = await exchange('tools/call', 'memory_expand', args);
-  const checked = parse(wire.got.result);
-  assert.equal(checked.source_version, expand.expected_version);
-  assert.equal(checked.text_offset, start);
-  assert.equal(checked.chunks.length, 1);
-  checkChunk(checked.chunks[0], id, pos, [...pos.text].slice(start).join(''));
-  assert.deepEqual(checked.quote_check, {
-    status: 'found',
-    url: citation(pos.page_id, id.slice(6)),
-    start,
-    end,
-  });
-  const check = {
-    ...pair(wire),
-    page,
-    block,
-    start,
-    end,
-    found: true,
-    quote: sha(text),
-    pin: hash(expand),
+  const args = [reader, positions, links, body, copy, pins];
+  const span = await auditLinkedExcerpt(...args);
+  const { previews, turns } = await auditLinkedTurns(...args);
+  async function verify(item, range, expand) {
+    const { page, block, start, end, text } = range;
+    const id = checkPin(expand);
+    assert.ok(!seen.has(id));
+    seen.add(id);
+    const pos = positions.get(id.slice(6));
+    extra.push(
+      displayed(
+        pos,
+        expand,
+        {
+          detail_level: 'l2',
+          trust_tier: 'external_untrusted',
+          excerpt: item.text,
+        },
+        range,
+      ),
+    );
+    const args = { ...expand, text_offset: start, verify_quote: text };
+    const wire = await exchange('tools/call', 'memory_expand', args);
+    checkLinkedQuote(parse(wire.got.result), pos, expand, range);
+    return {
+      ...pair(wire),
+      page,
+      block,
+      start,
+      end,
+      found: true,
+      quote: sha(text),
+      pin: hash(expand),
+    };
+  }
+  const check = span ? await verify(body.excerpt, span, body.excerpt.expand) : null;
+  const turnChecks = [];
+  for (const [i, turn] of turns.entries())
+    turnChecks.push(await verify(body.turns[i], turn, turn.expand));
+  return {
+    first,
+    extra,
+    reopened,
+    check,
+    ...(previews.length && { turnPreviews: previews.map(hash) }),
+    ...(turnChecks.length && { turnChecks }),
   };
-  return { first, extra, reopened, check };
 }
 
 async function capture(state, query) {
@@ -298,7 +311,10 @@ async function capture(state, query) {
     assert.deepEqual(supplement, { status: 'read', evidence: parse(extra) });
   }
   const views = await audit(state, evidence, request?.read_links, supplement.evidence);
-  assert.equal(calls.length, 1 + Number(!!request) + Number(!!views.check));
+  assert.equal(
+    calls.length,
+    1 + Number(!!request) + Number(!!views.check) + (views.turnChecks?.length ?? 0),
+  );
   return {
     query: sha(query),
     recall: receipt(recall),
@@ -314,6 +330,8 @@ async function capture(state, query) {
     prompt: pair(wire),
     reopened: views.reopened,
     check: views.check,
+    ...(views.turnPreviews && { turnPreviews: views.turnPreviews }),
+    ...(views.turnChecks && { turnChecks: views.turnChecks }),
   };
 }
 

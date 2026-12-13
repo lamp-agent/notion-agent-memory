@@ -6,7 +6,7 @@ import { planLinks, planRead } from '../dist/service/auto-read.js';
 import { MemoryExpansion } from '../dist/service/memory-expansion.js';
 import { ParagraphUnavailable } from '../dist/service/native-paragraph.js';
 import { scoringCopy, verifyPins } from './bench-groups.mjs';
-import { auditLinkedExcerpt } from './check-linked-excerpt.mjs';
+import { auditLinkedExcerpt, auditLinkedTurns, checkLinkedQuote } from './check-linked-excerpt.mjs';
 import { evaluateLocomo } from './bench-locomo.mjs';
 import { evaluateMobileMem } from './bench-mobilemem.mjs';
 import { buildDigest, buildStore, observe, options, runnerDigest, sha } from './evidence-utils.mjs';
@@ -238,9 +238,21 @@ async function collect({ engine, positions }, query, linked) {
     supplied.linked = linkPlan
       ? (await audit(reader, positions, linkPlan, linkRead.body)).linked
       : [];
-  // Excerpts are charged in the linked reply, but only complete turns earn credit.
-  if (linkPlan)
-    await auditLinkedExcerpt(reader, positions, linkPlan.read_links, linkRead.body, copy, pins);
+  // Charge partial ranges in the reply, but credit only complete paragraphs.
+  if (linkPlan) {
+    const args = [reader, positions, linkPlan.read_links, linkRead.body, copy, pins];
+    await auditLinkedExcerpt(...args);
+    const { turns } = await auditLinkedTurns(...args);
+    for (const span of turns) {
+      const { expand, start, text } = span;
+      const result = await reader.expand({ ...expand, text_offset: start, verify_quote: text });
+      assert.ok(
+        !result.isError && result.content.length === 1 && result.content[0].type === 'text',
+      );
+      const pos = positions.get(expand.chunk_ids[0].slice(6));
+      checkLinkedQuote(JSON.parse(result.content[0].text), pos, expand, span);
+    }
+  }
   const measured = (arm) => ({
     ...arm.cost,
     unavailable: !!arm.unavailable,

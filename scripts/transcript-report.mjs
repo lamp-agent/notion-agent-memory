@@ -41,11 +41,20 @@ function validateLayout(layout) {
       count(d.bytes, d.points);
       assert.ok(d.points <= maxPoints && d.bytes <= d.points * 4);
       let cursor = 0;
-      for (const { turn, start, end, digest: sha } of d.turns) {
+      for (const { turn, start, end, digest: sha, breaks } of d.turns) {
         digest(sha);
         assert.equal(turn, turns.length);
         assert.equal(start, cursor);
         count(end, start + 1);
+        if (breaks !== undefined) {
+          assert.ok(Array.isArray(breaks) && breaks.length);
+          let previous = start - 1;
+          for (const offset of breaks) {
+            count(offset, previous + 1);
+            assert.ok(offset < end);
+            previous = offset;
+          }
+        }
         if (block && !cursor) assert.ok(blocks[block - 1].points + 1 + end > maxPoints);
         turns.push({ page, block, turn, start, end });
         cursor = end + 1;
@@ -104,7 +113,19 @@ function size(receipt, cap = Number.MAX_SAFE_INTEGER) {
   assert.ok(receipt.bytes <= cap);
   return receipt.bytes;
 }
-function validateObservation(layout, obs, seq) {
+function checkTurnSource(layout, source, part, check) {
+  const { page, block, visible: digest } = part;
+  const { start, end } = check;
+  assert.deepEqual(source, { page, block, start, end, digest });
+  const { turns, points } = layout[page][block];
+  const boundary = (n) => turns.some((t) => t.end === n || t.breaks?.includes(n));
+  assert.ok(start === 0 || boundary(start - 1));
+  assert.ok(end === points || boundary(end));
+  const exact = turns.find((t) => t.start === start && t.end === end);
+  if (exact) assert.equal(digest, exact.digest);
+}
+
+function validateObservation(layout, obs, seq, turnSources) {
   const { request, response, status, prompt, first, extra, check, overviews } = obs;
   digest(obs.query);
   assert.ok(['read', 'ineligible_paragraph', 'no_eligible_lead'].includes(status));
@@ -124,23 +145,6 @@ function validateObservation(layout, obs, seq) {
   views(layout, extra);
   assert.ok(first.every((p) => !p.partial));
   assert.ok(extra.every((p) => p.level === 'l2'));
-  assert.ok(extra.slice(0, -1).every((p) => !p.partial));
-  assert.equal(check !== null, !!extra.at(-1)?.partial);
-  if (check) {
-    const part = extra.at(-1);
-    const origin = initial.get([check.page, check.block].join('/'));
-    assert.ok(obs.limited && overviews && check.found === true);
-    assert.equal(check.id, seq + 1);
-    size(check.request);
-    size(check.response);
-    assert.deepEqual(
-      [check.page, check.block, check.quote, check.pin],
-      [part.page, part.block, part.visible, part.pin],
-    );
-    assert.deepEqual(part.intervals, [[check.start, check.end]]);
-    assert.equal(origin.level, 'l1');
-    assert.equal(origin.pin, part.pin);
-  }
   assert.ok(
     obs.reopened.length >= extra.length + Number(!!first.length) &&
       obs.reopened.length <= first.length + extra.length,
@@ -148,6 +152,59 @@ function validateObservation(layout, obs, seq) {
   for (const pair of obs.reopened) {
     assert.equal(pair.length, 2);
     pair.forEach(digest);
+  }
+  const initialReopens = obs.reopened.slice(0, obs.reopened.length - extra.length);
+  const previews = new Map();
+  if (Object.hasOwn(obs, 'turnPreviews')) {
+    const pins = obs.turnPreviews;
+    assert.ok(request && Array.isArray(pins) && pins.length && pins.length <= 10);
+    for (const pin of pins) {
+      digest(pin);
+      assert.ok(!previews.has(pin));
+      const parts = first.filter((p) => p.pin === pin);
+      assert.ok(parts.length === 1 && parts[0].level === 'l0');
+      // A narrow selector derived by opening a group did not appear in
+      // recall. Require the actual initial single-block reopen as well.
+      const opened = initialReopens.filter(([id]) => id === pin);
+      assert.equal(opened.length, 1);
+      previews.set(pin, opened[0]);
+    }
+  }
+  let checks = [];
+  if (Object.hasOwn(obs, 'turnChecks')) {
+    checks = obs.turnChecks;
+    assert.equal(check, null);
+    assert.ok(Array.isArray(checks) && checks.length && checks.length <= 8);
+    assert.ok(checks.length <= previews.size);
+    assert.ok(Array.isArray(turnSources) && turnSources.length === checks.length);
+  } else {
+    assert.equal(turnSources, undefined);
+    if (check !== null) {
+      assert.ok(overviews && check);
+      checks = [check];
+    }
+  }
+  const whole = extra.length - checks.length;
+  assert.ok(whole >= 0 && extra.slice(0, whole).every((p) => !p.partial));
+  for (const [i, verified] of checks.entries()) {
+    const part = extra[whole + i];
+    const origin = initial.get([verified.page, verified.block].join('/'));
+    assert.ok(obs.limited && part.partial && verified.found === true);
+    assert.equal(verified.id, seq + 1 + i);
+    size(verified.request);
+    size(verified.response);
+    assert.deepEqual(
+      [verified.page, verified.block, verified.quote, verified.pin],
+      [part.page, part.block, part.visible, part.pin],
+    );
+    assert.deepEqual(part.intervals, [[verified.start, verified.end]]);
+    assert.equal(origin.pin, part.pin);
+    if (check) assert.equal(origin.level, 'l1');
+    else {
+      assert.equal(origin.level, 'l0');
+      assert.deepEqual(obs.reopened.at(i - checks.length), previews.get(part.pin));
+      checkTurnSource(layout, turnSources[i], part, verified);
+    }
   }
   assert.equal(prompt.id, seq);
   const costs = {
@@ -189,8 +246,8 @@ function samples(run) {
       }
       assert.equal(new Set(targets.map((t) => [t.page, t.turn].join('/'))).size, targets.length);
       assert.equal(r.stratum, stratum(g.layout, targets));
-      const costs = validateObservation(g.layout, observed, seq);
-      seq += observed.check ? 2 : 1;
+      const costs = validateObservation(g.layout, observed, seq, r.turnSources);
+      seq += 1 + Number(!!observed.check) + (observed.turnChecks?.length ?? 0);
       assert.deepEqual(r.first, coverage(observed.first, targets));
       assert.deepEqual(r.linked, coverage([...observed.first, ...observed.extra], targets));
       const lengths = targets.map((t) => long(g.layout, t));
@@ -254,6 +311,11 @@ function totals(rows) {
     reads,
     withOverviews: sum((r) => !!r.observed.overviews),
     excerpt: sum((r) => !!r.observed.check),
+    ...(rows.some((r) => r.observed.turnPreviews) && {
+      withTurnPreviews: sum((r) => !!r.observed.turnPreviews),
+      withTurns: sum((r) => !!r.observed.turnChecks),
+      turnChecks: sum((r) => r.observed.turnChecks?.length ?? 0),
+    }),
     unaligned: sum((r) => r.observed.first.filter((p) => !p.matches).length),
     ambiguous: sum((r) => r.observed.first.filter((p) => p.matches > 1).length),
   };
@@ -312,6 +374,7 @@ export function compareTranscripts(before, after) {
     const request = !equal(x.request, y.request),
       response = !equal(x.response, y.response);
     const wholeChanged = !equal(whole(x), whole(y));
+    if (!request) assert.deepEqual(x.turnPreviews, y.turnPreviews);
     if (!response) assert.deepEqual(x.extra, y.extra);
     if (initial || request || response || wholeChanged)
       changedRows.push({

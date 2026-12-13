@@ -76,7 +76,9 @@ export function packTranscript(conversation) {
       const start = pos.points ? pos.points + 1 : 0,
         end = start + length;
       blocks[block] += (pos.points ? '\n' : '') + body;
-      pos.turns.push({ turn, start, end, digest: sha(body) });
+      // A logical dialogue turn can contain more than one physical line.
+      const breaks = [...body].flatMap((c, i) => (c === '\n' ? [start + i] : []));
+      pos.turns.push({ turn, start, end, digest: sha(body), ...(breaks.length && { breaks }) });
       pos.points = end;
       index.set(dia_id, { page, block, turn, start, end });
       turns.push(body);
@@ -94,6 +96,21 @@ export function packTranscript(conversation) {
     original.push(turns);
   }
   return { pages, layout, index, original: hash(original) };
+}
+
+// Bind each partial turn view to the input again on the scoring side. Store
+// only coordinates and hashes, even for spans crossing several dialogue turns.
+function turnSources(pages, observed) {
+  return observed.extra
+    .filter((p) => p.partial)
+    .map(({ page, block, intervals }) => {
+      const [[start, end]] = intervals;
+      const points = [...pages[page][block]];
+      assert.ok(!start || points[start - 1] === '\n');
+      assert.ok(end === points.length || points[end] === '\n');
+      const digest = sha(points.slice(start, end).join(''));
+      return { page, block, start, end, digest };
+    });
 }
 
 export async function evaluateTranscripts(worlds, observe = observeTranscripts) {
@@ -151,6 +168,7 @@ export async function evaluateTranscripts(worlds, observe = observeTranscripts) 
       return {
         ...label,
         observed: run,
+        ...(run.turnChecks && { turnSources: turnSources(pages, run) }),
         first: coverage(run.first, label.targets),
         linked: coverage([...run.first, ...run.extra], label.targets),
       };
