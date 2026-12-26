@@ -11,6 +11,7 @@ import { NotionApiClient } from '../notion/api-client.js';
 import { validateSchema } from '../notion/block-mapper.js';
 import { bootstrapApi, listNotion, type BootstrapRequest } from '../notion/bootstrap-api.js';
 import { ensureLayout } from '../notion/bootstrap-layout.js';
+import { decisionSchemaText, inspectDecisionSchema } from '../notion/decision-schema.js';
 import { KnowledgeService } from '../service/knowledge-service.js';
 import { SqliteStore } from '../storage/sqlite-store.js';
 import { defaultEnvFile, loadCliEnv, writePrivateEnvFile, type CliEnvOptions } from './env.js';
@@ -247,6 +248,7 @@ export async function runInit(args: string[], options: InitOptions = {}): Promis
     if (ds.object !== 'data_source' || ds.archived || ds.in_trash || normalizeId(ds.id) !== id)
       throw new Error('Expected an active Notion data source.');
     const schema = validateSchema(ds);
+    const decision_schema = inspectDecisionSchema(ds.properties, id);
     if (
       flags['seed-profile'] &&
       !(
@@ -304,6 +306,7 @@ export async function runInit(args: string[], options: InitOptions = {}): Promis
     const summary = {
       env_file: envFile,
       data_source_id: id,
+      decision_schema,
       cache_path: config.cachePath,
       toolset,
       writes: config.enableWrites,
@@ -315,6 +318,7 @@ export async function runInit(args: string[], options: InitOptions = {}): Promis
       : [
           'Configured Notion memory in ' + envFile,
           'Memories data source: ' + id,
+          decisionSchemaText(decision_schema),
           'Starter pages created: ' + seeded.length,
           synced ? 'Local cache synced.' : 'Initial sync skipped.',
           'Connect Claude Code with notion-agent-memory connect claude-code --apply --env-file "' +

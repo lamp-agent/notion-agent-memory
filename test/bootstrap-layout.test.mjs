@@ -33,7 +33,7 @@ function fixture() {
     sources = new Map(),
     children = [],
     mutations = [];
-  const faults = { afterCreate: '', beforeCreate: '' };
+  const faults = { afterCreate: '', beforeCreate: '', patch: '' };
   function properties(source, columns) {
     for (const [name, definition] of Object.entries(columns)) {
       const type = Object.keys(definition)[0],
@@ -41,6 +41,14 @@ function fixture() {
       source.properties[name] = { id, type, [type]: definition[type] };
       if (type === 'relation') {
         const rel = definition.relation;
+        if (rel.type === 'single_property') {
+          assert.deepEqual(rel, {
+            type: 'single_property',
+            single_property: {},
+            data_source_id: source.id,
+          });
+          continue;
+        }
         assert.deepEqual(Object.keys(rel).sort(), ['data_source_id', 'dual_property', 'type']);
         assert.deepEqual(rel.dual_property, {});
         const primary = sources.get(rel.data_source_id);
@@ -109,7 +117,12 @@ function fixture() {
       return { object: 'database', id: db.id };
     }
     assert.equal(kind, 'data_sources');
-    properties(sources.get(id), body.properties);
+    if (faults.patch === 'before') throw new Error('Lost connection');
+    const source = sources.get(id);
+    properties(source, body.properties);
+    if (faults.patch === 'after') throw new Error('Lost PATCH receipt');
+    if (faults.patch === 'wrong-target')
+      source.properties['Superseded By'].relation.data_source_id = randomUUID();
     return {};
   }
   return {
@@ -131,12 +144,20 @@ test('bootstrap distinguishes the v0 writer and unrelated databases from V2, cre
   assert.deepEqual(await f.run(false), { primary: null, media: null, entities: null });
   assert.equal(f.mutations.length, 0);
   const layout = await f.run(true);
-  assert.equal(f.mutations.length, 3);
+  assert.equal(f.mutations.length, 4);
   assert.notEqual(layout.primary.dataSourceId, old.source.id);
   assert.deepEqual(
     new Set(Object.keys(f.mutations[0].body.initial_data_source.properties)),
-    new Set([...Object.keys(primaryTypes), 'Kind']),
+    new Set([...Object.keys(primaryTypes), 'Kind', 'Valid From', 'Valid Until']),
   );
+  const { properties } = f.sources.get(layout.primary.dataSourceId);
+  assert.equal(properties['Valid From'].type, 'date');
+  assert.equal(properties['Valid Until'].type, 'date');
+  assert.deepEqual(properties['Superseded By'].relation, {
+    type: 'single_property',
+    single_property: {},
+    data_source_id: layout.primary.dataSourceId,
+  });
   for (const slot of ['media', 'entities']) {
     const link = f.sources.get(layout[slot].dataSourceId).properties.Memories;
     assert.equal(link.relation.data_source_id, layout.primary.dataSourceId);
@@ -148,7 +169,7 @@ test('bootstrap distinguishes the v0 writer and unrelated databases from V2, cre
   }
   assert.deepEqual(await f.run(false), layout);
   assert.deepEqual(await f.run(true), layout);
-  assert.equal(f.mutations.length, 3);
+  assert.equal(f.mutations.length, 4);
 });
 
 test('reuses a compatible unmarked V2 hub and adds only the missing kind column', async () => {
@@ -187,7 +208,7 @@ test('unknown same-name databases, wrong-root bindings, ambiguous schemas and mi
   const props = broken.sources.get(layout.primary.dataSourceId).properties;
   delete props[layout.media.dataSourceId];
   await assert.rejects(broken.run(true), /Both sides/);
-  assert.equal(broken.mutations.length, 3);
+  assert.equal(broken.mutations.length, 4);
 });
 
 test('lost create responses reconcile by reading the root; unconfirmed operations do not submit another POST', async () => {
@@ -195,14 +216,67 @@ test('lost create responses reconcile by reading the root; unconfirmed operation
   visible.faults.afterCreate = 'Media & Sources';
   const layout = await visible.run(true);
   assert.ok(layout.media.dataSourceId);
-  assert.equal(visible.mutations.length, 3);
+  assert.equal(visible.mutations.length, 4);
   const unresolved = fixture();
   unresolved.faults.beforeCreate = 'Media & Sources';
   await assert.rejects(unresolved.run(true), /lost before confirmation/);
-  assert.equal(unresolved.mutations.length, 2);
+  assert.equal(unresolved.mutations.length, 3);
   assert.ok((await unresolved.run(false)).primary);
-  assert.equal(unresolved.mutations.length, 2);
+  assert.equal(unresolved.mutations.length, 3);
   unresolved.faults.beforeCreate = '';
   assert.ok((await unresolved.run(true)).entities);
   assert.equal(unresolved.databases.size, 3);
+});
+
+test('lost responses on the primary database and its self-relation need only one POST and one PATCH', async () => {
+  const f = fixture();
+  f.faults.afterCreate = 'Memories';
+  f.faults.patch = 'after';
+  const first = await f.run(true);
+  assert.deepEqual(await f.run(true), first);
+  assert.deepEqual(
+    f.mutations.map((m) => m.method),
+    ['POST', 'PATCH', 'POST', 'POST'],
+  );
+  assert.equal(f.mutations[1].path, 'data_sources/' + first.primary.dataSourceId);
+});
+
+test('incomplete new layouts can resume, but preview and older marked layouts never add decision columns', async () => {
+  const f = fixture();
+  f.faults.patch = 'before';
+  await assert.rejects(f.run(true), /Cannot confirm the Superseded By/);
+  const partial = await f.run(false);
+  assert.equal(partial.media, null);
+  assert.equal(f.mutations.length, 2);
+  f.faults.patch = '';
+  const complete = await f.run(true);
+  assert.deepEqual(complete.primary, partial.primary);
+  assert.equal(f.databases.size, 3);
+  assert.equal(f.mutations.length, 5);
+  delete f.sources.get(complete.primary.dataSourceId).properties['Superseded By'];
+  assert.deepEqual(await f.run(true), complete);
+  assert.equal(f.mutations.length, 5);
+  const legacy = fixture();
+  legacy.add(
+    'Memories',
+    definitions({ ...primaryTypes, Kind: 'select' }),
+    'notion-agent-memory:v2:primary',
+  );
+  await legacy.run(true);
+  assert.deepEqual(
+    legacy.mutations.map((m) => m.method),
+    ['POST', 'POST'],
+  );
+});
+
+test('a wrong replacement target or a conflicting column stops setup without overwriting it', async () => {
+  const f = fixture();
+  f.faults.patch = 'wrong-target';
+  await assert.rejects(f.run(true), /Cannot confirm the Superseded By/);
+  const hub = f.sources.get((await f.run(false)).primary.dataSourceId);
+  await assert.rejects(f.run(true), /Cannot safely complete/);
+  delete hub.properties['Superseded By'];
+  hub.properties['superseded BY'] = { type: 'rich_text', rich_text: {} };
+  await assert.rejects(f.run(true), /Cannot safely complete/);
+  assert.equal(f.mutations.length, 2);
 });

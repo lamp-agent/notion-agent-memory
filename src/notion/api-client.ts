@@ -24,6 +24,7 @@ import {
 import { readPageTree } from './page-tree.js';
 import { actorId, actorKind, type ActorKind } from '../security/memory-trust.js';
 import { hasPageProperties } from './memory-properties.js';
+import { inspectDecisionSchema } from './decision-schema.js';
 import { astFromBlocks, type AstBlock } from './ast.js';
 import { parseMarkdown } from './markdown-codec.js';
 import {
@@ -334,7 +335,12 @@ export class NotionApiClient {
       hash: canonicalHash(dataSource.properties),
     };
     this.schemas.set(sourceId, schema);
-    return schema;
+    return { ...schema, definition: dataSource.properties };
+  }
+
+  async inspectDecisionSchema() {
+    const { definition } = await this.loadSchema(this.dataSourceId);
+    return inspectDecisionSchema(object(definition), this.dataSourceId);
   }
 
   async validateSchema(sourceId = this.dataSourceId): Promise<string> {

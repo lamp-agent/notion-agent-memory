@@ -120,6 +120,7 @@ test('init provisions and reuses the three V2 databases, seeds trusted editable 
   assert.equal(summary.synced, true);
   assert.equal(summary.toolset, 'memory');
   assert.equal(summary.writes, true);
+  assert.deepEqual(summary.decision_schema, { ready: true, missing: [], issues: [] });
   const titles = [
     'My Engineering & Coding Preferences',
     'Workstation & Local Tooling',
@@ -263,6 +264,11 @@ test('init discovers database data sources, validates direct IDs, and explains m
   const summary = JSON.parse(subprocess.stdout);
   assert.equal(summary.data_source_id, source.id);
   assert.equal(summary.writes, false);
+  assert.deepEqual(summary.decision_schema, {
+    ready: false,
+    missing: ['Valid From', 'Valid Until', 'Superseded By', 'Status'],
+    issues: [],
+  });
   assert.equal(summary.synced, false);
   assert.equal(existsSync(summary.cache_path), false);
   const data = parseEnv(await readFile(join(f.dir, 'custom.env'), 'utf8'));
@@ -279,7 +285,13 @@ test('init discovers database data sources, validates direct IDs, and explains m
     await realpath(join(f.dir, 'new.env')),
   );
   const direct = ['--data-source', source.id, '--no-sync', '--non-interactive', '--json'];
-  assert.equal(JSON.parse(await runInit(direct, options)).data_source_id, source.id);
+  const selected = JSON.parse(await runInit(direct, options));
+  assert.equal(selected.data_source_id, source.id);
+  assert.deepEqual(selected.decision_schema, summary.decision_schema);
+  const text = await runInit(direct.slice(0, -1), options);
+  assert.match(text, /Add Valid From \(Date\)/);
+  assert.match(text, /Add Superseded By \(Relation to this data source\)/);
+  assert.ok(f.requests.every((request) => request.method === 'GET'));
   f.faults.intercept = () => 403;
   await assert.rejects(
     runInit(direct, options),

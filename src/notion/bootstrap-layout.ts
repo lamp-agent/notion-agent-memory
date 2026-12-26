@@ -6,12 +6,16 @@ import {
   normalizeId,
 } from '../domain/types.js';
 import { listNotion, type BootstrapRequest, type NotionObject } from './bootstrap-api.js';
+import { inspectDecisionSchema } from './decision-schema.js';
 import { validateSchema } from './block-mapper.js';
 
 const titles = { primary: 'Memories', media: 'Media & Sources', entities: 'Entities & Triggers' };
 type Role = keyof typeof titles;
 const roles = Object.keys(titles) as Role[];
 const prefix = 'notion-agent-memory:v2:';
+// Older hubs have the V2 marker too. Only a new, unfinished setup may resume
+// provisioning its self-relation after the database POST succeeded.
+const decisionMarker = 'notion-agent-memory:decision-history:v1';
 export interface LayoutSource {
   databaseId: string;
   dataSourceId: string;
@@ -20,6 +24,7 @@ type Layout<T> = Record<Role, T>;
 interface Candidate extends LayoutSource {
   role: Role;
   marked: boolean;
+  decisionLayout: boolean;
   properties: NotionObject;
 }
 
@@ -35,6 +40,8 @@ const primaryColumns = {
   Tags: { multi_select: {} },
   Source: { url: {} },
   Kind: select(KINDS),
+  'Valid From': { date: {} },
+  'Valid Until': { date: {} },
 };
 const legacyTypes = {
   Name: 'title',
@@ -86,10 +93,10 @@ async function readChild(
 async function readDatabase(request: BootstrapRequest, root: string, databaseId: string) {
   const db = await readChild(request, 'database', databaseId, root);
   const role = roles.find((r) => titles[r] === plain(db.title));
-  const markers = plain(db.description)
+  const lines = plain(db.description)
     .split('\n')
-    .map((s) => s.trim())
-    .filter((s) => s.startsWith(prefix));
+    .map((s) => s.trim());
+  const markers = lines.filter((s) => s.startsWith(prefix));
   if (markers.length && (!role || markers.length !== 1 || markers[0] !== prefix + role))
     throw new Error('Conflicting V2 database title and layout marker');
   if (!role) return null;
@@ -113,7 +120,9 @@ async function readDatabase(request: BootstrapRequest, root: string, databaseId:
     )
   )
     throw new Error('Unrecognized Memories schema at the requested root');
-  return { role, marked: !!markers.length, databaseId, dataSourceId, properties };
+  const decisionLayout =
+    role === 'primary' && markers.length === 1 && lines.includes(decisionMarker);
+  return { role, marked: !!markers.length, decisionLayout, databaseId, dataSourceId, properties };
 }
 
 function linksTo(from: Candidate, to: Candidate | null) {
@@ -175,7 +184,7 @@ async function create(
     const db = await request('POST', 'databases', {
       parent: { type: 'page_id', page_id: root },
       title: rich(titles[role]),
-      description: rich(prefix + role),
+      description: rich(prefix + role + (role === 'primary' ? '\n' + decisionMarker : '')),
       initial_data_source: { properties },
     });
     created = await readDatabase(request, root, normalizeId(db.id));
@@ -188,9 +197,47 @@ async function create(
     )[role];
     if (!created) throw error;
   }
-  if (created?.role !== role || !created.marked)
+  if (created?.role !== role || !created.marked || (role === 'primary' && !created.decisionLayout))
     throw new Error('Could not verify created ' + titles[role]);
   return created;
+}
+
+// Notion assigns the target ID during POST. Only then can a one-way relation
+// be created. Treat a lost PATCH response as uncertain until a fresh GET.
+async function finishDecisionLayout(request: BootstrapRequest, root: string, hub: Candidate) {
+  const { dataSourceId, databaseId, properties } = hub;
+  const report = inspectDecisionSchema(properties, dataSourceId);
+  if (report.ready) return hub;
+  if (
+    report.issues.length ||
+    report.missing.length !== 1 ||
+    report.missing[0] !== 'Superseded By' ||
+    Object.keys(properties).some((name) => name.toLowerCase() === 'superseded by')
+  )
+    throw new Error(
+      'Cannot safely complete the Memories decision columns. Check the table in Notion.',
+    );
+  try {
+    await request('PATCH', 'data_sources/' + dataSourceId, {
+      properties: {
+        'Superseded By': {
+          relation: { data_source_id: dataSourceId, type: 'single_property', single_property: {} },
+        },
+      },
+    });
+  } catch (error) {
+    if (error instanceof DefinitiveWriteError) throw error;
+  }
+  const verified = await readDatabase(request, root, databaseId);
+  if (
+    !verified?.decisionLayout ||
+    verified.dataSourceId !== dataSourceId ||
+    !inspectDecisionSchema(verified.properties, dataSourceId).ready
+  )
+    throw new Error(
+      'Cannot confirm the Superseded By relation on Memories. Inspect the table before retrying setup.',
+    );
+  return verified;
 }
 
 export function ensureLayout<A extends boolean>(
@@ -215,7 +262,11 @@ export async function ensureLayout(
         c = found[role] = await create(request, root, role, found.primary);
         changed = true;
       }
-      // Kind is the only additional native column required by current create tools.
+      // Do not upgrade legacy hubs or restore a property someone removed
+      // from a completed layout. The CLI reports their compatibility separately.
+      if (c.decisionLayout && !found.media && !found.entities)
+        c = found.primary = await finishDecisionLayout(request, root, c);
+      // Existing V2 hubs may still need Kind for the original page writer.
       if (role === 'primary' && !validateSchema({ properties: c.properties }).kind) {
         try {
           await request('PATCH', 'data_sources/' + c.dataSourceId, {

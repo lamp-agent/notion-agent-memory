@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { runCommand } from '../dist/cli/commands.js';
 import { supportsNodeVersion } from '../dist/version.js';
 import { finalFixture, rich } from './final-runtime-fixture.mjs';
 import { fixtureEnv } from './subprocess-env.mjs';
@@ -77,6 +78,7 @@ test('doctor checks the selected env, SQLite integrity, providers and isolated h
   assert.deepEqual(offline.cache.tiers, { core: 0, semantic: 0, procedural: 0, episodic: 0 });
   assert.ok(Object.hasOwn(offline.providers, 'embedding_model'));
   assert.equal(offline.notion.status, 'offline');
+  assert.equal(offline.decision_schema, null);
   for (const name of ['codex', 'cursor', 'windsurf', 'antigravity', 'claude-code']) {
     const client = offline.harnesses.find((h) => h.client === name);
     assert.ok(client, name);
@@ -87,6 +89,65 @@ test('doctor checks the selected env, SQLite integrity, providers and isolated h
   const online = await f.json('doctor');
   assert.equal(online.notion.status, 'reachable');
   assert.equal(online.ok, true);
+  assert.deepEqual(online.decision_schema, {
+    ready: false,
+    missing: ['Valid From', 'Valid Until', 'Superseded By'],
+    issues: [],
+  });
+});
+
+test('doctor checks decision history on the primary schema GET, including self-relation targets and native status choices', async (t) => {
+  const f = await fixture(t, false);
+  const id = f.sources[0];
+  const relation = {
+    type: 'single_property',
+    data_source_id: id.replaceAll('-', '').toUpperCase(),
+  };
+  const options = [{ name: 'Fact' }, { name: 'Superseded' }];
+  const properties = {
+    Name: { type: 'title' },
+    'VALID FROM': { type: 'date' },
+    'Valid Until': { type: 'date' },
+    'Superseded by': { type: 'relation', relation },
+    'Epistemic Status': { type: 'status', status: { options } },
+    Status: { type: 'select', select: { options: [{ name: 'In Progress' }] } },
+  };
+  const check = async (json = true) => {
+    let requests = 0;
+    const result = await runCommand('doctor', ['--env-file', f.file, ...(json ? ['--json'] : [])], {
+      cwd: f.cwd,
+      homeDir: f.home,
+      env: {},
+      fetch: async (url, init) => {
+        requests++;
+        assert.equal(init.method, 'GET');
+        assert.equal(new URL(url).pathname, '/v1/data_sources/' + id);
+        return Response.json({ id, object: 'data_source', properties });
+      },
+    });
+    assert.equal(requests, 1);
+    if (!json) return result;
+    const report = JSON.parse(result);
+    assert.equal(report.ok, true);
+    return report.decision_schema;
+  };
+  assert.deepEqual(await check(), { ready: true, missing: [], issues: [] });
+  relation.type = 'dual_property';
+  assert.match(await check(false), /ready · existing values unchecked/);
+  relation.data_source_id = randomUUID();
+  options.pop();
+  const incompatible = await check();
+  assert.equal(incompatible.ready, false);
+  assert.deepEqual(incompatible.missing, []);
+  assert.match(incompatible.issues[0], /different data source/);
+  assert.match(incompatible.issues[1], /fact and superseded/);
+  delete relation.data_source_id;
+  delete properties['Epistemic Status'];
+  properties['VALID FROM'].type = 'rich_text';
+  const limited = await check(false);
+  assert.match(limited, /Check Valid From/);
+  assert.match(limited, /Cannot verify the Superseded By target/);
+  assert.match(limited, /Check Status/);
 });
 
 test('doctor enforces the package minimum Node release down to the patch version', () => {

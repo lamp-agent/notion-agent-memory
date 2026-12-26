@@ -10,7 +10,7 @@ From a source checkout, install dependencies with `npm ci`. Give the integration
 | `npm run notion:bootstrap -- --apply --keep-legacy` | Provision or reuse the V2 databases, verify the imported notes and warm this host's cache. The original collections stay online.                                                             |
 | `npm run notion:bootstrap -- --apply --write-env`   | Perform the same import, update the two data source assignments in the local `.env`, and move verified legacy collections to Notion Trash. Omit `--write-env` to only print the assignments. |
 
-The primary database is **Memories**. **Media & Sources** and **Entities & Triggers** link to it through native Notion relations. Memories exposes Name, Tier, Status, Importance, Scope, Tags and Source. Kind supports writes from the existing V2 server. An imported note has native readable blocks, the `legacy-import` tag, an episodic or semantic tier, and a Source URL pointing to the original. The source page ID distinguishes two originals with the same title. Run one bootstrap at a time against a given root.
+The primary database is **Memories**. **Media & Sources** and **Entities & Triggers** link to it through native Notion relations. New Memories tables include Name, Tier, Status, Importance, Scope, Tags, Source, Kind and the [decision history columns](#decision-history-across-indexes). An imported note has native readable blocks, the `legacy-import` tag, an episodic or semantic tier, and a Source URL pointing to the original. The source page ID distinguishes two originals with the same title. Run one bootstrap at a time against a given root.
 
 The bootstrap verifies copies before archiving. An unreadable collection, uncertain write, conflicting destination or changed source inventory leaves the originals available for a retry. Malformed Base64, empty pages and recognized test stubs are reported and skipped. Verified reading-view duplicates are skipped. A readable edition with different content or an unverified footer is copied in full with the `legacy-reading` tag. A reading projection whose contents cannot be copied and verified stays in place for review. Ordinary source pages, unrelated databases and the root's own text blocks stay in place. Existing clients that still use a legacy data source need a separate cutover before its archive. Where those clients are active, start with `--keep-legacy`.
 
@@ -33,6 +33,20 @@ The initial sync builds local SQLite and FTS5. A configured embedding provider i
 Use `KB_EXTRA_DATA_SOURCE_IDS` for additional sources. Bare UUIDs have role `general`. Named entries accept `sources`, `notes`, `entities`, or `general`, for example `notes=11111111-1111-4111-8111-111111111111,entities=22222222-2222-4222-8222-222222222222`. The primary has role `sources`. Grant the integration access to each intended database. Each registered database must satisfy `NOTION_ROOT_ID` when it is configured. Use matching registry settings for processes sharing a cache. Removing a source takes its cached content out of the active scope.
 
 The cache holds page text, file URLs, and mutation receipts. Give the server a private directory on a local disk where SQLite can create the database and its WAL side files. Use a single writer service for a given workflow. Separate host caches have separate operation ledgers.
+
+### Decision history across indexes
+
+Suppose a project uses MySQL and plans to switch to PostgreSQL in 2030. After a full sync in a separate index, a query for 2028 should still find MySQL. A query at the cutover should find PostgreSQL. Searching for the old name after the switch can follow the link to the replacement.
+
+New **Memories** tables created by `init --root` or the bootstrap command include two Date properties, `Valid From` and `Valid Until`, and a one-way `Superseded By` relation to the same data source. Setup adds the relation once Notion has assigned the source ID and reads it back before creating the companion tables. If setup stops at this step, inspect the table and rerun setup with the same root. Do not start a second setup concurrently.
+
+For an existing table, run `notion-agent-memory doctor --json`. Online `doctor` and `init` report `decision_schema.ready`, `missing` and `issues`. The report checks column definitions on the primary data source. A limited schema can still pass connectivity checks. The report is `null` when offline or when the check could not run.
+
+1. Review missing dates, the relation target and the memory status choices in Notion. Add compatible columns manually if you want independent indexes to recover future changes. Leave unrelated workflow fields intact.
+2. Check earlier decisions against their sources. Adding columns does not populate older pages. Without the dates, a fresh index may use page timestamps and expose a scheduled decision early. Without the relation, a search for an old term may miss the replacement. Preserve the original index and its write receipts.
+3. For a change that needs history, use `memory_supersede` with an explicit `valid_from`. The previous page stops applying at that instant. The replacement starts then. Editing the same paragraph in place cannot preserve both versions. Leave that replacement link and its end date intact. An existing index preserves confirmed links, so manually rewriting them can give a new index a different history.
+
+From a built source checkout, `node --test test/decision-handoff.test.mjs` exercises two independent MCP sessions against a local Notion fixture. It uses no personal records or credentials.
 
 ### Optional properties for agent memory
 

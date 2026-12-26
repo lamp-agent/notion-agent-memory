@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Decision history
+
+- New Memories tables preserve effective dates and replacement links so a separate index can recover scheduled decisions and find current evidence by an old name.
+- `init` and online `doctor` [report missing or incompatible decision columns](docs/NOTION.md#decision-history-across-indexes) without backfilling existing pages.
+
 ### Recall and citations
 
 - Improve multilingual matching and follow superseded terms to current memories. Recall can now show separately cited supporting passages, including nearby replies, within the response budget.
