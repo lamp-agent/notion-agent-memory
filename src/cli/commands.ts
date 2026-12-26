@@ -9,6 +9,7 @@ import { OpenAICompatibleProvider, loadAiConfig } from '../ai/provider.js';
 import { loadCacheConfig, loadConfig } from '../config.js';
 import { MEMORY_TIERS } from '../domain/types.js';
 import { NotionApiClient } from '../notion/api-client.js';
+import { decisionSchemaText } from '../notion/decision-schema.js';
 import { EmbeddingIndex } from '../search/embedding-index.js';
 import { HybridSearch } from '../search/hybrid-search.js';
 import { MemoryRanking, loadMemoryRankingConfig } from '../search/memory-ranking.js';
@@ -206,12 +207,13 @@ async function diagnose(envFile: string | undefined, offline: boolean, options: 
     }
   }
   const notion = { status: offline ? 'offline' : 'unconfigured' };
+  let decision_schema = null;
   if (!offline && config) {
     try {
-      await new NotionApiClient({
+      decision_schema = await new NotionApiClient({
         ...config,
         ...(options.fetch ? { fetch: options.fetch } : {}),
-      }).validateSchema();
+      }).inspectDecisionSchema();
       notion.status = 'reachable';
     } catch (error) {
       notion.status = 'failed';
@@ -229,9 +231,22 @@ async function diagnose(envFile: string | undefined, offline: boolean, options: 
     cache,
     providers,
     notion,
+    decision_schema,
     harnesses,
     errors,
   };
+}
+
+function decisionHistoryText(counts: ReturnType<SqliteStore['cacheHealth']>['decision_history']) {
+  if (!counts.checked) return [];
+  return [
+    `Cached replacements  ${counts.checked} checked · ${counts.incomplete} incomplete · ${counts.conflicting} conflicting`,
+    ...(counts.conflicting || counts.incomplete
+      ? [
+          '  Review effective dates and replacement links in Notion before relying on a new index. Keep the original cache.',
+        ]
+      : []),
+  ];
 }
 
 function diagnosisText(result: Awaited<ReturnType<typeof diagnose>>) {
@@ -244,9 +259,11 @@ function diagnosisText(result: Awaited<ReturnType<typeof diagnose>>) {
       ([key, present]) => `${key}  ${present ? 'present' : 'missing'}`,
     ),
     `Notion  ${result.notion.status}`,
+    ...(result.decision_schema ? [decisionSchemaText(result.decision_schema)] : []),
     ...(cache
       ? [
           `SQLite  schema ${cache.schema_version}, quick_check ${cache.quick_check}`,
+          ...decisionHistoryText(cache.decision_history),
           dashboardText(cache),
         ]
       : []),

@@ -42,10 +42,19 @@ async function listen(server) {
   return server.address().port;
 }
 
-export async function finalFixture(t, { properties = {}, memoryChat, video } = {}) {
+export async function finalFixture(t, { properties = {}, source, memoryChat, video } = {}) {
   const columns = { Name: 'title', Scope: 'rich_text', Tags: 'multi_select', ...properties };
+  const schema =
+    source?.properties ??
+    Object.fromEntries(
+      Object.entries(columns).map(([name, type]) => [name, { name, type, id: name, [type]: {} }]),
+    );
+  const property = (name, value) => {
+    const { id, type } = schema[name];
+    return { id, type, ...value };
+  };
   const dir = await mkdtemp(join(tmpdir(), 'kb-final-runtime-'));
-  const sources = [randomUUID(), randomUUID()];
+  const sources = [source?.id ?? randomUUID(), randomUUID()];
   const actors = {
     person: { object: 'user', type: 'person', id: randomUUID() },
     bot: { object: 'user', type: 'bot', id: randomUUID() },
@@ -214,23 +223,14 @@ export async function finalFixture(t, { properties = {}, memoryChat, video } = {
             list([...pages.values()].filter((p) => !p.in_trash && p.parent.data_source_id === id)),
           );
         }
-        return reply(200, {
-          object: 'data_source',
-          id,
-          properties: Object.fromEntries(
-            Object.entries(columns).map(([name, type]) => [
-              name,
-              { name, type, id: name, [type]: {} },
-            ]),
-          ),
-        });
+        return reply(200, { object: 'data_source', id, properties: schema });
       }
       if (kind === 'pages' && !id && req.method === 'POST') {
         calls.creates++;
         const p = page('', body.parent.data_source_id);
         p.created_by = p.last_edited_by = actors.bot;
         for (const [name, value] of Object.entries(body.properties))
-          p.properties[name] = { id: name, type: columns[name], ...value };
+          p.properties[name] = property(name, value);
         for (const b of body.children ?? []) append(p, b);
         return reply(200, p);
       }
@@ -238,8 +238,8 @@ export async function finalFixture(t, { properties = {}, memoryChat, video } = {
         const p = pages.get(id);
         if (req.method === 'PATCH') {
           for (const [name, value] of Object.entries(body.properties ?? {})) {
-            assert.ok(columns[name], 'unknown property ' + name);
-            p.properties[name] = { id: name, type: columns[name], ...value };
+            assert.ok(schema[name], 'unknown property ' + name);
+            p.properties[name] = property(name, value);
           }
           if (body.in_trash !== undefined) p.in_trash = body.in_trash;
           p.last_edited_time = time();
@@ -299,6 +299,7 @@ export async function finalFixture(t, { properties = {}, memoryChat, video } = {
   const cache = join(dir, 'cache.sqlite');
   async function launch({
     http = false,
+    freshCache = false,
     writes = true,
     models = true,
     extras = false,
@@ -313,7 +314,7 @@ export async function finalFixture(t, { properties = {}, memoryChat, video } = {
       ...fixtureEnv(),
       NOTION_TOKEN: 'fixture-notion',
       NOTION_DATA_SOURCE_ID: sources[0],
-      KB_CACHE_PATH: cache,
+      KB_CACHE_PATH: freshCache ? join(dir, randomUUID() + '.sqlite') : cache,
       KB_ENABLE_WRITES: String(writes),
       ...(toolset ? { KB_TOOLSET: toolset } : {}),
       ...(staleSeconds !== undefined ? { KB_AUTO_SYNC_STALE_SECONDS: String(staleSeconds) } : {}),

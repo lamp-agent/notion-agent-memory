@@ -200,9 +200,58 @@ export class SqliteStore {
     return counts;
   }
 
+  // Doctor only. Compare confirmed local replacements with the last synced
+  // page properties. Never rewrite lineage or disclose page IDs in the report.
+  private decisionHistoryHealth() {
+    function snapshot(raw: unknown): ReturnType<typeof readMemoryProperties> {
+      // Parse errors can quote private property values. Count unreadable
+      // snapshots as incomplete without forwarding the parser's message.
+      if (typeof raw !== 'string') return {};
+      try {
+        return readMemoryProperties(JSON.parse(raw));
+      } catch {
+        return {};
+      }
+    }
+    const counts = { checked: 0, incomplete: 0, conflicting: 0 };
+    const rows = this.stmt(
+      `SELECT old.raw_properties_json, old.valid_until, old.superseded_by_page_id,
+              successor.raw_properties_json AS successor_properties
+       FROM sources old JOIN active_data_sources d ON old.data_source_id=d.data_source_id
+       LEFT JOIN sources successor ON successor.page_id=old.superseded_by_page_id
+         AND successor.data_source_id=old.data_source_id AND successor.scope=old.scope
+         AND successor.status='active' AND successor.epistemic_status<>'archived'
+       WHERE old.data_source_id=(SELECT value FROM sync_state WHERE key='data_source_id')
+         AND old.status='active' AND old.epistemic_status='superseded'`,
+    ).iterate();
+    for (const row of rows) {
+      counts.checked++;
+      const old = snapshot(row.raw_properties_json);
+      const next = snapshot(row.successor_properties);
+      if (
+        (old.valid_from && old.valid_until && old.valid_from > old.valid_until) ||
+        (old.valid_until && old.valid_until !== row.valid_until) ||
+        (old.superseded_by_page_id && old.superseded_by_page_id !== row.superseded_by_page_id) ||
+        (old.epistemic_status && old.epistemic_status !== 'superseded') ||
+        (old.valid_until && next.valid_from && old.valid_until !== next.valid_from)
+      )
+        counts.conflicting++;
+      else if (
+        !old.valid_from ||
+        !old.valid_until ||
+        !old.superseded_by_page_id ||
+        !old.epistemic_status ||
+        !next.valid_from
+      )
+        counts.incomplete++;
+    }
+    return counts;
+  }
+
   cacheHealth() {
     return {
       schema_version: Number(this.stmt('PRAGMA user_version').get()!.user_version),
+      decision_history: this.decisionHistoryHealth(),
       quick_check: this.stmt('PRAGMA quick_check(1)').get()!.quick_check as string,
     };
   }
