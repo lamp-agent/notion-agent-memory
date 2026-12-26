@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { dirname } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
+import { runCommand } from '../dist/cli/commands.js';
 import { ensureLayout } from '../dist/notion/bootstrap-layout.js';
 import { bootstrapFixture } from './bootstrap-fresh-fixture.mjs';
 import { finalFixture } from './final-runtime-fixture.mjs';
@@ -108,5 +111,66 @@ test('a separate read-only MCP cache recovers effective dates, scoped replacemen
   assert.equal((await reader.call('kb_status')).counts.sources, 0);
   await check(reader);
   await reader.stop();
+  assert.equal(f.calls.writes.length, writes);
+});
+
+test('offline doctor distinguishes a manually rescheduled decision from missing history without changing either page', async (t) => {
+  const f = await provision(t);
+  const dir = dirname(f.cache);
+  const diagnose = async (json = true) => {
+    const report = await runCommand('doctor', ['--offline', ...(json ? ['--json'] : [])], {
+      cwd: dir,
+      homeDir: dir,
+      env: {
+        NOTION_TOKEN: 'fixture-notion',
+        NOTION_DATA_SOURCE_ID: f.sources[0],
+        KB_CACHE_PATH: f.cache,
+      },
+      fetch: () => assert.fail('offline diagnostics must not reach Notion'),
+    });
+    assert.ok(!report.includes('PRIVATE-CATALOG'));
+    return json ? JSON.parse(report).cache.decision_history : report;
+  };
+  const app = await f.launch({ models: false });
+  const { old, next } = await replace(app, 'catalog', '2030-03-01T00:00:00Z', 'PostgreSQL');
+  const writes = f.calls.writes.length;
+  await app.call('kb_sync', { mode: 'full' });
+  assert.deepEqual(await diagnose(), { checked: 1, incomplete: 0, conflicting: 0 });
+  // A human moves the cutover on both pages. A confirmed local link
+  // still retains the original end date after a sync.
+  function edit(id, field, value) {
+    const p = f.pages.get(id);
+    p.properties[field].date = value;
+    p.last_edited_time = f.time();
+    p.last_edited_by = f.actors.person;
+  }
+  edit(old, 'Valid From', { start: '2031-03-01T00:00:00Z' });
+  await app.call('kb_sync', { mode: 'full' });
+  assert.deepEqual(await diagnose(), { checked: 1, incomplete: 0, conflicting: 1 });
+  edit(old, 'Valid From', { start: '2022-03-01T00:00:00Z' });
+  edit(old, 'Valid Until', { start: '2027-03-01T00:00:00Z' });
+  edit(next, 'Valid From', { start: '2027-03-01T00:00:00Z' });
+  await app.call('kb_sync', { mode: 'full' });
+  assert.deepEqual(await diagnose(), { checked: 1, incomplete: 0, conflicting: 1 });
+  const warning = await diagnose(false);
+  assert.match(warning, /1 conflicting/);
+  assert.match(warning, /Keep the original cache/);
+  for (const text of [old, next, 'PostgreSQL', 'MySQL']) assert.ok(!warning.includes(text));
+  edit(old, 'Valid Until', null);
+  await app.call('kb_sync', { mode: 'full' });
+  assert.deepEqual(await diagnose(), { checked: 1, incomplete: 1, conflicting: 0 });
+  await app.stop();
+  // A corrupt property blob must not leak through a JSON parser's error message.
+  const db = new DatabaseSync(f.cache);
+  try {
+    db.prepare('UPDATE sources SET raw_properties_json=? WHERE page_id=?').run(
+      'PRIVATE-CATALOG',
+      old,
+    );
+  } finally {
+    db.close();
+  }
+  assert.deepEqual(await diagnose(), { checked: 1, incomplete: 1, conflicting: 0 });
+  await diagnose(false);
   assert.equal(f.calls.writes.length, writes);
 });

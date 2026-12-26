@@ -237,6 +237,18 @@ async function diagnose(envFile: string | undefined, offline: boolean, options: 
   };
 }
 
+function decisionHistoryText(counts: ReturnType<SqliteStore['cacheHealth']>['decision_history']) {
+  if (!counts.checked) return [];
+  return [
+    `Cached replacements  ${counts.checked} checked · ${counts.incomplete} incomplete · ${counts.conflicting} conflicting`,
+    ...(counts.conflicting || counts.incomplete
+      ? [
+          '  Review effective dates and replacement links in Notion before relying on a new index. Keep the original cache.',
+        ]
+      : []),
+  ];
+}
+
 function diagnosisText(result: Awaited<ReturnType<typeof diagnose>>) {
   const { cache, env_file, node, providers } = result;
   return [
@@ -251,6 +263,7 @@ function diagnosisText(result: Awaited<ReturnType<typeof diagnose>>) {
     ...(cache
       ? [
           `SQLite  schema ${cache.schema_version}, quick_check ${cache.quick_check}`,
+          ...decisionHistoryText(cache.decision_history),
           dashboardText(cache),
         ]
       : []),

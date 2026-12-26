@@ -133,7 +133,7 @@ test('doctor checks decision history on the primary schema GET, including self-r
   };
   assert.deepEqual(await check(), { ready: true, missing: [], issues: [] });
   relation.type = 'dual_property';
-  assert.match(await check(false), /ready · existing values unchecked/);
+  assert.match(await check(false), /ready · schema only/);
   relation.data_source_id = randomUUID();
   options.pop();
   const incompatible = await check();

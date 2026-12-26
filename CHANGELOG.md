@@ -5,7 +5,7 @@
 ### Decision history
 
 - New Memories tables preserve effective dates and replacement links so a separate index can recover scheduled decisions and find current evidence by an old name.
-- `init` and online `doctor` [report missing or incompatible decision columns](docs/NOTION.md#decision-history-across-indexes) without backfilling existing pages.
+- `init` and online `doctor` [report missing or incompatible decision columns](docs/NOTION.md#decision-history-across-indexes) without backfilling existing pages. Offline `doctor` also counts incomplete and conflicting replacement records in the local index.
 
 ### Recall and citations
 

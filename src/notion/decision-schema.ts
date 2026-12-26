@@ -61,7 +61,7 @@ export function inspectDecisionSchema(
 
 export function decisionSchemaText(report: DecisionSchemaReport) {
   return [
-    `Decision history columns  ${report.ready ? 'ready' : 'limited'} · existing values unchecked`,
+    `Decision history columns  ${report.ready ? 'ready' : 'limited'} · schema only`,
     ...report.missing.map((name) => `  Add ${name} (${expected[name]}).`),
     ...report.issues.map((issue) => '  ' + issue),
     ...(report.ready ? [] : ['  A fresh index may lose effective dates or replacement links.']),
