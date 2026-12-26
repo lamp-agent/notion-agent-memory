@@ -23,6 +23,7 @@ import { ContentChunks } from './content-chunks.js';
 import { PerceptionStore } from './perception-store.js';
 import { RetrievalStore } from './retrieval.js';
 import { VectorStore } from '../search/vector-store.js';
+import { DecisionDates, decisionFields } from './decision-dates.js';
 import { MemoryStore } from './memory-store.js';
 import { MemoryOperations } from './memory-operations.js';
 import { ConsolidationStore } from './memory-consolidation-store.js';
@@ -102,6 +103,7 @@ export class SqliteStore {
   readonly retrieval: RetrievalStore;
   readonly vectors: VectorStore;
   readonly memory: MemoryStore;
+  private readonly decisionDates: DecisionDates;
   readonly memoryOperations: MemoryOperations;
   readonly consolidation: ConsolidationStore;
   readonly disclosure: DisclosureStore;
@@ -122,6 +124,7 @@ export class SqliteStore {
       ensureSourceScope(this.db);
       this.graph = new KnowledgeGraph(this.db);
       this.memory = new MemoryStore(this.db);
+      this.decisionDates = new DecisionDates(this.db);
       this.memoryOperations = new MemoryOperations(this.db);
       this.consolidation = new ConsolidationStore(this.db);
       this.disclosure = new DisclosureStore(this.db, (id) => this.readPageBlocks(id));
@@ -203,16 +206,6 @@ export class SqliteStore {
   // Doctor only. Compare confirmed local replacements with the last synced
   // page properties. Never rewrite lineage or disclose page IDs in the report.
   private decisionHistoryHealth() {
-    function snapshot(raw: unknown): ReturnType<typeof readMemoryProperties> {
-      // Parse errors can quote private property values. Count unreadable
-      // snapshots as incomplete without forwarding the parser's message.
-      if (typeof raw !== 'string') return {};
-      try {
-        return readMemoryProperties(JSON.parse(raw));
-      } catch {
-        return {};
-      }
-    }
     const counts = { checked: 0, incomplete: 0, conflicting: 0 };
     const rows = this.stmt(
       `SELECT old.raw_properties_json, old.valid_until, old.superseded_by_page_id,
@@ -226,8 +219,8 @@ export class SqliteStore {
     ).iterate();
     for (const row of rows) {
       counts.checked++;
-      const old = snapshot(row.raw_properties_json);
-      const next = snapshot(row.successor_properties);
+      const old = decisionFields(row.raw_properties_json);
+      const next = decisionFields(row.successor_properties);
       if (
         (old.valid_from && old.valid_until && old.valid_from > old.valid_until) ||
         (old.valid_until && old.valid_until !== row.valid_until) ||
@@ -435,8 +428,10 @@ export class SqliteStore {
     const sourceId = normalizeId(source.data_source_id);
     const paths = headingPaths(page.blocks);
     const previous = this.stmt(
-      'SELECT s.status,s.raw_properties_json,s.content_hash,s.last_edited_time,s.trust_tier,s.trust_provisional FROM sources s JOIN active_data_sources d USING(data_source_id) WHERE s.page_id=?',
-    ).get(pageId) as (PriorTrust & { status: string; raw_properties_json: string }) | undefined;
+      'SELECT s.status,s.valid_from,s.raw_properties_json,s.content_hash,s.last_edited_time,s.trust_tier,s.trust_provisional FROM sources s JOIN active_data_sources d USING(data_source_id) WHERE s.page_id=?',
+    ).get(pageId) as
+      | (PriorTrust & { status: string; valid_from: string; raw_properties_json: string })
+      | undefined;
     const restored = previous?.status === 'archived';
     const propertiesJson = JSON.stringify(source.raw_properties);
     // Standalone imports can initialize an empty cache from their first page.
@@ -483,6 +478,11 @@ export class SqliteStore {
             source.raw_properties,
           )
         : [],
+    );
+    this.decisionDates.observe(
+      pageId,
+      page,
+      previous?.status === 'active' ? previous.valid_from : undefined,
     );
     this.stmt('UPDATE sources SET sync_revision=sync_revision+1 WHERE page_id=?').run(pageId);
     this.chunks.text(pageId, null, '[]', source.title, {
@@ -686,6 +686,7 @@ export class SqliteStore {
       revision ?? null,
     ).changes;
     if (changed) {
+      this.decisionDates.forgetEdition(id);
       this.stmt('DELETE FROM content_chunks WHERE page_id=?').run(id);
       this.assets.archivePage(id);
     }

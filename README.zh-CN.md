@@ -102,6 +102,8 @@ notion-agent-memory init --root "https://www.notion.so/你的记忆根页面链�
 
 新建的 **Memories** 表会在 Notion 中保存有效期和替代关系。已有表可用 `notion-agent-memory doctor` [检查决策历史所需的字段](docs/NOTION.md#decision-history-across-indexes)。检查不会修改表格或补写旧记录。
 
+要[调整切换时间](docs/NOTION.md#reschedule-an-existing-decision)，请在 Notion 里把旧页的 `Valid Until` 和新页的 `Valid From` 改成同一时刻。只同步到一页时，已有的索引会保留上次确认的切换时间。
+
 ### 第三步：一条命令接入你的 AI 工具
 
 不加 `--apply` 时默认只做安全预览；加上 `--apply` 后自动备份原文件并无损合并（绝不破坏你原有的其他 MCP 配置和规则）：

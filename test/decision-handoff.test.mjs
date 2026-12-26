@@ -53,6 +53,40 @@ async function replace(app, scope, cutover, engine) {
   return { scope, old: old.page_id, next: next.page_id, cutover, text };
 }
 
+const between = '2028-01-01T00:00:00Z';
+
+async function recall(app, scope, as_of_iso, options = {}) {
+  const result = await app.call('memory_recall', {
+    scope,
+    as_of_iso,
+    query: 'Database',
+    reinforce: false,
+    ...options,
+  });
+  return result.hits;
+}
+
+async function checkCutover(app, { scope, old, next, cutover }, expectedIn2028) {
+  const before = new Date(Date.parse(cutover) - 1).toISOString();
+  for (const [at, expected] of [
+    [before, old],
+    [cutover, next],
+    [between, expectedIn2028],
+  ]) {
+    const hits = await recall(app, scope, at);
+    assert.deepEqual(
+      hits.map((hit) => hit.page_id),
+      [expected],
+      scope + ' at ' + at,
+    );
+  }
+  const byOldName = await recall(app, scope, cutover, { query: 'MySQL' });
+  assert.deepEqual(
+    byOldName.map((h) => [h.page_id, h.matched_via]),
+    [[next, 'supersedes']],
+  );
+}
+
 test('a separate read-only MCP cache recovers effective dates, scoped replacements and pinned evidence from a new notebook', async (t) => {
   const f = await provision(t);
   const writer = await f.launch({ models: false });
@@ -64,34 +98,10 @@ test('a separate read-only MCP cache recovers effective dates, scoped replacemen
   async function check(app) {
     await app.call('kb_sync', { mode: 'full' });
     assert.equal((await app.call('kb_status')).counts.sources, 4);
-    const recall = async (scope, as_of_iso, options = {}) =>
-      (
-        await app.call('memory_recall', {
-          scope,
-          as_of_iso,
-          query: 'Database',
-          reinforce: false,
-          ...options,
-        })
-      ).hits;
-    const between = '2028-01-01T00:00:00Z';
-    for (const { scope, old, next, cutover } of [past, scheduled]) {
-      const before = new Date(Date.parse(cutover) - 1).toISOString();
-      for (const [at, expected] of [
-        [before, old],
-        [cutover, next],
-        [between, scope === past.scope ? next : old],
-      ]) {
-        const hits = await recall(scope, at);
-        assert.deepEqual(
-          hits.map((hit) => hit.page_id),
-          [expected],
-          scope + ' at ' + at,
-        );
-      }
-    }
-    assert.deepEqual(await recall('unrelated', between), []);
-    const hits = await recall(past.scope, between, { query: 'MySQL', pin_sources: true });
+    await checkCutover(app, past, past.next);
+    await checkCutover(app, scheduled, scheduled.old);
+    assert.deepEqual(await recall(app, 'unrelated', between), []);
+    const hits = await recall(app, past.scope, between, { query: 'MySQL', pin_sources: true });
     assert.deepEqual(
       hits.map((h) => [h.page_id, h.matched_via]),
       [[past.next, 'supersedes']],
@@ -114,7 +124,7 @@ test('a separate read-only MCP cache recovers effective dates, scoped replacemen
   assert.equal(f.calls.writes.length, writes);
 });
 
-test('offline doctor distinguishes a manually rescheduled decision from missing history without changing either page', async (t) => {
+test('paired human date edits agree across caches while offline doctor flags partial or missing history', async (t) => {
   const f = await provision(t);
   const dir = dirname(f.cache);
   const diagnose = async (json = true) => {
@@ -131,13 +141,16 @@ test('offline doctor distinguishes a manually rescheduled decision from missing 
     assert.ok(!report.includes('PRIVATE-CATALOG'));
     return json ? JSON.parse(report).cache.decision_history : report;
   };
-  const app = await f.launch({ models: false });
-  const { old, next } = await replace(app, 'catalog', '2030-03-01T00:00:00Z', 'PostgreSQL');
+  let app = await f.launch({ models: false });
+  const decision = await replace(app, 'catalog', '2030-03-01T00:00:00Z', 'PostgreSQL');
+  const { old, next } = decision;
   const writes = f.calls.writes.length;
   await app.call('kb_sync', { mode: 'full' });
   assert.deepEqual(await diagnose(), { checked: 1, incomplete: 0, conflicting: 0 });
-  // A human moves the cutover on both pages. A confirmed local link
-  // still retains the original end date after a sync.
+  // A reader that first saw both bot-created pages before any correction has
+  // no local creation receipts. It must still see the same human edits.
+  const warm = await f.launch({ models: false, writes: false, freshCache: true });
+  await warm.call('kb_sync', { mode: 'full' });
   function edit(id, field, value) {
     const p = f.pages.get(id);
     p.properties[field].date = value;
@@ -147,15 +160,58 @@ test('offline doctor distinguishes a manually rescheduled decision from missing 
   edit(old, 'Valid From', { start: '2031-03-01T00:00:00Z' });
   await app.call('kb_sync', { mode: 'full' });
   assert.deepEqual(await diagnose(), { checked: 1, incomplete: 0, conflicting: 1 });
-  edit(old, 'Valid From', { start: '2022-03-01T00:00:00Z' });
-  edit(old, 'Valid Until', { start: '2027-03-01T00:00:00Z' });
-  edit(next, 'Valid From', { start: '2027-03-01T00:00:00Z' });
-  await app.call('kb_sync', { mode: 'full' });
-  assert.deepEqual(await diagnose(), { checked: 1, incomplete: 0, conflicting: 1 });
   const warning = await diagnose(false);
   assert.match(warning, /1 conflicting/);
   assert.match(warning, /Keep the original cache/);
   for (const text of [old, next, 'PostgreSQL', 'MySQL']) assert.ok(!warning.includes(text));
+  edit(old, 'Valid From', { start: '2022-03-01T00:00:00Z' });
+
+  let lastCutover = decision.cutover;
+  // Bring the date forward, then postpone it. Deliver one page at a time
+  // in both orders so a full rescan cannot hide a missed reconciliation.
+  for (const [cutover, first, last, expectedIn2028] of [
+    ['2027-03-01T00:00:00Z', old, next, next],
+    ['2031-03-01T00:00:00Z', next, old, old],
+  ]) {
+    let midway;
+    for (const id of [first, last]) {
+      edit(id, id === old ? 'Valid Until' : 'Valid From', { start: cutover });
+      await app.call('kb_sync', { page_id: id });
+      if (id === first) {
+        // Reading the unchanged half on a full sync must not discard the edit.
+        await app.call('kb_sync', { mode: 'full' });
+        await checkCutover(
+          app,
+          { ...decision, cutover: lastCutover },
+          expectedIn2028 === next ? old : next,
+        );
+        await app.stop();
+        // This device comes online after only the first edit. Its next
+        // incremental scan will skip the already observed page.
+        midway = await f.launch({ models: false, writes: false, freshCache: true });
+        await midway.call('kb_sync', { mode: 'full' });
+        app = await f.launch({ models: false, writes: false });
+      }
+      assert.deepEqual(await diagnose(), {
+        checked: 1,
+        incomplete: 0,
+        conflicting: id === first ? 1 : 0,
+      });
+    }
+    await midway.call('kb_sync', { mode: 'incremental' });
+    await checkCutover(midway, { ...decision, cutover }, expectedIn2028);
+    await midway.stop();
+    lastCutover = cutover;
+    await checkCutover(app, { ...decision, cutover }, expectedIn2028);
+    await warm.call('kb_sync', { mode: 'incremental' });
+    await checkCutover(warm, { ...decision, cutover }, expectedIn2028);
+    const reader = await f.launch({ models: false, writes: false, freshCache: true });
+    await reader.call('kb_sync', { mode: 'full' });
+    await checkCutover(reader, { ...decision, cutover }, expectedIn2028);
+    await reader.stop();
+  }
+
+  await warm.stop();
   edit(old, 'Valid Until', null);
   await app.call('kb_sync', { mode: 'full' });
   assert.deepEqual(await diagnose(), { checked: 1, incomplete: 1, conflicting: 0 });

@@ -102,6 +102,8 @@ What `init` handles automatically for you:
 
 New **Memories** tables keep effective dates and replacement links in Notion. On an existing table, run `notion-agent-memory doctor` to [check the decision history columns](docs/NOTION.md#decision-history-across-indexes) before relying on a separate index.
 
+To [reschedule a decision](docs/NOTION.md#reschedule-an-existing-decision), set the previous page’s `Valid Until` and the new page’s `Valid From` to the same instant in Notion. An index that has seen only one edit keeps the last confirmed switch time.
+
 ### 3. Connect your AI harness in one command
 
 Preview safely first, then add `--apply` (existing configs are backed up and deep-merged — your other MCP servers and settings are never overwritten):

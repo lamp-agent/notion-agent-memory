@@ -46,7 +46,15 @@ Run `notion-agent-memory doctor --offline --json` to inspect the most recent loc
 
 1. Review missing dates, the relation target and the memory status choices in Notion. Add compatible columns manually if you want independent indexes to recover future changes. Leave unrelated workflow fields intact.
 2. Check earlier decisions against their sources. Adding columns does not populate older pages. Without the dates, a fresh index may use page timestamps and expose a scheduled decision early. Without the relation, a search for an old term may miss the replacement. Preserve the original index and its write receipts.
-3. For a change that needs history, use `memory_supersede` with an explicit `valid_from`. The previous page stops applying at that instant. The replacement starts then. Editing the same paragraph in place cannot preserve both versions. Leave that replacement link and its end date intact. An existing index preserves confirmed links, so manually rewriting them can give a new index a different history.
+3. For a change that needs history, use `memory_supersede` with an explicit `valid_from`. The previous page stops applying at that instant. The replacement starts then. Editing the same paragraph in place cannot preserve both versions. Keep the replacement link intact. Changing its target can leave indexes with different histories.
+
+#### Reschedule an existing decision
+
+To move the switch to 2027, set the previous page’s `Valid Until` and the replacement’s `Valid From` to the same instant in Notion. Keep the previous page’s original `Valid From`, its `superseded` status and its single `Superseded By` link. A date without a time means midnight UTC.
+
+Sync checks that both pages are active in the same project and data source, that the link is unambiguous and that Notion identifies a person as the last editor of each verified page version. The index updates both dates together without writing to Notion or rewriting operation receipts. While only one edit has arrived, an index with a matching pair of dates keeps the previous switch time. A fresh index created between edits has no previous time to fall back on. Check the conflict count before relying on it.
+
+If a cache already reported a conflict before upgrading, run `notion-agent-memory sync --mode full` to reread both pages. Then run `notion-agent-memory doctor --offline --json`. If a conflict remains, check the link, dates and editors in Notion before using the result.
 
 From a built source checkout, `node --test test/decision-handoff.test.mjs` exercises two independent MCP sessions against a local Notion fixture. It uses no personal records or credentials.
 
