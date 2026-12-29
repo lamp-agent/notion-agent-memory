@@ -116,3 +116,53 @@ test('a surrogate at the first excerpt boundary cannot obscure the subject later
   assert.match(result.hits[0].excerpt, /zircon is amber/);
   assert.ok(result.hits[0].excerpt.isWellFormed());
 });
+
+test('lexical hits show the indexed term in the original spelling and coordinates', async (t) => {
+  const w = workspace(t);
+  const page = w.page('Deliveries');
+  const phrase = 'Ｑ７４ 周四交付。';
+  // The ligatures expand before the match and combining accents shrink after
+  // it. The normalized text has the same total length but a different offset.
+  const body = 'ﬃ 🧭 '.repeat(128) + phrase + 'e\u0301'.repeat(256);
+  const block = w.block(page, 'paragraph', { rich_text: rich(body) });
+  const { store, service } = w.start();
+  await service.sync();
+  const [hit] = store.search({ query: 'Q74' });
+  assert.equal(hit.block_id, block.id);
+  assert.ok(hit.excerpt.includes(phrase));
+  assert.ok(hit.excerpt.isWellFormed());
+});
+
+test('case expansion before an ordinary match cannot shift it out of the excerpt', () => {
+  const text = 'İstanbul '.repeat(20) + 'office open' + ' later'.repeat(20);
+  assert.match(matchedExcerpt(text, tokenize('office'), 40), /office open/);
+});
+
+test('a later copy at the normalized offset cannot replace the first match', () => {
+  const text = 'ﬃ '.repeat(256) + 'Q74 first'.padEnd(512) + 'Q74 second' + ' end'.repeat(120);
+  assert.match(matchedExcerpt(text, tokenize('Q74')), /Q74 first/);
+});
+
+test('compatibility letters can combine across graphemes before the match', () => {
+  const text = 'ㅎㅏㄴ '.repeat(60) + 'Q74 Thursday' + ' end'.repeat(30);
+  assert.match(matchedExcerpt(text, tokenize('Q74'), 40), /Q74 Thursday/);
+});
+
+test('a normalized prefix of another word cannot hide the indexed term', () => {
+  for (const [term, decoy] of [
+    ['Q74', 'Ｑ７４０'],
+    ['office', 'oﬃces'],
+    ['cat', 'ＣＡＴalog'],
+    ['café', 'cafe\u0301ine'],
+  ]) {
+    const body = decoy + ' cancelled. ' + 'daily notes. '.repeat(70) + term + ' approved.';
+    assert.match(matchedExcerpt(body, tokenize(term)), /approved/);
+  }
+});
+
+test('indexed terms next to Han text or within dotted and underscored names still match', () => {
+  for (const name of ['海运Ｑ７４验收', 'ref.Ｑ７４', 'ref_Ｑ７４']) {
+    const body = 'daily notes. '.repeat(70) + name + ' approved.';
+    assert.ok(matchedExcerpt(body, tokenize('Q74')).includes(name));
+  }
+});

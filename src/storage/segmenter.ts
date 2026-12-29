@@ -81,6 +81,49 @@ export function createFocusLocator(terms: readonly string[]) {
 
 export const retrievalExcerptLength = 400;
 
+// Find the original offset of the first match. Length changes before and
+// after it can cancel out, and there may be another match at the folded index.
+function matchOffset(text: string, before: string) {
+  let start = 0;
+  const foldTo = (end: number) => text.slice(start, end).normalize('NFKC').toLowerCase();
+  if (foldTo(before.length) === before) return before.length;
+  let low = 0,
+    high = text.length;
+  while (low + 1 < high) {
+    const mid = Math.floor((low + high) / 2);
+    const prefix = foldTo(mid);
+    if (prefix.length > before.length) high = mid;
+    else {
+      low = mid;
+      // Reuse a prefix only if it folds identically in isolation. Cutting
+      // through a combining sequence can change the normalized text.
+      if (before.startsWith(prefix)) {
+        start = mid;
+        before = before.slice(prefix.length);
+      }
+    }
+  }
+  return low;
+}
+
+// Searchable text is segmented into words, then SQLite's unicode61 splits
+// punctuation inside a word (for example, "docs.office" or "claim_key").
+function wordIndex(text: string, segments: Intl.Segments, term: string) {
+  let part: Intl.SegmentData | undefined;
+  for (let index = text.indexOf(term); index >= 0; index = text.indexOf(term, index + 1)) {
+    if (!part || index >= part.index + part.segment.length) part = segments.containing(index);
+    if (!part?.isWordLike) continue;
+    const start = index - part.index;
+    const end = start + term.length;
+    if (
+      (!start || /\p{P}$/u.test(part.segment.slice(0, start))) &&
+      (end === part.segment.length || /^\p{P}/u.test(part.segment.slice(end)))
+    )
+      return index;
+  }
+  return -1;
+}
+
 /** Show original punctuation and case around a match even on a long OCR/PDF page. */
 export function matchedExcerpt(
   text: string,
@@ -88,9 +131,24 @@ export function matchedExcerpt(
   maxLength = retrievalExcerptLength,
 ): string {
   if (text.length <= maxLength) return text;
-  const lower = text.toLowerCase();
+  const canonical = text.normalize('NFKC');
+  const lower = canonical.toLowerCase();
+  const segments = words.segment(lower);
   for (const term of terms) {
-    const index = lower.indexOf(term);
+    if (!term) continue;
+    const index = wordIndex(lower, segments, term);
+    if (index < 0) continue;
+    const offset =
+      canonical === text && lower.length === text.length
+        ? index
+        : matchOffset(text, lower.slice(0, index));
+    return excerptAt(text, offset, maxLength);
+  }
+  // A hit may come from a title, heading or semantic search. Retain the
+  // original substring fallback when none of the query terms is a word here.
+  const original = canonical === text ? lower : text.toLowerCase();
+  for (const term of terms) {
+    const index = original.indexOf(term);
     if (index !== -1) return excerptAt(text, index, maxLength);
   }
   return excerptAt(text, 0, maxLength);
