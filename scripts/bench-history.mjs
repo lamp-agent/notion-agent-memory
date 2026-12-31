@@ -25,11 +25,13 @@ async function implementation(root, explicit) {
   const { SqliteStore } = await load('storage/sqlite-store');
   const { HybridSearch } = await load('search/hybrid-search');
   const { MemoryRanking } = await load('search/memory-ranking');
+  const { sourceVersion } = await load('service/evidence');
   const { projectRead, readProjectPolicy } = explicit ? await load('project-policy') : {};
   const policy = explicit ? readProjectPolicy({}) : undefined;
   if (explicit) assert.equal(policy.mode, 'explicit');
   return {
     Store: SqliteStore,
+    sourceVersion,
     use(store) {
       const hybrid = new HybridSearch(store, { embeddingModel: null, rerankModel: null }, now);
       const engine = new MemoryRanking(store, hybrid, { now });
@@ -49,18 +51,20 @@ async function measureOne(input, builds, path, index) {
   const stores = [],
     recall = [];
   const positions = new Map();
+  const blockIds = new Map();
   const writer = new builds[0].Store(path);
   try {
     for (const [i, text] of input.sessions.entries()) {
       const page = sessionCorpus.snapshot(text, i);
       writer.upsertPage(page);
       positions.set(page.source.page_id, i);
+      blockIds.set(page.source.page_id, page.blocks[0].block_id);
     }
   } finally {
     writer.close();
   }
   try {
-    for (const j of orders[index % 6]) {
+    for (const j of orders[index % orders.length]) {
       stores[j] = new builds[j].Store(path);
       recall[j] = builds[j].use(stores[j]);
     }
@@ -72,25 +76,20 @@ async function measureOne(input, builds, path, index) {
       reinforce: false,
     };
     const samples = [];
+    const citations = [];
+    const first = orders[(index + 2) % orders.length];
     let retrieved;
-    for (let pass = 0; pass < 2; pass++) {
+    for (const order of [first, first.toReversed()]) {
       const measurements = {};
       // Reverse the query order for the second read on the same handles.
-      for (const j of orders[(index + 2 + pass * 3) % 6]) {
+      for (const j of order) {
         const start = performance.now();
         const output = await recall[j](j === 1 ? { ...request, pin_sources: true } : request);
         const ms = performance.now() - start;
         const ids = output.hits.map((h) => positions.get(h.page_id));
         retrieved ??= ids;
         assert.deepEqual(ids, retrieved, 'Different page order at question ' + (index + 1));
-        if (j > 0)
-          assert.ok(
-            output.hits.every(
-              (h) =>
-                h.expand?.scope === '' && /^[A-Za-z0-9_-]{43}$/.test(h.expand.expected_version),
-            ),
-            'Missing personal scope or version on a citation',
-          );
+        if (j > 0) citations.push({ j, hits: output.hits });
         if (j === 2) {
           assert.ok(output.hits.every((h) => h.decision?.scope === ''));
           assert.equal(output.decision_checks?.length ?? 0, 0);
@@ -98,6 +97,31 @@ async function measureOne(input, builds, path, index) {
         measurements[names[j]] = { ms, bytes: Buffer.byteLength(JSON.stringify(output)) };
       }
       samples.push(measurements);
+    }
+    // Check the actual selected block, policy and edition after both reads.
+    // Doing additional lookups between passes could warm just one connection.
+    for (const { j, hits } of citations) {
+      for (const hit of hits) {
+        const block = blockIds.get(hit.page_id);
+        assert.ok(
+          block && hit.block_id === block && hit.chunk_id === 'block:' + block,
+          'Unexpected source block',
+        );
+        const selector = {
+          chunk_ids: ['block:' + block],
+          scope: '',
+          ...(j === 2 ? { decision_context: true } : {}),
+        };
+        const edition = stores[j].disclosure.sourceEdition(hit.page_id);
+        assert.deepEqual(
+          hit.expand,
+          {
+            ...selector,
+            expected_version: builds[j].sourceVersion(selector, [edition]),
+          },
+          'Invalid personal block selector or version',
+        );
+      }
     }
     return { retrieved, samples };
   } finally {
@@ -167,7 +191,7 @@ export async function compareHistory(questions, { baseline, candidate, temporary
     ),
   );
   return {
-    protocol: 'paired-history-v1',
+    protocol: 'paired-history-v2',
     node: process.version,
     sqlite: process.versions.sqlite,
     icu: process.versions.icu,
