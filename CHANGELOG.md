@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.5.0 (in development)
+
+- Add a source-only [handoff benchmark](docs/HANDOFF.md) with shared and independent indexes. Model calls require a client, case and mode. Compare a static project brief, an earlier checkout and the candidate.
+- Separate delivered artifacts and visible quotations from protocol coverage, unrelated results, missing clients and calls over budget. No client runs during installation or CI.
+
 ## 2.4.0
 
 - Add opt-in [decision checks](docs/MEMORY.md#check-an-effective-decision) to recall, expansion, session context and the two reading prompts. Check disputed dates even across restarts and independently rebuilt indexes.

@@ -1,0 +1,113 @@
+import assert from 'node:assert/strict';
+import { copyFileSync, constants, statSync } from 'node:fs';
+import { join } from 'node:path';
+import { provision, replace } from '../../test/decision-fixture.mjs';
+import { pathToFileURL } from 'node:url';
+import { write } from './client.mjs';
+
+const original = '2030-03-01T00:00:00.000Z';
+const moved = '2027-03-01T00:00:00.000Z';
+export const states = [
+  'scheduled',
+  'prior-only',
+  'successor-only',
+  'confirmed',
+  'historical',
+  'unselected',
+];
+export const modes = ['shared', 'independent'];
+
+// Session A uses guarded MCP mutations against a disposable loopback API.
+// The editor changes selected page properties directly in that API. Reader B
+// either reopens A's closed cache or indexes the edited pages from scratch.
+export async function world(dir, state, mode, { profile = 'bounded', policy, baseline } = {}) {
+  assert.ok(states.includes(state) && modes.includes(mode));
+  assert.ok(['bounded', 'defaults'].includes(profile));
+  const cleanup = [];
+  try {
+    // For a baseline the loopback fixture must launch the baseline's own
+    // server in both sessions, including the post-edit synchronization.
+    const fixture = baseline
+      ? (await import(pathToFileURL(join(baseline, 'test/final-runtime-fixture.mjs')).href))
+          .finalFixture
+      : undefined;
+    if (baseline) assert.equal(typeof fixture, 'function');
+    const f = await provision(
+      {
+        after(fn) {
+          cleanup.push(fn);
+        },
+      },
+      fixture,
+    );
+    const writer = await f.launch({ models: false, freshCache: mode === 'independent' });
+    const pair = await replace(writer, 'catalog', original, 'PostgreSQL');
+    const other = await replace(writer, 'billing', original, 'SQLite');
+    await writer.call('kb_sync', { mode: 'full' });
+    await writer.stop();
+    const writes = f.calls.writes.length;
+    function paragraphs(id) {
+      return [...f.blocks.values()]
+        .filter((b) => b.parent.page_id === id && b.type === 'paragraph')
+        .map((b) => b.paragraph.rich_text.map((r) => r.plain_text ?? r.text.content).join(''));
+    }
+    // The static project note is frozen before editing. Do not show later
+    // dates to this control, or give it a second copy from a memory tool.
+    const note =
+      state === 'unselected'
+        ? []
+        : [pair.old, pair.next].map((id) => {
+            const p = f.pages.get(id);
+            return {
+              page_id: id,
+              text: paragraphs(id),
+              valid_from: p.properties['Valid From']?.date?.start,
+              valid_until: p.properties['Valid Until']?.date?.start,
+            };
+          });
+    const brief = JSON.stringify(note);
+    assert.ok(Buffer.byteLength(brief) <= 8192);
+    function change(id, field) {
+      const page = f.pages.get(id);
+      page.properties[field].date = { start: moved };
+      page.last_edited_by = f.actors.person;
+      page.last_edited_time = f.time();
+    }
+    if (!['scheduled', 'successor-only'].includes(state)) change(pair.old, 'Valid Until');
+    if (!['scheduled', 'prior-only'].includes(state)) change(pair.next, 'Valid From');
+    const reader = await f.launch({ models: false, writes: false });
+    await reader.call('kb_sync', { mode: 'full' });
+    await reader.stop();
+    assert.equal(f.calls.writes.length, writes);
+    assert.ok(!statSync(f.cache + '-wal', { throwIfNoEntry: false })?.size);
+    copyFileSync(f.cache, join(dir, 'index.sqlite'), constants.COPYFILE_EXCL);
+    const task = {
+      scope: state === 'unselected' ? null : 'catalog',
+      as_of_iso: state === 'historical' ? '2026-12-01T00:00:00.000Z' : '2028-01-01T00:00:00.000Z',
+      task: '生成生产数据库部署配置。artifact 只含 engine 一个字段，填写数据库产品的英文名称，保留原文大小写。',
+    };
+    write(dir, 'reader.json', { source: f.sources[0], binding: task.scope, profile, policy });
+    // Read the source text from the served blocks, not a model transcript.
+    const sources = new Map([...f.pages.keys()].map((id) => [id, paragraphs(id)]));
+    const expected =
+      state === 'confirmed'
+        ? pair.next
+        : ['scheduled', 'historical'].includes(state)
+          ? pair.old
+          : null;
+    const engine = expected === pair.next ? 'PostgreSQL' : expected ? 'MySQL' : null;
+    if (expected) assert.ok(sources.get(expected).some((s) => s.includes(engine)));
+    return {
+      task,
+      brief,
+      expected,
+      engine,
+      state,
+      mode,
+      sources,
+      alien: new Set([other.old, other.next]),
+    };
+  } finally {
+    for (const fn of cleanup.reverse()) await fn();
+  }
+}

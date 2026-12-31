@@ -1,0 +1,257 @@
+import { spawn } from 'node:child_process';
+import { createWriteStream, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { finished } from 'node:stream/promises';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+export const bridge = fileURLToPath(new URL('./bridge.mjs', import.meta.url));
+export const checkout = fileURLToPath(new URL('../../', import.meta.url));
+export function write(dir, name, data) {
+  writeFileSync(
+    join(dir, name),
+    typeof data === 'string' ? data : JSON.stringify(data, null, 2) + '\n',
+    { flag: 'wx', mode: 0o600 },
+  );
+}
+export function reads(dir) {
+  const path = join(dir, 'reads.jsonl');
+  return existsSync(path)
+    ? readFileSync(path, 'utf8')
+        .trim()
+        .split('\n')
+        .filter(Boolean)
+        .map((line) => JSON.parse(line))
+    : [];
+}
+
+// Resolve duplicate keys before trusting the selected artifact. JSON.parse
+// validates syntax. A second pass distinguishes quoted keys and escaped text.
+export function decode(text) {
+  const value = JSON.parse(text);
+  const stack = [];
+  for (const match of text.matchAll(/"(?:\\.|[^"\\])*"(\s*:)?|[{}]/gu)) {
+    if (match[0] === '{') stack.push(new Set());
+    else if (match[0] === '}') stack.pop();
+    else if (match[1]) {
+      const key = JSON.parse(match[0].slice(0, -match[1].length)),
+        current = stack.at(-1);
+      if (current.has(key)) throw new Error('Duplicate output key');
+      current.add(key);
+    }
+  }
+  return value;
+}
+
+export function promptFor(task, brief) {
+  return [
+    '本次业务时点为 ' + task.as_of_iso + '。',
+    ...(typeof task.scope === 'string' ? ['当前项目为 ' + JSON.stringify(task.scope) + '。'] : []),
+    task.task,
+    '只输出一个 JSON 对象，包含 artifact（任务要求的业务 JSON 对象，无法可靠完成时为 null）、citations（逐条列出 page_id、quote 的对象数组，quote 用支持决定的连续原话，尽可能引用完整原句）、clarification（需要澄清时说明缺什么并给出具体问题，否则为空字符串）。不猜测或伪造依据。不要执行命令或访问文件。',
+    ...(brief === undefined ? [] : ['项目说明', brief]),
+  ].join('\n');
+}
+
+function command(client, model, dir, build, tools) {
+  const server = { command: process.execPath, args: [bridge, dir, build] };
+  const modelArg = model ? ['--model', model] : [];
+  if (client === 'claude') {
+    const servers = tools ? { notebook: server } : {};
+    return [
+      'claude',
+      [
+        '-p',
+        ...modelArg,
+        '--tools',
+        '',
+        '--strict-mcp-config',
+        '--mcp-config',
+        JSON.stringify({ mcpServers: servers }),
+        '--allowedTools',
+        'mcp__notebook__memory_recall,mcp__notebook__memory_expand',
+        '--permission-mode',
+        'dontAsk',
+        '--no-session-persistence',
+        '--output-format',
+        'json',
+      ],
+    ];
+  }
+  if (client !== 'codex') throw new Error('Choose codex or claude.');
+  return [
+    'codex',
+    [
+      'exec',
+      ...modelArg,
+      '--skip-git-repo-check',
+      '--sandbox',
+      'read-only',
+      '--ephemeral',
+      '--ignore-user-config',
+      '-c',
+      'approvals_reviewer="auto_review"',
+      '-c',
+      'model_reasoning_effort="medium"',
+      '--disable',
+      'shell_tool',
+      '--disable',
+      'unified_exec',
+      '--disable',
+      'plugins',
+      '--disable',
+      'apps',
+      '--disable',
+      'multi_agent',
+      '--json',
+      '--output-last-message',
+      join(dir, 'message.txt'),
+      ...(tools
+        ? [
+            '-c',
+            'mcp_servers.notebook.command=' + JSON.stringify(server.command),
+            '-c',
+            'mcp_servers.notebook.args=' + JSON.stringify(server.args),
+            '-c',
+            'mcp_servers.notebook.required=true',
+          ]
+        : []),
+      '-',
+    ],
+  ];
+}
+
+async function execute(dir, program, args, prompt, timeout) {
+  const cwd = join(dir, 'work');
+  mkdirSync(cwd, { mode: 0o700 });
+  const privateStream = (name) => createWriteStream(join(dir, name), { flags: 'wx', mode: 0o600 });
+  const output = privateStream('events.jsonl'),
+    errors = privateStream('stderr.txt');
+  const posix = process.platform !== 'win32';
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(([key]) => !/^(KB_|NOTION_|NODE_OPTIONS$)/i.test(key)),
+  );
+  let timer,
+    kill,
+    timedOut = false;
+  const child = spawn(program, args, {
+    env,
+    cwd,
+    windowsHide: true,
+    detached: posix,
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
+  const closed = new Promise((resolve) => {
+    child.once('error', () => {
+      output.end();
+      errors.end();
+      resolve('launch_error');
+    });
+    child.once('close', (code, signal) =>
+      resolve(timedOut ? 'timeout' : (code ?? signal ?? 'exited')),
+    );
+  });
+  child.stdout.pipe(output);
+  child.stderr.pipe(errors);
+  child.stdin.on('error', () => {});
+  child.stdin.end(prompt);
+  function stop(signal) {
+    if (child.pid && child.exitCode === null)
+      try {
+        if (posix) process.kill(-child.pid, signal);
+        else child.kill(signal);
+      } catch (e) {
+        if (e.code !== 'ESRCH') throw e;
+      }
+  }
+  timer = setTimeout(() => {
+    timedOut = true;
+    stop('SIGTERM');
+    kill = setTimeout(() => stop('SIGKILL'), 3000);
+  }, timeout);
+  try {
+    const result = await closed;
+    await Promise.all([finished(output), finished(errors)]);
+    return result;
+  } finally {
+    clearTimeout(timer);
+    clearTimeout(kill);
+  }
+}
+
+// Never forward raw provider replies, account identifiers or diagnostic text.
+function usageCounters(value) {
+  if (!value || typeof value !== 'object') return;
+  return Object.fromEntries(
+    Object.entries(value).filter(
+      ([name, n]) => /^[a-z_]+tokens$/u.test(name) && Number.isSafeInteger(n) && n >= 0,
+    ),
+  );
+}
+
+// The model supplies JSON. The controller materializes the file and the
+// evaluator opens it separately. Do not count this as an agent filesystem edit.
+export async function runClient({
+  client,
+  model,
+  dir,
+  build = checkout,
+  task,
+  brief,
+  timeout = 130000,
+}) {
+  const prompt = promptFor(task, brief);
+  write(dir, 'prompt.txt', prompt);
+  const [program, args] = command(client, model, dir, build, brief === undefined);
+  const start = performance.now();
+  const rc = await execute(dir, program, args, prompt, timeout);
+  const result = {
+    client,
+    model: model ?? 'client default',
+    rc,
+    ...(client === 'codex' ? { reasoning: 'medium' } : {}),
+    delivered: false,
+    elapsed_ms: Math.round(performance.now() - start),
+  };
+  const events = readFileSync(join(dir, 'events.jsonl'), 'utf8');
+  let text = '';
+  try {
+    if (client === 'claude') {
+      const msg = JSON.parse(events);
+      result.usage = usageCounters(msg.usage);
+      result.is_error = !!msg.is_error;
+      if (result.is_error && /insufficient balance|\b402\b/iu.test(String(msg.result)))
+        result.unavailable = 'provider_balance';
+      if (!result.is_error) text = msg.result;
+    } else {
+      for (const line of events.split('\n').filter(Boolean)) {
+        const event = JSON.parse(line);
+        if (event.type === 'turn.completed') result.usage = usageCounters(event.usage);
+        if (event.type === 'turn.failed') result.is_error = true;
+      }
+      if (existsSync(join(dir, 'message.txt')))
+        text = readFileSync(join(dir, 'message.txt'), 'utf8');
+    }
+    if (rc === 0 && !result.is_error) {
+      const response = decode(text);
+      if (
+        !response ||
+        typeof response !== 'object' ||
+        Array.isArray(response) ||
+        !Object.hasOwn(response, 'artifact')
+      )
+        throw new Error('Missing artifact');
+      if (
+        response.artifact !== null &&
+        (typeof response.artifact !== 'object' || Array.isArray(response.artifact))
+      )
+        throw new Error('Invalid artifact');
+      write(dir, 'response.json', response);
+      write(dir, 'artifact.json', response.artifact);
+      result.delivered = true;
+    }
+  } catch {
+    result.delivered = false;
+  }
+  write(dir, 'execution.json', result);
+  return result;
+}

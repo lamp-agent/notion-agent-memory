@@ -6,7 +6,7 @@ import { finalFixture } from './final-runtime-fixture.mjs';
 
 // Read the actual provisioned schema, including any post-creation relation.
 // Hand-picking the fields here would mask a regression in the default layout.
-export async function provision(t) {
+export async function provision(t, fixture = finalFixture) {
   const f = await bootstrapFixture(t);
   const request = async (method, path, body) => {
     const response = await fetch(f.origin + '/v1/' + path, {
@@ -19,7 +19,7 @@ export async function provision(t) {
   };
   const { primary } = await ensureLayout(request, f.root.id, [], true);
   const source = f.sources.get(primary.dataSourceId);
-  return finalFixture(t, { source });
+  return fixture(t, { source });
 }
 
 export async function replace(app, scope, cutover, engine) {
