@@ -309,6 +309,8 @@ export async function finalFixture(t, { properties = {}, source, memoryChat, vid
     reflection = false,
     toolset,
     staleSeconds,
+    projectPolicy,
+    binding,
   } = {}) {
     const env = {
       ...fixtureEnv(),
@@ -316,6 +318,8 @@ export async function finalFixture(t, { properties = {}, source, memoryChat, vid
       NOTION_DATA_SOURCE_ID: sources[0],
       KB_CACHE_PATH: freshCache ? join(dir, randomUUID() + '.sqlite') : cache,
       KB_ENABLE_WRITES: String(writes),
+      ...(projectPolicy !== undefined ? { KB_PROJECT_POLICY: projectPolicy } : {}),
+      ...(binding !== undefined ? { KB_PROJECT_SCOPE: binding } : {}),
       ...(toolset ? { KB_TOOLSET: toolset } : {}),
       ...(staleSeconds !== undefined ? { KB_AUTO_SYNC_STALE_SECONDS: String(staleSeconds) } : {}),
       ...(reflection ? { KB_MEMORY_CONSOLIDATION_INTERVAL_SECONDS: '1' } : {}),

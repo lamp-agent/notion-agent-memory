@@ -9,7 +9,8 @@ import {
   formatContextXml,
 } from '../service/context-brief.js';
 import { cliHome, loadCliEnv } from './env.js';
-import { resolveScope } from './scope.js';
+import { cliSelection, projectRead, readProjectPolicy } from '../project-policy.js';
+import { projectFlags } from './scope.js';
 
 export interface ContextOptions {
   cwd?: string;
@@ -27,6 +28,8 @@ export async function runContext(argv: string[], options: ContextOptions = {}): 
     args: argv,
     options: {
       scope: { type: 'string' },
+      personal: { type: 'boolean' },
+      'include-global-core': { type: 'boolean' },
       decisions: { type: 'boolean' },
       'as-of': { type: 'string' },
       'auto-scope': { type: 'boolean' },
@@ -53,13 +56,31 @@ export async function runContext(argv: string[], options: ContextOptions = {}): 
   if (!Number.isSafeInteger(maxTokens) || maxTokens < 1 || maxTokens > 32768)
     throw new Error('--max-tokens must be an integer from 1 to 32768.');
   const cwd = resolve(options.cwd ?? process.cwd(), values.cwd ?? '.');
-  const scope = resolveScope(values.scope, !!values['auto-scope'], cwd, !!values.decisions);
+  if (values['include-global-core'] && values['no-global'])
+    throw new Error('Choose one global context setting.');
   const { env } = loadCliEnv({
     ...options,
     cwd,
     envFile: values['env-file'],
-    ...(values.decisions ? { fallback: 'cache' as const } : {}),
+    ...(values.decisions || values.personal ? { fallback: 'cache' as const } : {}),
   });
+  const policy = readProjectPolicy(env);
+  const request = projectRead(
+    policy,
+    projectFlags(values, cwd, !!values.decisions || policy.mode === 'explicit'),
+  );
+  if ('scope_required' in request) {
+    const message = cliSelection(request);
+    if (format === 'json') return JSON.stringify(request);
+    if (format === 'claude-hook') return formatClaudeHookJson(message);
+    if (format === 'xml')
+      return (
+        '<scope_required>' +
+        message.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;') +
+        '</scope_required>'
+      );
+    return message;
+  }
   if (!env.NOTION_DATA_SOURCE_ID?.trim() && format === 'claude-hook')
     return formatClaudeHookJson(
       'Notion memory is unconfigured. Run notion-agent-memory init to connect it.',
@@ -81,10 +102,11 @@ export async function runContext(argv: string[], options: ContextOptions = {}): 
     input: {
       ...(values.decisions ? { decision_context: true } : {}),
       ...(at ? { as_of_iso: at } : {}),
-      ...(scope !== undefined ? { scope } : {}),
+      ...request.options,
       ...(values.query ? { query: values.query } : {}),
       ...(values['context-query'] ? { context_query: values['context-query'] } : {}),
-      include_global_core: !values['no-global'],
+      include_global_core:
+        policy.mode === 'explicit' ? !!values['include-global-core'] : !values['no-global'],
       max_tokens: maxTokens,
     },
   });

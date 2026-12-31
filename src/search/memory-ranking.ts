@@ -19,6 +19,7 @@ import type { ConsumeAlerts } from '../service/prospective-memory.js';
 import { isUntrustedPassage, untrustedEnvelope } from '../security/memory-trust.js';
 
 export interface RecallInput<Pins extends SourcePins = boolean> {
+  all_scopes?: boolean;
   decision_context?: boolean;
   query: string;
   context_query?: string;
@@ -52,6 +53,7 @@ function standardReply(reply: Reply): reply is StandardReply {
 }
 
 export interface BootstrapInput {
+  exact_scope?: boolean;
   decision_context?: boolean;
   as_of_iso?: string;
   context_query?: string;
@@ -235,6 +237,11 @@ export class MemoryRanking {
         ranked.lineage = ranked.lineage.filter(
           (e) => !withheld.has(e.from_page_id) && !withheld.has(e.to_page_id),
         );
+        if (input.all_scopes)
+          ranked.lineage = ranked.lineage.map((e) => ({
+            ...e,
+            scope: window.describe(e.from_page_id, verified.as_of_iso).scope,
+          }));
         for (const hit of ranked.hits)
           hit.decision = window.describe(hit.page_id, verified.as_of_iso);
       }
@@ -601,7 +608,8 @@ export class MemoryRanking {
     const fire = input.context_query && input.as_of_iso === undefined ? consume : undefined;
     // An unscoped legacy bootstrap searches the whole registry. A harness brief
     // without a project can only disclose the two global scope aliases.
-    const globalBrief = entries !== undefined && (!input.scope || input.scope === 'global');
+    const globalBrief =
+      !input.exact_scope && entries !== undefined && (!input.scope || input.scope === 'global');
     const layerCore = !!(input.scope && input.include_global_core);
     const flexible = layerCore || entries !== undefined || !!input.decision_context;
     return this.store.retrieval.withSnapshot(
@@ -771,7 +779,7 @@ export class MemoryRanking {
         };
         if (!input.core_only && (flexible || includedCore === totalCore)) {
           addRecent(false);
-          if (layerCore && !globalBrief) addRecent(true);
+          if (layerCore && !globalBrief && !input.exact_scope) addRecent(true);
         }
         return {
           context: lines.join('\n'),

@@ -135,6 +135,12 @@ export class DecisionWindow {
     return checks;
   }
 
+  scope(id: string) {
+    const row = this.selected.get(id);
+    if (!row) throw new Error('Memory changed during the project check');
+    return String(row.scope);
+  }
+
   // Called only after the normal permission, tier and time filters.
   describe(id: string, at: string) {
     const page = this.selected.get(id);

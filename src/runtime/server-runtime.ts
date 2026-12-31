@@ -20,6 +20,7 @@ import { compileContextBrief } from '../service/context-brief.js';
 import { MemoryLifecycle } from '../service/memory-lifecycle.js';
 import { MemoryExpansion } from '../service/memory-expansion.js';
 import { ProspectiveMemory } from '../service/prospective-memory.js';
+import { projectMemory } from '../mcp/project-reads.js';
 import type { MemoryTools } from '../mcp/memory-tools.js';
 import { Consolidation } from '../service/consolidation.js';
 import { SqliteStore } from '../storage/sqlite-store.js';
@@ -136,6 +137,7 @@ export async function runServer(standalone = false, env: NodeJS.ProcessEnv = pro
   const mcpFactory = () =>
     createMcpServer(service, config.enableWrites, memory, {
       toolset: config.toolset,
+      projects: config.projects,
       compileContext: async (input) =>
         compileContextBrief({ ...contextSource, warnings: await syncWarnings() }, input),
     });
@@ -212,7 +214,7 @@ export async function runServer(standalone = false, env: NodeJS.ProcessEnv = pro
     if (config.transport === 'http') {
       daemon = await startHttpDaemon(config, {
         mcpFactory,
-        memory,
+        memory: projectMemory(memory, config.projects),
         enableMemoryWrites: config.enableWrites,
         ...(config.enableWrites
           ? { capture: (input) => service.createPage(input, { origin: 'capture' }) }

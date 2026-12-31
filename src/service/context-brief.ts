@@ -6,6 +6,7 @@ import type { TrustTier } from '../security/memory-trust.js';
 import type { ProspectiveMemory, TriggeredAlert } from './prospective-memory.js';
 
 export interface ContextBriefInput {
+  exact_scope?: boolean;
   decision_context?: boolean;
   scope?: string;
   query?: string;
@@ -389,7 +390,7 @@ export async function compileContextBrief(
   const max = input.max_tokens ?? 2000;
   if (!Number.isSafeInteger(max) || max < 1 || max > 32768)
     throw new Error('max_tokens must be from 1 to 32768');
-  const scope = input.scope || 'global';
+  const scope = input.exact_scope ? (input.scope ?? '') : input.scope || 'global';
   const time = {
     ...(input.as_of_iso === undefined ? {} : { as_of_iso: input.as_of_iso }),
     ...(input.decision_context ? { decision_context: true } : {}),
@@ -398,7 +399,7 @@ export async function compileContextBrief(
   const contextQuery = input.context_query?.trim();
   const queries =
     query && !input.core_only
-      ? (globalScope(scope) ? ['', 'global'] : [scope]).map((scope) => ({
+      ? (!input.exact_scope && globalScope(scope) ? ['', 'global'] : [scope]).map((scope) => ({
           query,
           scope,
           ...time,
@@ -411,7 +412,8 @@ export async function compileContextBrief(
     ...time,
     ...(input.scope === undefined ? {} : { scope: input.scope }),
     max_tokens: max,
-    include_global_core: input.include_global_core ?? true,
+    ...(input.exact_scope ? { exact_scope: true } : {}),
+    include_global_core: input.include_global_core ?? !input.exact_scope,
     core_only: input.core_only ?? false,
     ...(contextQuery && !input.core_only && !input.as_of_iso
       ? { context_query: contextQuery }

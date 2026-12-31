@@ -1,3 +1,4 @@
+import { readProjectPolicy } from './project-policy.js';
 import { resolve } from 'node:path';
 import { loadAssetConfig } from './assets/config.js';
 import { loadAiConfig } from './ai/provider-http.js';
@@ -63,6 +64,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     ai: loadAiConfig(env),
     embeddings: loadEmbeddingConfig(env),
     memoryRanking: loadMemoryRankingConfig(env),
+    projects: readProjectPolicy(env),
     toolset: readToolset(env.KB_TOOLSET),
     autoSyncStaleSeconds:
       integerSetting('KB_AUTO_SYNC_STALE_SECONDS', env.KB_AUTO_SYNC_STALE_SECONDS, 0, 86400) ?? 0,

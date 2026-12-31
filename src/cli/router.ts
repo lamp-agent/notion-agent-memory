@@ -13,6 +13,7 @@ Get started
   doctor                   Check configuration, cache, Notion, and harness connections
 
 Work with memory
+  scope preview            Compare 2.x and explicit project selection offline
   context                  Compile a scoped context brief from the local cache
   recall <query>           Search indexed memory with scores and citations
   remember <text>          Save a durable memory to Notion
@@ -47,8 +48,10 @@ To create a new custom env file: notion-agent-memory init -- --env-file <new-pat
   [--toolset memory|full|minimal] [--with-hooks | --no-hooks] [--with-rules]
 
 Clients: claude-code, codex, cursor, windsurf, claude-desktop, antigravity, openclaw, generic, all`,
-  context: `[--decisions] [--as-of <time>] [--scope <name> | --auto-scope] [--cwd <dir>] [--query <text>]
-  [--context-query <text>] [--max-tokens <n>] [--no-global] [--sync-if-stale]
+  scope:
+    'preview [--scope <name> | --auto-scope | --personal | --all-scopes] [--as-of <time>] [--env-file <path>] [--json]',
+  context: `[--decisions] [--as-of <time>] [--scope <name> | --auto-scope | --personal] [--cwd <dir>] [--query <text>]
+  [--context-query <text>] [--max-tokens <n>] [--no-global | --include-global-core] [--sync-if-stale]
   [--format markdown|json|claude-hook|xml] [--env-file <path>]`,
   doctor: '[--env-file <path>] [--offline [--decisions --scope <name> [--show-pages]]] [--json]',
   status: '[--env-file <path>] [--json]',
@@ -56,7 +59,7 @@ Clients: claude-code, codex, cursor, windsurf, claude-desktop, antigravity, open
   remember: `<text> [--title <title>] [--scope <name> | --auto-scope]
   [--tier core|semantic|procedural|episodic] [--status fact|preference|hypothesis|episode]
   [--importance <0..1>] [--operation-id <uuid>] [--env-file <path>] [--json]`,
-  recall: `<query> [--decisions] [--scope <name> | --auto-scope] [--as-of <iso>]
+  recall: `<query> [--decisions] [--scope <name> | --auto-scope | --personal | --all-scopes] [--as-of <iso>]
   [--detail l0|l1|l2|auto_budget] [--limit <n>] [--max-tokens <n>] [--history]
   [--compact | --grouped] [--follow-clues] [--env-file <path>] [--json]
 
@@ -132,6 +135,8 @@ export async function main(argv: string[]) {
       return console.log(await (await import('./init.js')).runInit(args));
     case 'connect':
       return console.log(await (await import('./connect.js')).runConnect(args));
+    case 'scope':
+      return console.log(await (await import('./scope-preview.js')).scopePreview(args));
     case 'context':
       return console.log(await (await import('./context.js')).runContext(args));
     case 'doctor':

@@ -44,7 +44,11 @@ export function sourceVersion(selection: EvidenceSelection, editions: readonly s
  * levels and supplementary passages can refer to the same page. */
 export function expansionFor(
   store: DisclosureStore,
-  input: EvidenceFilter & { include_superseded?: boolean; pin_sources?: SourcePins },
+  input: EvidenceFilter & {
+    all_scopes?: boolean;
+    include_superseded?: boolean;
+    pin_sources?: SourcePins;
+  },
   pages = new Map<string, string>(),
   occurrences?: Map<string, string | undefined>,
 ) {
@@ -61,6 +65,9 @@ export function expansionFor(
     const selection = {
       ...(hit.block_id === null ? { page_id: hit.page_id } : { chunk_ids: [hit.chunk_id] }),
       ...filters,
+      // Cross-project results issue single-project citations. Reusing one
+      // selector must never authorize an unscoped expansion.
+      ...(input.all_scopes ? { scope: store.decisionWindow.scope(hit.page_id) } : {}),
     };
     if (!input.pin_sources) return selection;
     const version = pages.get(hit.page_id) ?? store.sourceEdition(hit.page_id, occurrences);

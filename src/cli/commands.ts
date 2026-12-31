@@ -23,7 +23,8 @@ import { auditDecisions, auditText } from './decision-audit.js';
 import { detectHarnesses } from './connect.js';
 import { cliHome, loadCliEnv } from './env.js';
 import { parseNotionId } from './notion-id.js';
-import { resolveScope } from './scope.js';
+import { cliSelection, projectRead, readProjectPolicy } from '../project-policy.js';
+import { projectFlags, resolveScope } from './scope.js';
 
 type Command = 'status' | 'doctor' | 'sync' | 'remember' | 'recall';
 interface Options {
@@ -433,6 +434,8 @@ export async function runCommand(
       ...scoped,
       'as-of': stringFlag,
       decisions: boolFlag,
+      personal: boolFlag,
+      'all-scopes': boolFlag,
       detail: stringFlag,
       limit: stringFlag,
       'max-tokens': stringFlag,
@@ -461,8 +464,18 @@ export async function runCommand(
     !z.union([z.iso.date(), z.iso.datetime({ offset: true })]).safeParse(at).success
   )
     throw new Error('--as-of needs an ISO date or timestamp with a time zone.');
-  const s = settings(values['env-file'], options, !!values.decisions);
-  const scope = resolveScope(values.scope, !!values['auto-scope'], s.cwd, !!values.decisions);
+  const s = settings(
+    values['env-file'],
+    options,
+    !!values.decisions || !!values.personal || !!values['all-scopes'],
+  );
+  const policy = readProjectPolicy(s.env);
+  const request = projectRead(
+    policy,
+    projectFlags(values, s.cwd, !!values.decisions || policy.mode === 'explicit'),
+  );
+  if ('scope_required' in request)
+    return values.json ? JSON.stringify(request) : cliSelection(request);
   const result = await readCache(s, async (store) => {
     const provider = new OpenAICompatibleEmbeddings(loadEmbeddingConfig(s.env));
     const ranking = new MemoryRanking(
@@ -476,7 +489,7 @@ export async function runCommand(
         include_history: !!values.history,
         ...(values.decisions ? { decision_context: true } : {}),
         include_compact_scores: !values.json,
-        ...(scope === undefined ? {} : { scope }),
+        ...request.options,
         ...(at ? { as_of_iso: at } : {}),
         ...(pins ? { pin_sources: pins } : {}),
         ...(clues ? { follow_clues: true } : {}),

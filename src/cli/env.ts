@@ -31,7 +31,9 @@ export function discoverEnvFile(options: CliEnvOptions = {}) {
   if (existsSync(local)) {
     const settings = readEnvFile(local);
     if (
-      options.fallback === 'cache' &&
+      (options.fallback === 'cache' ||
+        settings.KB_PROJECT_POLICY !== undefined ||
+        settings.KB_PROJECT_SCOPE !== undefined) &&
       (settings.NOTION_DATA_SOURCE_ID?.trim() || settings.KB_CACHE_PATH?.trim())
     )
       return local;
@@ -63,7 +65,11 @@ export function loadCliEnv(options: CliEnvOptions = {}) {
   if (envFile !== undefined) {
     if (!existsSync(envFile)) throw new Error('Environment file does not exist: ' + envFile);
     for (const [key, value] of Object.entries(readEnvFile(envFile)))
-      if (options.envFile !== undefined || !env[key]?.trim()) env[key] = value;
+      if (
+        options.envFile !== undefined ||
+        (key === 'KB_PROJECT_SCOPE' ? env[key] === undefined : !env[key]?.trim())
+      )
+        env[key] = value;
   }
   env.KB_CACHE_PATH = env.KB_CACHE_PATH?.trim()
     ? resolve(cwd, env.KB_CACHE_PATH.trim())

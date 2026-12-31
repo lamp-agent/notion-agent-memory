@@ -1,3 +1,4 @@
+import type { ProjectRequest } from '../project-policy.js';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 
@@ -71,4 +72,26 @@ export function resolveScope(
     if (existsSync(join(dir, '.git'))) return inferredName(originName(dir) ?? basename(dir));
     if (dirname(dir) === dir) return inferredName(basename(current));
   }
+}
+
+type ProjectFlags = {
+  scope?: string | undefined;
+  'auto-scope'?: boolean | undefined;
+  personal?: boolean | undefined;
+  'all-scopes'?: boolean | undefined;
+};
+export function projectFlags(values: ProjectFlags, cwd: string, exact: boolean): ProjectRequest {
+  if (
+    [
+      values.scope !== undefined,
+      values['auto-scope'],
+      values.personal,
+      values['all-scopes'],
+    ].filter(Boolean).length > 1
+  )
+    throw new Error('Choose just one project selection option.');
+  if (values.personal) return { scope: '' };
+  if (values['all-scopes']) return { all_scopes: true };
+  const scope = resolveScope(values.scope, !!values['auto-scope'], cwd, exact);
+  return scope === undefined ? {} : { scope };
 }

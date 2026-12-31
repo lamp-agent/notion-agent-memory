@@ -65,7 +65,15 @@ export const bootstrapInput = z.strictObject({
 export const recallInput = z
   .strictObject({
     query: z.string().trim().min(1),
-    scope,
+    scope: scope.describe(
+      'Use the exact selected project here, not in the search terms. Empty string selects personal memory.',
+    ),
+    all_scopes: z
+      .boolean()
+      .exactOptional()
+      .describe(
+        'Only for a user-requested cross-project comparison. Omit scope. Compare project labels separately.',
+      ),
     decision_context: decisionContext,
     tiers: z.array(tier).min(1).exactOptional(),
     modality: modality.exactOptional(),
@@ -283,6 +291,7 @@ export function registerMemoryTools(
   memory: MemoryTools,
   writes: boolean,
   toolset: Toolset = 'full',
+  explicit = false,
 ) {
   const response = (value: unknown) => ({
     content: [{ type: 'text' as const, text: JSON.stringify(value) }],
@@ -301,6 +310,9 @@ export function registerMemoryTools(
     'memory_recall',
     {
       description:
+        (explicit
+          ? 'Use this client’s binding or the exact selected scope. Ask the user if neither is available. Decision checks are enforced. With a date conflict, ask about the switch before acting. Search for source terms, including the original language where useful. '
+          : '') +
         'Recall valid memories with citations. L0 gives headers, L1 (default) overviews with possible supporting_passages, L2 full detail, auto_budget mixed levels within max_tokens. Use pin_sources for reusable expand arguments. Request history to inspect lineage. Current context_query checks reminders. Reinforcement updates local counters by default.',
       inputSchema: recallInput,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
