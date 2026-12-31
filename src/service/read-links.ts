@@ -5,7 +5,8 @@ import type { MemoryFilter } from '../storage/memory-store.js';
 import type { ExpansionRow } from '../storage/retrieval.js';
 import type { SqliteStore } from '../storage/sqlite-store.js';
 import { editionTime, expansionFor } from './evidence.js';
-import { mentionQuestion, type Mention } from './find-mentions.js';
+import { mentionQuestion } from './find-mentions.js';
+import { appendPagePin, type LinkedPassage, type PackedPassage } from './group-linked-pins.js';
 import {
   native,
   oversized,
@@ -46,7 +47,13 @@ export const linkOptions = z
       .boolean()
       .exactOptional()
       .describe(
-        'Allow a repeat passage to point to a prior full row by zero-based same_page_as. It keeps its own text and expand. Default false.',
+        'Allow a repeat passage to point to a prior full row by zero-based same_page_as. It keeps its own text and, by default, its own expand. Default false.',
+      ),
+    group_page_pins: z
+      .literal(true)
+      .exactOptional()
+      .describe(
+        'With share_page_metadata true and no dialogue options, keep the original passages and allow same-page blocks to share one ordered expand. Use chunk_index with the earlier selector. Spend saved bytes on additional whole passages.',
       ),
     restore_chunk_ids: z.array(nativeId).min(1).max(48).exactOptional(),
     turn_previews: previewPins.describe(
@@ -76,6 +83,16 @@ export const linkOptions = z
     skip_chunk_ids: skipBlocks,
     max_bytes: paragraphBudget,
   })
+  .refine(
+    (args) =>
+      !args.group_page_pins ||
+      (args.share_page_metadata === true &&
+        !args.turn_previews &&
+        !args.dialogue_overviews &&
+        !args.extend_dialogue &&
+        !args.search_dialogues),
+    'Use group_page_pins only with share_page_metadata enabled and without dialogue options.',
+  )
   .refine(
     ({
       sources,
@@ -239,15 +256,16 @@ export function readLinks(
   probe(linkTerms(question, rank(candidates()).ranked.slice(0, 6), used, true));
   const { ranked, reserved, follow } = rank(candidates());
   const dates = new Map(selections.flatMap((s) => s.occurrences));
+  const editions = new Map(selections.flatMap((s) => s.editions));
   const pin = expansionFor(
     store.disclosure,
     { ...sources[0]!, pin_sources: true },
-    new Map(selections.flatMap((s) => s.editions)),
+    editions,
     dates,
   );
   const selection = canonicalHash(args);
-  type Shared = Pick<Mention, 'text' | 'expand'> & { same_page_as: number };
-  const passages: (Mention | Shared)[] = [];
+  const passages: LinkedPassage[] = [];
+  let packed: PackedPassage[] | undefined;
   const origins = new Map<string, number>();
   const result = (
     excerpt?: LinkedExcerpt,
@@ -261,7 +279,7 @@ export function readLinks(
         text: JSON.stringify({
           selection,
           limited: excerpt || turns || dialogue_matches ? true : limited,
-          passages: replace ? [] : passages,
+          passages: replace ? [] : (packed ?? passages),
           excerpt,
           turns,
           dialogue_matches,
@@ -286,6 +304,16 @@ export function readLinks(
   const smallest = { text: '', expand: { ...pin(first), chunk_ids: ['block:'] }, same_page_as: 0 };
   const minimum = Buffer.byteLength(JSON.stringify(JSON.stringify(smallest))) - 2;
   let remaining = max_bytes - size();
+  function describe({ row, text }: { row: Row; text: string }) {
+    // pin() also records occurrence dates for newly found pages.
+    const expand = pin(row);
+    const fields = metadata(row);
+    const key = args.share_page_metadata ? JSON.stringify(fields) : undefined;
+    const origin = key === undefined ? undefined : origins.get(key);
+    return origin === undefined
+      ? { key, passage: { ...fields, text, expand } }
+      : { key: undefined, passage: { text, expand, same_page_as: origin } };
+  }
   function append(id: string) {
     if (remaining < minimum) {
       limited = true;
@@ -299,15 +327,8 @@ export function readLinks(
       }
       return false;
     }
-    const { row, text } = item;
-    // pin() also records occurrence dates for newly found pages.
-    const expand = pin(row);
-    const fields = metadata(row);
-    const key = args.share_page_metadata ? JSON.stringify(fields) : undefined;
-    const origin = key === undefined ? undefined : origins.get(key);
-    passages.push(
-      origin === undefined ? { ...fields, text, expand } : { text, expand, same_page_as: origin },
-    );
+    const { key, passage } = describe(item);
+    passages.push(passage);
     const used = size();
     if (used > max_bytes) {
       passages.pop();
@@ -315,7 +336,7 @@ export function readLinks(
       remaining = max_bytes - size();
       return false;
     }
-    if (key !== undefined && origin === undefined) origins.set(key, passages.length - 1);
+    if (key !== undefined) origins.set(key, passages.length - 1);
     remaining = max_bytes - used;
     return true;
   }
@@ -335,13 +356,50 @@ export function readLinks(
   for (const row of ranked.slice(reserved)) {
     if (!complete || !trail.includes(row)) append(row.id);
   }
+  // Finish the ordinary read first. A larger selector must never displace
+  // a passage or an excerpt, even when its text contains JSON escapes.
+  function finish(excerpt?: LinkedExcerpt) {
+    const original = result(excerpt);
+    if (!args.group_page_pins || !passages.some((p) => 'same_page_as' in p)) return original;
+    const shown = new Set<string>();
+    if (excerpt && 'chunk_ids' in excerpt.expand) shown.add(excerpt.expand.chunk_ids[0]!);
+    const restored = new Set(restore);
+    const grouped: PackedPassage[] = [];
+    for (const item of passages) {
+      if (!('chunk_ids' in item.expand)) return original;
+      shown.add(item.expand.chunk_ids[0]!);
+      appendPagePin(grouped, item, editions, restored);
+    }
+    packed = grouped;
+    const used = () => Buffer.byteLength(JSON.stringify(result(excerpt)));
+    let left = max_bytes - used();
+    if (left <= max_bytes - Buffer.byteLength(JSON.stringify(original))) return original;
+
+    // The smallest member still needs the native ID in its parent's pin.
+    const member = { text: '', same_page_as: 0, chunk_index: 1 };
+    const floor =
+      Buffer.byteLength(JSON.stringify(JSON.stringify(member))) - 2 + first.chunk_id.length;
+    for (const id of [...restore, ...ranked.map((r) => r.id)]) {
+      if (left < floor) break;
+      if (shown.has(id)) continue;
+      const item = rows.get(id);
+      if (!item || floor + Buffer.byteLength(item.text) > left) continue;
+      const { key, passage } = describe(item);
+      if (appendPagePin(grouped, passage, editions, restored, () => used() <= max_bytes)) {
+        if (key !== undefined) origins.set(key, grouped.length - 1);
+        shown.add(id);
+        left = max_bytes - used();
+      }
+    }
+    return result(excerpt);
+  }
   // Only selected, admitted seeds can contribute. A discovered neighbor
   // cannot turn a rejected secondary selection into a readable overview.
-  if (!args.overviews && !args.turn_previews) return result();
+  if (!args.overviews && !args.turn_previews) return finish();
   const eligible = new Set(seeds.map((seed) => seed.id));
   const returned: Row[] = [];
   for (const { expand } of passages) {
-    if (!('chunk_ids' in expand)) return result();
+    if (!('chunk_ids' in expand)) return finish();
     const id = expand.chunk_ids[0]!;
     eligible.delete(id);
     returned.push(rows.get(id)!.row);
@@ -359,7 +417,7 @@ export function readLinks(
       (item) => Buffer.byteLength(JSON.stringify(result(item))) <= max_bytes,
     );
     if (excerpt) {
-      if (!('chunk_ids' in excerpt.expand)) return result(excerpt);
+      if (!('chunk_ids' in excerpt.expand)) return finish(excerpt);
       eligible.delete(excerpt.expand.chunk_ids[0]!);
     }
   }
@@ -378,7 +436,7 @@ export function readLinks(
         question,
         returned.map((row) => row.original!),
       ));
-  if (!mayReplace && !args.dialogue_overviews && !args.extend_dialogue) return result(excerpt);
+  if (!mayReplace && !args.dialogue_overviews && !args.extend_dialogue) return finish(excerpt);
 
   const brief = (args.turn_previews ?? []).flatMap(({ chunk_id, digest }) =>
     eligible.has(chunk_id) ? [{ row: rows.get(chunk_id)!.row, digest, overview: false }] : [],
