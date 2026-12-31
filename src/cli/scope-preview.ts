@@ -76,6 +76,7 @@ export async function scopePreview(argv: string[], options: CliEnvOptions = {}) 
       'no-global': flag,
       'all-scopes': flag,
       'as-of': str,
+      'guard-profile': flag,
       'env-file': str,
       json: flag,
     },
@@ -95,6 +96,7 @@ export async function scopePreview(argv: string[], options: CliEnvOptions = {}) 
   const { env } = loadCliEnv({
     ...options,
     envFile: values['env-file'],
+    guardProfile: values['guard-profile'],
     fallback: 'retrieval',
   });
   const policy = readProjectPolicy(env);

@@ -219,3 +219,30 @@ test('serve accepts only explicit stdio and http transports', async (t) => {
   assert.equal(http.status, 1);
   assert.match(http.stderr, /KB_HTTP_AUTH_TOKEN/);
 });
+
+test('generated servers take their default toolset from the launch environment before falling back to memory', async (t) => {
+  const opts = await workspace(t);
+  await writeFile(
+    join(opts.cwd, '.env'),
+    'NOTION_TOKEN=fixture\nNOTION_DATA_SOURCE_ID=' +
+      source +
+      '\nKB_CACHE_PATH=' +
+      join(opts.cwd, 'fixture.sqlite'),
+  );
+  await execute(
+    process.execPath,
+    ['--', entry, 'connect', 'claude-code', '--apply', '--no-hooks'],
+    opts,
+  );
+  const config = JSON.parse(await readFile(join(opts.env.HOME, '.claude.json'), 'utf8'));
+  const { command, args } = config.mcpServers['notion-agent-memory'];
+  const memory = await listStdioTools(t, command, args, opts);
+  assert.ok(memory.includes('memory_remember'));
+  assert.ok(!memory.includes('kb_search'));
+  const limited = await listStdioTools(t, command, args, {
+    ...opts,
+    env: { ...opts.env, KB_TOOLSET: 'minimal' },
+  });
+  assert.ok(limited.includes('memory_recall'));
+  assert.ok(!limited.includes('memory_remember'));
+});

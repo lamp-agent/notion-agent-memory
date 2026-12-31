@@ -16,7 +16,9 @@ notion-agent-memory scope preview --all-scopes
 
 The report compares `legacy` and `explicit` on the same registered, enabled sources and effective date. It lists eligible scopes before matching, ranking, byte limits and decision checks. A scope can appear here even if a later query has no usable evidence. `bootstrap` describes a direct call without global preferences. `context` describes a brief without a task query. `context_with_query` includes projects with matching tiers available only to search. Both account for any requested global layer. `expand` describes which project a citation may read. `""` means personal memory.
 
-The preview takes an offline snapshot. It does not sync, open the live database for writing, disclose page bodies, increase access counts or consume reminders. An unavailable, stale-schema or incompletely synced cache may produce `ok: false`. Fix the cause before interpreting the report. A project file with a matching data source can be used without a token. When the environment supplies the source ID, a file can supply just the binding. An unrelated file is skipped during local retrieval. A complete environment with credentials or an explicit policy and source uses its own settings. When generating a connection, `connect` skips profiles with a different primary source and rejects a discovered profile that would override a selected binding. If profiles differ, supply the same `--env-file` to all commands.
+The preview takes an offline snapshot. It does not sync, open the live database for writing, disclose page bodies, increase access counts or consume reminders. An unavailable, stale-schema or incompletely synced cache may produce `ok: false`. Fix the cause before interpreting the report. A project file with a matching data source can be used without a token. When the environment supplies the source ID, a file can supply just the binding. An unrelated file is skipped during local retrieval. A complete environment with credentials or an explicit policy and source uses its own settings. When generating a connection, `connect` skips profiles with a different primary source.
+
+Automatically selected files carry `--guard-profile` in the MCP server and hook arguments. At setup and each launch the client rejects conflicting `NOTION_*` or `KB_*` settings, including a different cache, extra source roles or write mode. An existing token keeps the client environment self-contained. An environment with just a token still needs its source ID. To preview a generated connection, copy **both** `--env-file <path>` and `--guard-profile` into `scope preview`. If you intend to override environment settings, choose `connect --env-file <path>` explicitly and pass that path without the guard on other commands. Regenerate old connections to enable the checks.
 
 ## Save a choice
 
@@ -73,6 +75,8 @@ notion-agent-memory recall "数据库" --as-of 2028-01-01 --json
 ```
 
 个人记忆用 `scope bind --personal --apply`。解除绑定但继续要求选择，用 `scope unbind --apply`。恢复旧模式用 `scope unbind --legacy --apply`。宿主环境如果另设了 `KB_PROJECT_SCOPE`，也要清除。保存绑定只修改配置文件，原有记忆与写入目标不变。
+
+`connect` 自动选择的配置会带上 `--guard-profile`。生成配置时和每次启动时都会检查缓存路径、附加数据源及角色、写入开关等是否与环境冲突。已有令牌时只用宿主配置，宿主也要提供数据源。预览时把生成的 `--env-file <路径> --guard-profile` 一并传给 `scope preview`。确需文件覆盖环境时，在 `connect` 命令中手动指定 `--env-file`。已有的旧连接需重新生成才能使用这些检查。
 
 在 2.6 预览版的私有配置文件中设置 `KB_PROJECT_POLICY=explicit` 并重启客户端即可试用。3.0 已默认开启。专用项目可设 `KB_PROJECT_SCOPE=catalog`。个人用户可设 `KB_PROJECT_SCOPE=""`。留空值表示明确绑定个人记忆，删除整行才是解除绑定。项目名按原文精确匹配，`global` 与个人范围分开。
 

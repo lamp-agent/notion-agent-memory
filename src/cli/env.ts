@@ -2,13 +2,16 @@ import { existsSync, readFileSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { parseEnv } from 'node:util';
+import { isDeepStrictEqual, parseEnv } from 'node:util';
+import { extraSources, readId } from '../cache-config.js';
+import { readProjectPolicy } from '../project-policy.js';
 
 export interface CliEnvOptions {
   env?: NodeJS.ProcessEnv;
   cwd?: string;
   homeDir?: string;
   envFile?: string | undefined;
+  guardProfile?: boolean | undefined;
   fallback?: 'missing-config' | 'missing-token' | 'server' | 'cache' | 'retrieval' | 'none';
 }
 
@@ -37,6 +40,45 @@ export function sameSource(ambient: NodeJS.ProcessEnv, settings: NodeJS.ProcessE
   // A split profile can supply the ID from the environment, and the
   // binding or token from a file. Only two different IDs are a conflict.
   return !a || !b || a === b;
+}
+
+// A path chosen by connect is still an implicit profile when the client
+// launches later. Compare effective IDs and paths without logging values.
+export function checkProfile(ambient: NodeJS.ProcessEnv, settings: NodeJS.ProcessEnv, cwd: string) {
+  const merged = { ...ambient, ...settings };
+  const equivalent = (key: string, current: string, file: string) => {
+    if (key === 'KB_PROJECT_SCOPE') return current === file;
+    const a = current.trim();
+    const b = file.trim();
+    if (a === b) return true;
+    if (key === 'KB_EXTRA_DATA_SOURCE_IDS') {
+      const primary = merged.NOTION_DATA_SOURCE_ID?.trim()
+        ? readId('NOTION_DATA_SOURCE_ID', merged.NOTION_DATA_SOURCE_ID)
+        : '';
+      return isDeepStrictEqual(
+        extraSources(a, primary).extraDataSourceRoles,
+        extraSources(b, primary).extraDataSourceRoles,
+      );
+    }
+    // An empty token or ID is a placeholder. Empty flags such as
+    // KB_ENABLE_WRITES, on the other hand, can mean disabled.
+    if (!a && (key === 'NOTION_TOKEN' || key === 'NOTION_DATA_SOURCE_ID')) return true;
+    if (!a || !b) return false;
+    if (key === 'NOTION_DATA_SOURCE_ID' || key === 'NOTION_ROOT_ID')
+      return readId(key, a) === readId(key, b);
+    if (key === 'KB_CACHE_PATH') return resolve(cwd, a) === resolve(cwd, b);
+    return false;
+  };
+  for (const [key, file] of Object.entries(settings)) {
+    if (!key.startsWith('NOTION_') && !key.startsWith('KB_')) continue;
+    const current = ambient[key];
+    if (current !== undefined && file !== undefined && !equivalent(key, current, file))
+      throw new Error(
+        'The discovered profile conflicts with the client environment. Choose an explicit --env-file.',
+      );
+  }
+  // A legacy policy and a binding may originate in different places.
+  readProjectPolicy(merged);
 }
 
 /** Prefer project credentials only when the file supplies the required settings. */
@@ -101,6 +143,8 @@ export function loadCliEnv(options: CliEnvOptions = {}) {
       (options.fallback !== 'missing-token' &&
         options.fallback !== 'server' &&
         !ambient.NOTION_DATA_SOURCE_ID?.trim());
+  if (options.guardProfile && options.envFile === undefined)
+    throw new Error('--guard-profile requires --env-file.');
   const envFile =
     options.envFile !== undefined
       ? resolve(cwd, options.envFile)
@@ -111,18 +155,24 @@ export function loadCliEnv(options: CliEnvOptions = {}) {
   if (envFile !== undefined) {
     if (!existsSync(envFile)) throw new Error('Environment file does not exist: ' + envFile);
     const settings = readEnvFile(envFile);
+    if (options.guardProfile) checkProfile(ambient, settings, cwd);
     if (
       options.envFile === undefined &&
       (options.fallback === 'retrieval' || options.fallback === 'server') &&
       !sameSource(ambient, settings)
     )
       throw new Error('The selected project profile changed. Retry with an explicit --env-file.');
-    for (const [key, value] of Object.entries(settings))
-      if (
-        options.envFile !== undefined ||
-        (key === 'KB_PROJECT_SCOPE' ? env[key] === undefined : !env[key]?.trim())
-      )
-        env[key] = value;
+    // Guarded MCP and hook launches follow the same server rule. A
+    // complete environment stays self-contained, and a token by itself
+    // never acquires a source from a discovered file.
+    if (!options.guardProfile || !ambient.NOTION_TOKEN?.trim()) {
+      for (const [key, value] of Object.entries(settings))
+        if (
+          (options.envFile !== undefined && !options.guardProfile) ||
+          (key === 'KB_PROJECT_SCOPE' ? env[key] === undefined : !env[key]?.trim())
+        )
+          env[key] = value;
+    }
   }
   env.KB_CACHE_PATH = env.KB_CACHE_PATH?.trim()
     ? resolve(cwd, env.KB_CACHE_PATH.trim())

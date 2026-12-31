@@ -37,7 +37,7 @@ Use <command> --help for options, or --version for the installed version.`;
 
 const options = {
   serve:
-    '[--env-file <path>] [--transport stdio|http] [--toolset full|memory|minimal] [--sync-worker]',
+    '[--env-file <path> [--guard-profile]] [--transport stdio|http] [--toolset full|memory|minimal] [--sync-worker]',
   demo: '',
   init: `[--root <url-or-id> | --database <url-or-id> | --data-source <id>]
   [--token <token>] [--env-file <path>] [--cache-path <path>] [--writes true|false]
@@ -50,13 +50,13 @@ To create a new custom env file: notion-agent-memory init -- --env-file <new-pat
   Claude Code hooks use the profile binding. Add --auto-scope for repository inference.
 
 Clients: claude-code, codex, cursor, windsurf, claude-desktop, antigravity, openclaw, generic, all`,
-  scope: `preview [--scope <name> | --auto-scope | --personal | --all-scopes] [--no-global | --include-global-core] [--decisions] [--as-of <time>] [--env-file <path>] [--json]
+  scope: `preview [--scope <name> | --auto-scope | --personal | --all-scopes] [--no-global | --include-global-core] [--decisions] [--as-of <time>] [--env-file <path> [--guard-profile]] [--json]
   notion-agent-memory scope bind (--scope <name> | --personal | --auto-scope) [--env-file <path>] [--apply] [--json]
   notion-agent-memory scope unbind [--legacy] [--env-file <path>] [--apply] [--json]
   Bind and unbind preview changes to the existing user profile unless --env-file selects a different profile.`,
   context: `[--decisions] [--as-of <time>] [--scope <name> | --auto-scope | --personal] [--cwd <dir>] [--query <text>]
   [--context-query <text>] [--max-tokens <n>] [--no-global | --include-global-core] [--sync-if-stale]
-  [--format markdown|json|claude-hook|xml] [--env-file <path>]`,
+  [--format markdown|json|claude-hook|xml] [--env-file <path> [--guard-profile]]`,
   doctor: '[--env-file <path>] [--offline [--decisions --scope <name> [--show-pages]]] [--json]',
   status: '[--env-file <path>] [--json]',
   sync: '[--mode incremental|full|tombstone_sweep] [--page <id>] [--env-file <path>] [--json]',
@@ -105,13 +105,19 @@ export async function main(argv: string[]) {
         args,
         options: {
           'env-file': { type: 'string' },
+          'guard-profile': { type: 'boolean' },
           'sync-worker': { type: 'boolean' },
           transport: { type: 'string' },
           toolset: { type: 'string' },
         },
       });
       const { loadCliEnv } = await import('./env.js');
-      const { env } = loadCliEnv({ envFile: values['env-file'], fallback: 'server' });
+      const { env } = loadCliEnv({
+        envFile: values['env-file'],
+        guardProfile: values['guard-profile'],
+        fallback: 'server',
+      });
+      if (values['guard-profile'] && !env.KB_TOOLSET?.trim()) env.KB_TOOLSET = 'memory';
       if (values.transport !== undefined) {
         if (values.transport !== 'stdio' && values.transport !== 'http')
           throw new Error('--transport must be stdio or http');

@@ -13,10 +13,9 @@ import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { readProjectPolicy } from '../project-policy.js';
 import { hasCodexServer, mergeCodexServer } from './connect-toml.js';
 import { hasOpenClawServer, mergeOpenClawServer } from './connect-openclaw.js';
-import { cliHome, defaultEnvFile, discoverEnvFile, readEnvFile, sameSource } from './env.js';
+import { checkProfile, cliHome, defaultEnvFile, discoverEnvFile, readEnvFile } from './env.js';
 import { publishEnvFile } from './private-env-file.js';
 
 const clients = [
@@ -137,6 +136,7 @@ function hookFor(
   envFile: string,
   windows: boolean,
   autoScope: boolean,
+  guarded: boolean,
 ) {
   const quote = (path: string) =>
     windows ? "'" + path.replaceAll("'", "''") + "'" : '"' + path.replace(/["\\$`]/g, '\\$&') + '"';
@@ -149,7 +149,8 @@ function hookFor(
       ' -- ' +
       quote(entry) +
       (autoScope ? autoContextArguments : contextArguments) +
-      quote(envFile),
+      quote(envFile) +
+      (guarded ? ' --guard-profile' : ''),
     statusMessage: hookLabel,
   };
 }
@@ -305,30 +306,8 @@ export async function runConnect(argv: string[], options: ConnectOptions = {}) {
   if (values['env-file'] !== undefined && !hasEnvFile)
     throw new Error('Environment file does not exist at ' + envFile);
   const profile = hasEnvFile ? readEnvFile(envFile) : undefined;
-  // Automatic discovery turns into an explicit path in both the hook and
-  // server command. Do not pin settings that would override a selected
-  // source, binding or mode when that command is started later.
-  if (profile && values['env-file'] === undefined) {
-    const ambient = options.env ?? process.env;
-    const conflicts = (key: string) =>
-      ambient[key] !== undefined && profile[key] !== undefined && profile[key] !== ambient[key];
-    // Empty placeholders are ignored during discovery but an explicit
-    // --env-file would replace the running client's value with a blank.
-    const clearsSetting = (key: string) =>
-      !!ambient[key]?.trim() && profile[key] !== undefined && !profile[key]?.trim();
-    if (
-      !sameSource(ambient, profile) ||
-      ['NOTION_DATA_SOURCE_ID', 'NOTION_TOKEN', 'KB_CACHE_PATH'].some(clearsSetting) ||
-      conflicts('KB_PROJECT_SCOPE') ||
-      conflicts('KB_PROJECT_POLICY')
-    )
-      throw new Error(
-        'The discovered profile conflicts with the selected source or project. Choose an explicit --env-file.',
-      );
-    // A policy and its binding can come from different files. Check the
-    // combined settings the generated command would see.
-    readProjectPolicy({ ...ambient, ...profile });
-  }
+  const guarded = values['env-file'] === undefined;
+  if (profile && guarded) checkProfile(options.env ?? process.env, profile, cwd);
   const node = resolve(cwd, options.execPath ?? process.execPath);
   const entry = resolve(
     cwd,
@@ -338,8 +317,9 @@ export async function runConnect(argv: string[], options: ConnectOptions = {}) {
     command: node,
     args: ['--', entry, 'serve', '--transport', 'stdio', '--env-file', envFile],
   };
+  if (guarded) server.args.push('--guard-profile');
   if (values.toolset !== undefined) server.args.push('--toolset', values.toolset);
-  else if (!profile?.KB_TOOLSET?.trim()) server.args.push('--toolset', 'memory');
+  else if (!guarded && !profile?.KB_TOOLSET?.trim()) server.args.push('--toolset', 'memory');
   const edits = new Map<string, Edit>();
   const add = (edit: Edit) => edits.set(edit.path, edit);
   const selected =
@@ -368,7 +348,14 @@ export async function runConnect(argv: string[], options: ConnectOptions = {}) {
       add({ path, snippet: render(undefined).trimEnd(), render });
     }
     if (client === 'claude-code' && !values['no-hooks']) {
-      const hook = hookFor(node, entry, envFile, platform === 'win32', !!values['auto-scope']);
+      const hook = hookFor(
+        node,
+        entry,
+        envFile,
+        platform === 'win32',
+        !!values['auto-scope'],
+        guarded,
+      );
       const render = jsonEditor((root) => installHook(root, hook));
       add({
         path: join(project ? cwd : home, '.claude', 'settings.json'),

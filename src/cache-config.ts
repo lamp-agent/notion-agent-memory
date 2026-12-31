@@ -14,7 +14,7 @@ export function readId(name: string, value: string | undefined) {
   }
 }
 
-function extraSources(value: string | undefined, primary: string) {
+export function extraSources(value: string | undefined, primary: string) {
   const registered = new Map<string, SourceRole>();
   for (const entry of value?.trim() ? value.split(',') : []) {
     const parts = entry.trim().split('=');

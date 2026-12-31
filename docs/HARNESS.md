@@ -49,7 +49,7 @@ notion-agent-memory context --scope catalog --context-query "release checklist" 
 
 ## MCP tools, resources, and prompts
 
-Generated MCP connections run `serve --transport stdio`, including when the selected env file configures a shared HTTP daemon. In that case the daemon retains its webhook listener. Connections use the file's `KB_TOOLSET` or default to `memory` if it is unset. To override the file for one harness, pass `--toolset` to `connect`.
+Generated MCP connections run `serve --transport stdio`, including when the selected env file configures a shared HTTP daemon. In that case the daemon retains its webhook listener. Automatically selected profiles use [`--guard-profile`](PROJECTS.md#save-a-choice) to recheck client settings on launch. The effective `KB_TOOLSET` defaults to `memory` when unset. To override the file for one harness, pass `--toolset` to `connect`.
 
 The `memory` catalog exposes `kb_status`, `kb_sync`, `memory_bootstrap`, `memory_recall`, and `memory_expand`. With writes enabled, it also exposes `memory_remember`, `memory_supersede`, and `memory_arm_trigger`. Select `minimal` for the read and sync tools or `full` for the complete knowledge and media catalog.
 

@@ -40,6 +40,7 @@ export async function runContext(argv: string[], options: ContextOptions = {}): 
       'no-global': { type: 'boolean' },
       'sync-if-stale': { type: 'boolean' },
       format: { type: 'string', default: 'markdown' },
+      'guard-profile': { type: 'boolean' },
       'env-file': { type: 'string' },
     },
   });
@@ -62,6 +63,7 @@ export async function runContext(argv: string[], options: ContextOptions = {}): 
     ...options,
     cwd,
     envFile: values['env-file'],
+    guardProfile: values['guard-profile'],
     fallback: 'retrieval',
   });
   const policy = readProjectPolicy(env);
