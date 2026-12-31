@@ -133,7 +133,13 @@ export function reviewDecision(row: Pair) {
     visible &&
     typeof row.cutoff === 'string' &&
     row.cutoff === row.starts &&
-    (row.cutoff === old.valid_until || row.starts === next.valid_from)
+    // Two different proposals may both have moved away from the indexed
+    // pair. Its boundary remains relevant to which page this index returns.
+    Number.isFinite(Date.parse(row.cutoff)) &&
+    new Date(row.cutoff).toISOString() === row.cutoff &&
+    (row.cutoff === old.valid_until ||
+      row.starts === next.valid_from ||
+      (row.has_edge && old.valid_until && next.valid_from))
       ? row.cutoff
       : undefined;
   const boundaries = [...new Set(dates.concat(previous ?? []))].sort();
