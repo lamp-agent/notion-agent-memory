@@ -13,12 +13,14 @@ This branch changes what an omitted project means. Try it on a test client first
 | 3.0 beta                           | Use the binding or request a choice   | Automatic in explicit mode           | Run `scope unbind --legacy --apply` on the same profile, then restart |
 | 2.x client talking to a 3.0 server | Server policy applies                 | Old callers may see `scope_required` | Bind one profile or update the caller before switching                |
 
-1. Keep your old installation. Stop the processes sharing the cache before backing up or switching executables. Follow the [backup and rollback instructions](#from-21-to-22) below. No index rebuild is needed for these versions. Preserve the local write ledger, including pending operations.
+1. Keep your old installation. Stop the processes sharing the cache before backing up or switching executables. Follow the [backup and rollback instructions](#from-21-to-22) below. The first normal 3.0 startup builds a small SQLite index over active superseded records. This may take time on a large cache. The cache version and existing search index stay intact. Earlier versions maintain the additional index automatically when writing. Preserve the local write ledger, including pending operations.
 2. Use `scope preview --json` on a synced cache with the **same** `--env-file` and working directory as the client. Include `--guard-profile` if present in the generated command. Compare `--personal` and `--scope catalog`, substituting the actual name. Review names locally. The command excludes document bodies.
 3. Select [one profile](PROJECTS.md#save-a-choice) or pass the scope per request. Use an unbound client for a requested comparison. Treat `scope_required` as a request to select the project. Stop the affected action when `decision_checks` reports a conflict. A held-back decision can leave the hit list empty.
 4. Preview `connect` before applying it. Existing hooks containing `--auto-scope` continue to request inference. Regenerate a managed Claude Code hook to follow the saved profile. Use `connect claude-code --auto-scope` to preview the old inference behavior. Project briefs now require `--include-global-core` or `include_global_core: true` for global preferences.
 5. With writes disabled, confirm a known decision on both sides of its effective instant. Follow a freshly returned `expand` selector and check a different project. Reconnect one writer only after checking the source registry and receipts. The project setting controls reads. Keep specifying the correct write scope.
 6. To roll back the binary, stop the beta, restore the old profile and client arguments and reopen the **same current database** with the previous executable. Reacquire citations. Older versions can interpret missing scopes broadly. Remove new options and pass scopes explicitly. Never replace the current ledger with a pre-upgrade copy.
+
+If a client parses grouped results with `follow_clues`, support [`same_decision_as`](MEMORY.md#group-passages-by-page) before relying on validity dates. For a simple parser, select compact pins or omit clue following to keep a complete decision on each hit.
 
 ### When a reply is lost
 
@@ -26,7 +28,7 @@ If the service completed a write and the client lost the reply, use the same ser
 
 ### 3.0 中文迁移说明
 
-3.0 测试版改变了省略项目时的读取行为。请先在一个客户端验证。升级前停止共用缓存的进程，保留旧程序、私有配置和一致备份。2.1 至 2.6 的兼容缓存可以原地打开，搜索索引可重建，写入回执需单独保留。
+3.0 测试版改变了省略项目时的读取行为。请先在一个客户端验证。升级前停止共用缓存的进程，保留旧程序、私有配置和一致备份。2.1 至 2.6 的兼容缓存可以原地打开，首次正常启动会扫描缓存并为已被替换的记录建立辅助索引。无需重建原搜索索引。缓存版本不变，回退后 SQLite 仍会自动维护该索引。写入回执需单独保留。
 
 - 在客户端实际使用的目录和配置下运行 `scope preview --json`。按[项目选择指南](PROJECTS.md#中文)绑定项目或个人记忆。旧客户端连新版服务时也遵循服务端策略。遇到 `scope_required` 先选范围，遇到 `decision_checks` 先确认有争议的部分。
 - 旧启动钩子中的 `--auto-scope` 仍会按目录推断。重新预览并安装 Claude Code 钩子即可默认使用绑定。需要全局核心偏好时显式加入 `--include-global-core`。

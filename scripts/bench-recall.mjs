@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { readFileSync, readdirSync } from 'node:fs';
+import { createReadStream, readFileSync, readdirSync } from 'node:fs';
+import { benchmarkProfile, direct } from './benchmark-profile.mjs';
 import { HybridSearch } from '../dist/search/hybrid-search.js';
 import { MemoryRanking } from '../dist/search/memory-ranking.js';
 import { SqliteStore } from '../dist/storage/sqlite-store.js';
@@ -47,7 +48,7 @@ function snapshot(text, index) {
   };
 }
 
-async function retrieve({ sessions, query }) {
+async function retrieve({ sessions, query }, settings = options) {
   const store = new SqliteStore(':memory:');
   try {
     const now = () => Date.parse(stamp);
@@ -60,7 +61,7 @@ async function retrieve({ sessions, query }) {
       positions.set(page.source.page_id, i);
     }
     const start = performance.now();
-    const { hits } = await engine.recall({ query, ...options });
+    const { hits } = await engine.recall({ query, ...settings });
     return { retrieved: hits.map((h) => positions.get(h.page_id)), ms: performance.now() - start };
   } finally {
     store.close();
@@ -106,25 +107,56 @@ function buildDigest() {
   return sha(JSON.stringify(files.map((f) => [f, sha(readFileSync(new URL(f, root)))])));
 }
 
+// This exact, digest-pinned revision has one four-space-indented object
+// per question. Keep only the current record in memory. Split on the ASCII
+// delimiter, never on Unicode line separators that can occur in messages.
+export async function* pinnedQuestions(file, digest) {
+  const checksum = createHash('sha256');
+  for await (const part of createReadStream(file)) checksum.update(part);
+  assert.equal(checksum.digest('hex'), digest, 'Use the pinned LongMemEval_S cleaned dataset');
+  const hash = createHash('sha256');
+  const end = Buffer.from('\n    }');
+  let rest = Buffer.alloc(0),
+    prefix = '[';
+  for await (const part of createReadStream(file, { highWaterMark: 256 * 1024 })) {
+    hash.update(part);
+    rest = Buffer.concat([rest, part]);
+    for (let i; (i = rest.indexOf(end)) !== -1;) {
+      const block = rest.subarray(0, i + end.length);
+      rest = rest.subarray(i + end.length);
+      assert.equal(String.fromCharCode(block[0]), prefix);
+      yield JSON.parse(block.subarray(1).toString('utf8'));
+      prefix = ',';
+    }
+  }
+  assert.equal(rest.toString('utf8').trim(), ']');
+  assert.equal(hash.digest('hex'), digest, 'Dataset changed during run');
+}
+
 if (import.meta.main) {
-  const file = process.argv[2];
-  if (!file) throw new Error('Pass the path to longmemeval_s_cleaned.json (see docs/RECALL.md)');
-  const data = readFileSync(file);
-  assert.equal(sha(data), datasetSha, 'Use the pinned LongMemEval_S cleaned dataset');
-  const rows = JSON.parse(data.toString('utf8'));
+  const profile = await benchmarkProfile(process.argv[2]);
+  const [file, ...extra] = process.argv.slice(profile === direct ? 2 : 3);
+  if (!file || extra.length)
+    throw new Error(
+      'Expected [--personal|--personal-legacy] longmemeval_s_cleaned.json (see docs/RECALL.md)',
+    );
+  const settings = { ...options, ...profile.filters };
+  let total = 0;
   const engineSha256 = buildDigest();
   const results = [];
-  for (const row of rows) {
+  for await (const row of pinnedQuestions(file, datasetSha)) {
+    total++;
     if (row.question_id.endsWith('_abs')) continue;
-    results.push(await evaluate(row));
+    results.push(await evaluate(row, (input) => retrieve(input, settings)));
     if (results.length % 50 === 0) console.error('Evaluated', results.length);
   }
+  assert.equal(total, 500);
   assert.equal(new Set(results.map((r) => r.id)).size, 470);
   assert.equal(buildDigest(), engineSha256, 'Build changed during run');
   const times = results.map((r) => r.ms).sort((a, b) => a - b);
   const summary = {
-    total: rows.length,
-    skippedAbstentions: rows.length - results.length,
+    total,
+    skippedAbstentions: total - results.length,
     scored: results.length,
     sessions: results.reduce((n, r) => n + r.sessions, 0),
     hit1: results.filter((r) => r.hit1).length,
@@ -139,10 +171,11 @@ if (import.meta.main) {
       datasetSha256: datasetSha,
       engineSha256,
       runnerSha256: sha(readFileSync(new URL(import.meta.url))),
+      profileSha256: sha(readFileSync(new URL('benchmark-profile.mjs', import.meta.url))),
       node: process.version,
       sqlite: process.versions.sqlite,
       icu: process.versions.icu,
-      options,
+      options: settings,
       summary,
       results,
     }),

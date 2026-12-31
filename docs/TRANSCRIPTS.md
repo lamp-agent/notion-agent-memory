@@ -20,6 +20,15 @@ npm run --silent bench:transcripts -- --dialogue "$LOCOMO_FILE" "$LOCOMO_LICENSE
 npm run --silent bench:transcripts -- --compare before.json after.json > comparison.json
 ```
 
+To measure the personal-scope path with the 3.0 project policy, add `--personal` before the mode. The default command keeps the original unscoped 2.x packet for reproducibility.
+
+```sh
+npm run --silent bench:transcripts -- --personal --dialogue-overviews "$LOCOMO_FILE" "$LOCOMO_LICENSE" > personal.json
+npm run --silent bench:transcripts -- --check personal.json > personal-summary.json
+```
+
+Use `--personal-legacy` for a [2.x personal control](RECALL.md#measure-the-personal-scope). Both send the same explicit empty scope through the MCP prompt. The 3.0 run also checks applicability and reopens each cited block in its own scope. Replay checks the recorded profile and settings. Use `--compare` only within the same profile. Report different profiles separately, including their byte costs.
+
 To test the additional `dialogue_overviews: "true"` prompt argument against ordinary dialogue on the same inputs, keep `after.json` from the previous command.
 
 ```sh

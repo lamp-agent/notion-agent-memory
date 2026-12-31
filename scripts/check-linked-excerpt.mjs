@@ -6,9 +6,9 @@ import { untrustedEnvelope } from '../dist/security/memory-trust.js';
 import { visibleText } from '../dist/service/auto-read.js';
 import { citation } from '../dist/service/evidence.js';
 
-export function checkPin(pin) {
+export function checkPin(pin, filters = {}) {
   const { chunk_ids, expected_version } = pin;
-  assert.deepEqual(pin, { chunk_ids, expected_version });
+  assert.deepEqual(pin, { chunk_ids, expected_version, ...filters });
   assert.ok(Array.isArray(chunk_ids) && chunk_ids.length === 1);
   assert.match(chunk_ids[0], /^block:[a-f0-9-]{36}$/u);
   assert.match(expected_version, /^[\w-]{43}$/u);
@@ -199,7 +199,7 @@ export async function auditLinkedTurns(reader, positions, links, body, copy, pin
 
 // A search result supplies its own single-block pin. Reopen it independently
 // after all ordinary passages, excerpts and preview-bound turns, in wire order.
-export async function auditLinkedMatches(reader, positions, links, body, pins) {
+export async function auditLinkedMatches(reader, positions, links, body, pins, filters = {}) {
   const matches = [];
   if (!Object.hasOwn(links, 'search_dialogues')) {
     assert.equal(body?.dialogue_matches, undefined);
@@ -217,15 +217,15 @@ export async function auditLinkedMatches(reader, positions, links, body, pins) {
   assert.equal(body.limited, true);
   const blocked = new Set([...selected, ...pins.map(checkPin), ...(links.skip_chunk_ids ?? [])]);
   for (const id of [
-    ...body.passages.map((p) => checkPin(p.expand)),
-    ...(body.excerpt ? [checkPin(body.excerpt.expand)] : []),
+    ...body.passages.map((p) => checkPin(p.expand, filters)),
+    ...(body.excerpt ? [checkPin(body.excerpt.expand, filters)] : []),
     ...(body.turns ?? []).map((t) => t.chunk_id),
   ]) {
     blocked.add(id);
     pages.add(pageOf(id));
   }
   for (const item of items) {
-    const id = checkPin(item.expand);
+    const id = checkPin(item.expand, filters);
     assert.ok(!blocked.has(id), 'Dialogue match repeats a displayed or excluded block');
     const pos = positions.get(id.slice(6));
     assert.equal(pos.page_id, item.page_id);

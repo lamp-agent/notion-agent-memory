@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { buildDigest, sha } from './evidence-utils.mjs';
+import { benchmarkProfile, direct } from './benchmark-profile.mjs';
 import { observeTranscripts, settings } from './transcript-observer.mjs';
 import {
   compareTranscripts,
@@ -25,6 +26,7 @@ const runnerDigest = () =>
   hash(
     [
       'bench-transcripts',
+      'benchmark-profile',
       'transcript-observer',
       'transcript-report',
       'evidence-utils',
@@ -199,11 +201,17 @@ export async function evaluateTranscripts(worlds, observe = observeTranscripts, 
 }
 
 function checkProtocol(run) {
+  const profiles = {
+    '--personal': { scope: '', decision_context: true },
+    '--personal-legacy': { scope: '' },
+  };
+  if (Object.hasOwn(run, 'profile'))
+    assert.ok(typeof run.profile === 'string' && Object.hasOwn(profiles, run.profile));
   for (const [key, value] of Object.entries({
     protocol,
     dataset,
     license,
-    settings,
+    settings: { ...settings, ...profiles[run.profile] },
     maxPoints,
     longBytes,
     separator: 'LF',
@@ -224,6 +232,7 @@ function read(path) {
   checkProtocol(run);
   const report = {
     mode: transcriptMode(run),
+    ...(run.profile ? { profile: run.profile } : {}),
     maxReadBytes: run.maxReadBytes,
     engine: run.engine,
     runSha256: sha(raw),
@@ -253,7 +262,9 @@ function replay(path, other) {
   return result;
 }
 
-async function measure(dataPath, licensePath, mode = 'linked') {
+async function measure(dataPath, licensePath, mode = 'linked', flag) {
+  const profile = await benchmarkProfile(flag);
+  const observer = (pages, queries, mode) => observeTranscripts(pages, queries, mode, profile);
   const file = readFileSync(dataPath);
   assert.equal(sha(file), dataset, 'Wrong LoCoMo data revision');
   assert.equal(sha(readFileSync(licensePath)), license, 'Wrong LoCoMo license revision');
@@ -269,11 +280,12 @@ async function measure(dataPath, licensePath, mode = 'linked') {
     node: process.version,
     icu: process.versions.icu,
     sqlite: process.versions.sqlite,
-    settings,
+    ...(profile === direct ? {} : { profile: flag }),
+    settings: { ...settings, ...profile.filters },
     maxPoints,
     longBytes,
     separator: 'LF',
-    ...(await evaluateTranscripts(JSON.parse(file), observeTranscripts, mode)),
+    ...(await evaluateTranscripts(JSON.parse(file), observer, mode)),
   };
   checkProtocol(run);
   assert.equal(buildDigest(), engine, 'Build changed during run');
@@ -282,7 +294,9 @@ async function measure(dataPath, licensePath, mode = 'linked') {
 }
 
 if (import.meta.main) {
-  const [first, second, third, ...rest] = process.argv.slice(2);
+  const args = process.argv.slice(2);
+  const profile = ['--personal', '--personal-legacy'].includes(args[0]) ? args.shift() : undefined;
+  const [first, second, third, ...rest] = args;
   const check = first === '--check',
     compare = first === '--compare',
     dialogue = new Map([
@@ -293,6 +307,7 @@ if (import.meta.main) {
     ]).get(first);
   if (
     !first ||
+    (profile && (check || compare)) ||
     !second ||
     rest.length ||
     (compare || dialogue ? !third : third !== undefined) ||
@@ -300,15 +315,15 @@ if (import.meta.main) {
     (!check && !compare && !dialogue && first.startsWith('--'))
   )
     throw new Error(
-      'Expected [--dialogue | --dialogue-overviews | --dialogue-extended | --dialogue-search] locomo10.json LICENSE.txt (CC BY-NC 4.0), --check run.json or --compare before.json after.json',
+      'Expected [--personal|--personal-legacy] [--dialogue | --dialogue-overviews | --dialogue-extended | --dialogue-search] locomo10.json LICENSE.txt (CC BY-NC 4.0), --check run.json or --compare before.json after.json',
     );
   try {
     const report =
       check || compare
         ? replay(second, third)
         : dialogue
-          ? await measure(second, third, dialogue)
-          : await measure(first, second);
+          ? await measure(second, third, dialogue, profile)
+          : await measure(first, second, undefined, profile);
     console.log(JSON.stringify(report));
   } catch (error) {
     // Assertion diffs and malformed input errors can contain licensed text.

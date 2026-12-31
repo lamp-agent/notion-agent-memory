@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { canonicalHash } from '../dist/domain/types.js';
 import { planLinks, planRead } from '../dist/service/auto-read.js';
-import { MemoryExpansion } from '../dist/service/memory-expansion.js';
+import { benchmarkProfile, direct } from './benchmark-profile.mjs';
 import { ParagraphUnavailable } from '../dist/service/native-paragraph.js';
 import { scoringCopy, verifyPins } from './bench-groups.mjs';
 import { auditLinkedExcerpt, auditLinkedTurns, checkLinkedQuote } from './check-linked-excerpt.mjs';
@@ -21,6 +21,7 @@ const digest = () =>
       .concat(
         new URL('compact-observer.mjs', import.meta.url),
         new URL('check-linked-excerpt.mjs', import.meta.url),
+        new URL('benchmark-profile.mjs', import.meta.url),
       )
       .map(runnerDigest),
   );
@@ -87,7 +88,7 @@ export function linkedPage(passages, index, share) {
 
 // Primary and auto share the identical primary payload. A linked read is checked
 // independently. Only the positions of the original, reopened passages are scored.
-async function audit(reader, positions, plan, body) {
+async function audit(reader, positions, plan, body, filters) {
   const linked = plan?.read_links;
   const result = linked
     ? { linked: [] }
@@ -102,7 +103,7 @@ async function audit(reader, positions, plan, body) {
   };
   async function check(kind, part, page) {
     const { chunk_ids, expected_version } = part.expand;
-    assert.deepEqual(part.expand, { chunk_ids, expected_version });
+    assert.deepEqual(part.expand, { chunk_ids, expected_version, ...filters });
     assert.equal(chunk_ids.length, 1);
     assert.match(expected_version, /^[\w-]{43}$/u);
     const [id] = chunk_ids;
@@ -205,20 +206,20 @@ export function checkSources(hits, query, links, secondary) {
   for (const id of links.skip_chunk_ids ?? []) assert.ok(!selected.has(id) && full.includes(id));
 }
 
-async function collect({ engine, positions }, query, linked) {
-  const request = { query, ...settings };
+async function collect({ engine, positions }, query, linked, profile) {
+  const request = { query, ...settings, ...profile.filters };
   const wire = JSON.stringify(await engine.recall(request));
   // Both planners see the raw wire, before scoringCopy adds hidden locators.
   const plan = planRead(query, JSON.parse(wire));
   const linkPlan = linked ? planLinks(query, JSON.parse(wire)) : undefined;
-  const copy = scoringCopy(wire);
+  const copy = scoringCopy(wire, profile.filters);
   const { hits, bytes, responseSha256 } = await observe(
     { engine: { recall: async () => copy }, positions },
     query,
   );
   assert.equal(responseSha256, sha(wire));
   assert.ok(bytes <= 8192);
-  const reader = new MemoryExpansion(engine.store, {}, 1024);
+  const reader = profile.reader(engine);
   const { secondary, ...lead } = plan?.read_around ?? {};
   if (plan) assert.deepEqual(lead.expand, copy.hits[0].expand);
   if (secondary) {
@@ -232,11 +233,11 @@ async function collect({ engine, positions }, query, linked) {
   comparePrimary(primary, auto);
   if (linkPlan) checkSources(copy.hits, query, linkPlan.read_links, secondary);
   const linkRead = linked && (await read(reader, linkPlan));
-  const pins = await verifyPins(engine, copy);
-  const supplied = await audit(reader, positions, plan, auto.body);
+  const pins = await verifyPins(engine, copy, profile);
+  const supplied = await audit(reader, positions, plan, auto.body, profile.filters);
   if (linked)
     supplied.linked = linkPlan
-      ? (await audit(reader, positions, linkPlan, linkRead.body)).linked
+      ? (await audit(reader, positions, linkPlan, linkRead.body, profile.filters)).linked
       : [];
   // Charge partial ranges in the reply, but credit only complete paragraphs.
   if (linkPlan) {
@@ -415,15 +416,16 @@ function report(raw, mobile) {
   return { summary: summarize(results), groups, results };
 }
 
-export async function compareAuto(dataset, worlds, linked = false) {
+export async function compareAuto(dataset, worlds, linked = false, profile = direct) {
   assert.ok(['locomo', 'mobilemem'].includes(dataset));
   assert.equal(typeof linked, 'boolean');
+  const selected = { ...settings, ...profile.filters };
   const adapter = {
     buildStore,
-    observe: (handle, query) => collect(handle, query, linked),
-    options: settings,
+    observe: (handle, query) => collect(handle, query, linked, profile),
+    options: selected,
   };
-  const meta = { options: settings, maxReadBytes };
+  const meta = { options: selected, maxReadBytes };
   if (dataset === 'locomo') {
     const raw = await evaluateLocomo(worlds, adapter);
     return { ...meta, skipped: raw.summary.skipped, locomo: report(raw, false) };
@@ -438,12 +440,14 @@ export async function compareAuto(dataset, worlds, linked = false) {
 }
 
 if (import.meta.main) {
-  const linked = process.argv[2] === '--linked';
-  const [dataset, path, license, ...extra] = process.argv.slice(linked ? 3 : 2);
+  const profile = await benchmarkProfile(process.argv[2]);
+  const args = process.argv.slice(profile === direct ? 2 : 3);
+  const linked = args[0] === '--linked';
+  const [dataset, path, license, ...extra] = args.slice(linked ? 1 : 0);
   const locomo = dataset === 'locomo';
   if (!path || extra.length || !(locomo ? license : dataset === 'mobilemem' && !license))
     throw new Error(
-      'Expected [--linked] locomo locomo10.json LICENSE.txt or [--linked] mobilemem mobilemem_data.json',
+      'Expected [--personal|--personal-legacy] [--linked] locomo locomo10.json LICENSE.txt or [--linked] mobilemem mobilemem_data.json',
     );
   const data = readFileSync(path);
   const datasetSha256 = sha(data);
@@ -455,7 +459,7 @@ if (import.meta.main) {
     assert.equal(datasetSha256, '73977e068030cee506c32b4cd01cdec788938777450a57312b5f27ce136745b1');
   const engineSha256 = buildDigest(),
     runnerSha256 = digest();
-  const result = await compareAuto(dataset, JSON.parse(data), linked);
+  const result = await compareAuto(dataset, JSON.parse(data), linked, profile);
   if (locomo) {
     const { scored, markedTurns } = result.locomo.summary;
     assert.deepEqual([result.locomo.groups.length, scored, markedTurns], [10, 1527, 2329]);

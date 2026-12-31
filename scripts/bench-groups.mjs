@@ -1,7 +1,7 @@
 // Two independently built indexes. Score the original recall bytes before opening any pin.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { MemoryExpansion } from '../dist/service/memory-expansion.js';
+import { checkDecision, direct } from './benchmark-profile.mjs';
 import { evaluateLocomo } from './bench-locomo.mjs';
 import { evaluateMobileMem } from './bench-mobilemem.mjs';
 import { buildDigest, buildStore, observe, options, runnerDigest, sha } from './evidence-utils.mjs';
@@ -10,6 +10,7 @@ const hash = (value) => sha(JSON.stringify(value));
 const beforeOptions = Object.freeze({ ...options, pin_sources: 'compact' });
 const afterOptions = Object.freeze({ ...beforeOptions, pin_sources: 'grouped' });
 const runners = [
+  'benchmark-profile',
   'bench-groups',
   'bench-locomo',
   'bench-mobilemem',
@@ -20,9 +21,9 @@ const runners = [
 const digest = () =>
   hash(runners.map((name) => runnerDigest(new URL(name + '.mjs', import.meta.url))));
 
-function validatePin(pin, length) {
+function validatePin(pin, length, filters) {
   const { chunk_ids, expected_version } = pin;
-  assert.deepEqual(pin, { chunk_ids, expected_version });
+  assert.deepEqual(pin, { chunk_ids, expected_version, ...filters });
   assert.match(expected_version, /^[\w-]{43}$/u);
   assert.ok(Array.isArray(chunk_ids) && chunk_ids.length === length, 'Pin cardinality mismatch');
   assert.equal(new Set(chunk_ids).size, length, 'Duplicate selector');
@@ -39,7 +40,7 @@ function identify(part, id) {
 
 // These datasets contain native paragraphs only. Expose the locators already
 // present on the wire to observe(), without serializing any additional fields.
-export function scoringCopy(wire) {
+export function scoringCopy(wire, filters = direct.filters) {
   const copy = JSON.parse(wire);
   for (const main of copy.hits) {
     if (!('grouped_passages' in main)) {
@@ -50,7 +51,7 @@ export function scoringCopy(wire) {
         );
       for (const part of [main, ...(main.supporting_passages ?? [])]) {
         assert.ok(!('grouped_passages' in part), 'Nested group');
-        validatePin(part.expand, 1);
+        validatePin(part.expand, 1, filters);
         identify(part, part.expand.chunk_ids[0]);
       }
       continue;
@@ -58,7 +59,7 @@ export function scoringCopy(wire) {
     const parts = main.grouped_passages;
     assert.ok(!('supporting_passages' in main), 'Ambiguous group');
     assert.ok(Array.isArray(parts) && parts.length > 0 && parts.length <= 6, 'Invalid group size');
-    validatePin(main.expand, parts.length + 1);
+    validatePin(main.expand, parts.length + 1, filters);
     identify(main, main.expand.chunk_ids[0]);
     Object.defineProperty(main, 'supporting_passages', { value: parts });
     for (const [i, part] of parts.entries()) {
@@ -83,12 +84,13 @@ export function scoringCopy(wire) {
 
 // Expansion is a binding check only. Return the single-block selectors from the
 // same snapshot to allow a direct comparison with the compact arm.
-export async function verifyPins(engine, response) {
-  const reader = new MemoryExpansion(engine.store, {}, 1024);
+export async function verifyPins(engine, response, profile = direct) {
+  const reader = profile.reader(engine);
   const pins = [];
-  async function reopen(pin, parts) {
-    validatePin(pin, parts.length);
+  async function reopen(pin, parts, index) {
+    validatePin(pin, parts.length, profile.filters);
     const expanded = JSON.parse((await reader.expand(pin)).content[0].text);
+    if (profile.filters.decision_context) checkDecision(response.hits, index, expanded);
     assert.equal(expanded.source_version, pin.expected_version);
     assert.equal(expanded.next_offset, null);
     assert.equal(expanded.chunks.length, parts.length);
@@ -105,15 +107,15 @@ export async function verifyPins(engine, response) {
         assert.equal(chunk.text, part.excerpt);
       }
       const single = parts.length === 1 ? pin : chunk.expand;
-      validatePin(single, 1);
+      validatePin(single, 1, profile.filters);
       assert.equal(single.chunk_ids[0], part.chunk_id);
       pins.push(single);
     }
   }
-  for (const main of response.hits) {
+  for (const [index, main] of response.hits.entries()) {
     const parts = [main, ...(main.supporting_passages ?? [])];
-    if (main.grouped_passages) await reopen(main.expand, parts);
-    else for (const part of parts) await reopen(part.expand, [part]);
+    if (main.grouped_passages) await reopen(main.expand, parts, index);
+    else for (const part of parts) await reopen(part.expand, [part], index);
   }
   return pins;
 }

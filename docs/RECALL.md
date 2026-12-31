@@ -13,7 +13,24 @@ npm run --silent bench:recall -- /path/to/longmemeval_s_cleaned.json > run.json
 node -p 'require("./run.json").summary'
 ```
 
-To compare an older revision, copy the same `scripts/bench-recall.mjs` into a separate checkout of that revision, build it and run the script with Node. Keep the runtime, runner digest, data digest, options and per-question input hashes identical. Each report binds the compiled JavaScript and WebAssembly files to the run and records predicted and expected zero-based session positions. A malformed reference, invalid ranking or execution error aborts the run. No live Notion account, external model or network access is needed for evaluation.
+To compare an older revision, copy the same `scripts/bench-recall.mjs` and `scripts/benchmark-profile.mjs` into a separate checkout of that revision, build it and run the script with Node. Keep the runtime, runner digest, data digest, options and per-question input hashes identical. Each report binds the compiled JavaScript and WebAssembly files to the run and records predicted and expected zero-based session positions. A malformed reference, invalid ranking or execution error aborts the run. No live Notion account, external model or network access is needed for evaluation.
+
+The runner verifies the pinned file before ingestion. It streams one question at a time and checks the file digest again at the end.
+
+## Measure the personal scope
+
+Without a profile flag these scripts measure the historical direct ranking calls. To test the 3.0 project policy, put `--personal` first. This selects personal memory, enables decision checks and charges their bytes to the normal budget. The overview and automatic reading runners reopen the exact selectors after scoring inputs have been captured. They check each hit's decision window against its own source, even if it references another hit.
+
+```sh
+npm run --silent bench:recall -- --personal /path/to/longmemeval_s_cleaned.json > sessions.json
+npm run --silent bench:overviews -- --personal > personal-overviews.json
+npm run --silent bench:auto -- --personal --linked locomo /path/to/locomo10.json /path/to/LICENSE.txt > personal-locomo.json
+npm run --silent bench:auto -- --personal --linked mobilemem /path/to/mobilemem_data.json > personal-mobile.json
+```
+
+For a 2.x control, use `--personal-legacy` with the same runner files. It supplies the same explicit empty scope without enabling the new decision checks. To compare with commit `538df39`, build each checkout in a separate directory. Use an identical copy of the 3.0 `scripts/` directory beside each build's `dist/` and `node_modules/` in disposable directories. Run `node scripts/bench-auto.mjs` or the other entry points there with the matching profile. Keep the reported build hashes, runner hashes, selectors, runtime versions and file hashes with the results. The control flag by itself does not install an older build.
+
+The public datasets use a single personal scope. Synthetic pages can share timestamps. Pages synced separately or carrying different valid dates may need more space. These measurements cover evidence shown in the tool response. They cannot measure cross-project isolation, prove an agent adopted the right decision or establish the behavior of a live Notion workspace.
 
 ## What the scores cover
 

@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { canonicalHash } from '../dist/domain/types.js';
 import { planLinks, visibleText } from '../dist/service/auto-read.js';
 import { ParagraphUnavailable } from '../dist/service/native-paragraph.js';
-import { MemoryExpansion } from '../dist/service/memory-expansion.js';
+import { benchmarkProfile, direct } from './benchmark-profile.mjs';
 import { scoringCopy, verifyPins } from './bench-groups.mjs';
 import { auditLinkedExcerpt } from './check-linked-excerpt.mjs';
 import { buildDigest, buildStore, runnerDigest, sha } from './evidence-utils.mjs';
@@ -64,14 +64,14 @@ export function scoreTargets(pages, gold, parts) {
   };
 }
 
-async function retrieve({ engine, positions }, query) {
-  const request = { query, ...settings };
+async function retrieve({ engine, positions }, query, profile) {
+  const request = { query, ...settings, ...profile.filters };
   const first = await engine.recall(request);
   assert.equal(size(first), first.tokens_used);
   assert.ok(first.tokens_used <= settings.max_tokens);
   // Plan and perform the one optional read before opening any audit selectors.
   const plan = planLinks(query, first);
-  const reader = new MemoryExpansion(engine.store, {}, 1024);
+  const reader = profile.reader(engine);
   let extra = null;
   if (plan) {
     try {
@@ -85,8 +85,8 @@ async function retrieve({ engine, positions }, query) {
     assert.equal(plan.read_links.max_bytes, 3072);
     assert.ok(!extra.isError && size(extra) <= 3072);
   }
-  const copy = scoringCopy(JSON.stringify(first));
-  const pins = await verifyPins(engine, copy);
+  const copy = scoringCopy(JSON.stringify(first), profile.filters);
+  const pins = await verifyPins(engine, copy, profile);
   const parts = [];
   function add(id, pageId, text, level) {
     const pos = positions.get(id.slice(6));
@@ -160,12 +160,12 @@ async function retrieve({ engine, positions }, query) {
   };
 }
 
-export async function evaluateScene({ pages, questions }) {
+export async function evaluateScene({ pages, questions }, profile = direct) {
   const state = buildStore(pages);
   const results = [];
   try {
     for (const { query, gold, kind } of questions) {
-      const { parts, count, receipts } = await retrieve(state, query);
+      const { parts, count, receipts } = await retrieve(state, query, profile);
       results.push({
         kind,
         receipts,
@@ -191,6 +191,9 @@ function summary(rows) {
 }
 
 if (import.meta.main) {
+  const profile = await benchmarkProfile(process.argv[2]);
+  if (process.argv.length !== (profile === direct ? 2 : 3))
+    throw new Error('Expected [--personal|--personal-legacy]');
   const engine = buildDigest();
   const reports = [];
   for (const suite of ['shared', 'paired']) {
@@ -212,7 +215,7 @@ if (import.meta.main) {
           assert.equal(q.gold.length, q.kind === 'joint' ? 2 : 1);
           assert.equal(new Set(q.gold.map(([p]) => p)).size, q.gold.length);
         }
-        const result = await evaluateScene(scene);
+        const result = await evaluateScene(scene, profile);
         for (const [j, row] of result.entries())
           rows.push({ id: lang + (i + 1) + '/' + (j + 1), lang, ...row });
       }
@@ -235,6 +238,7 @@ if (import.meta.main) {
     [
       import.meta.url,
       new URL('bench-groups.mjs', import.meta.url),
+      new URL('benchmark-profile.mjs', import.meta.url),
       new URL('check-linked-excerpt.mjs', import.meta.url),
     ].map(runnerDigest),
   );
@@ -246,7 +250,7 @@ if (import.meta.main) {
       node: process.version,
       icu: process.versions.icu,
       sqlite: process.versions.sqlite,
-      settings,
+      settings: { ...settings, ...profile.filters },
       reports,
     }),
   );
