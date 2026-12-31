@@ -25,9 +25,37 @@ export function readEnvFile(path: string) {
   return parseEnv(readFileSync(path, 'utf8'));
 }
 
+function sameSource(ambient: NodeJS.ProcessEnv, settings: NodeJS.ProcessEnv) {
+  const id = (value: string | undefined) => value?.trim().replaceAll('-', '').toLowerCase();
+  const a = id(ambient.NOTION_DATA_SOURCE_ID);
+  const b = id(settings.NOTION_DATA_SOURCE_ID);
+  // A split profile can supply the ID from the environment, and the
+  // binding or token from a file. Only two different IDs are a conflict.
+  return !a || !b || a === b;
+}
+
 /** Prefer project credentials only when the file supplies the required settings. */
 export function discoverEnvFile(options: CliEnvOptions = {}) {
   const local = resolve(options.cwd ?? process.cwd(), '.env');
+  const user = defaultEnvFile(options);
+  if (options.fallback === 'retrieval') {
+    const ambient = options.env ?? process.env;
+    for (const path of [local, user]) {
+      if (!existsSync(path)) continue;
+      const settings = readEnvFile(path);
+      if (!sameSource(ambient, settings)) continue;
+      if (
+        path === user ||
+        settings.NOTION_DATA_SOURCE_ID?.trim() ||
+        (ambient.NOTION_DATA_SOURCE_ID?.trim() &&
+          (settings.KB_PROJECT_SCOPE !== undefined ||
+            settings.KB_PROJECT_POLICY !== undefined ||
+            settings.NOTION_TOKEN?.trim()))
+      )
+        return path;
+    }
+    return;
+  }
   if (existsSync(local)) {
     const settings = readEnvFile(local);
     if (
@@ -35,17 +63,12 @@ export function discoverEnvFile(options: CliEnvOptions = {}) {
       (settings.NOTION_DATA_SOURCE_ID?.trim() || settings.KB_CACHE_PATH?.trim())
     )
       return local;
-    // Retrieval also works offline. A project with a source can choose a
-    // cache or bind reads even without credentials. Empty placeholders in a
-    // checkout must not shadow a working home profile.
-    if (options.fallback === 'retrieval' && settings.NOTION_DATA_SOURCE_ID?.trim()) return local;
     if (
       settings.NOTION_TOKEN?.trim() &&
       (options.fallback === 'missing-token' || settings.NOTION_DATA_SOURCE_ID?.trim())
     )
       return local;
   }
-  const user = defaultEnvFile(options);
   return existsSync(user) ? user : undefined;
 }
 
@@ -72,13 +95,13 @@ export function loadCliEnv(options: CliEnvOptions = {}) {
   if (envFile !== undefined) {
     if (!existsSync(envFile)) throw new Error('Environment file does not exist: ' + envFile);
     const settings = readEnvFile(envFile);
-    const id = (value: string | undefined) => value?.trim().replaceAll('-', '').toLowerCase();
-    const sameSource =
-      !id(ambient.NOTION_DATA_SOURCE_ID) ||
-      id(ambient.NOTION_DATA_SOURCE_ID) === id(settings.NOTION_DATA_SOURCE_ID);
-    const useProfile =
-      options.envFile !== undefined || options.fallback !== 'retrieval' || sameSource;
-    for (const [key, value] of Object.entries(useProfile ? settings : {}))
+    if (
+      options.envFile === undefined &&
+      options.fallback === 'retrieval' &&
+      !sameSource(ambient, settings)
+    )
+      throw new Error('The selected project profile changed. Retry with an explicit --env-file.');
+    for (const [key, value] of Object.entries(settings))
       if (
         options.envFile !== undefined ||
         (key === 'KB_PROJECT_SCOPE' ? env[key] === undefined : !env[key]?.trim())

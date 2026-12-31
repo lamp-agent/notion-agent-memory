@@ -437,8 +437,25 @@ test('retrieval flags cannot drop a token-free local binding on a partially conf
   mkdirSync(dir);
   const profile =
     'KB_PROJECT_SCOPE=alpha\nNOTION_DATA_SOURCE_ID=' + f.sources[0] + '\nKB_CACHE_PATH=' + f.cache;
-  for (const path of [join(home, '.env'), join(dir, '.env')]) {
-    writeFileSync(path, profile);
+  const homeFile = join(home, '.env');
+  const localFile = join(dir, '.env');
+  const withoutId = 'NOTION_TOKEN=fixture-home\nKB_PROJECT_SCOPE=alpha';
+  const other = 'NOTION_DATA_SOURCE_ID=' + f.sources[1] + '\nKB_PROJECT_SCOPE=beta';
+  for (const [user, local, path] of [
+    [profile, undefined, homeFile],
+    [profile, other, homeFile],
+    [withoutId, other, homeFile],
+    [other, withoutId, localFile],
+    [other, profile, localFile],
+    [
+      other,
+      profile.replace(f.sources[0], f.sources[0].replaceAll('-', '').toUpperCase()),
+      localFile,
+    ],
+  ]) {
+    writeFileSync(homeFile, user);
+    if (local !== undefined) writeFileSync(localFile, local);
+    assert.equal(discoverEnvFile({ ...options, env, cwd: dir, fallback: 'retrieval' }), path);
     const opts = { ...options, env, cwd: dir };
     for (const flags of [[], ['--decisions'], ['--personal'], ['--all-scopes']]) {
       const compare = flags[0] === '--all-scopes';
