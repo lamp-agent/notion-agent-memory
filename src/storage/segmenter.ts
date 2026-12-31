@@ -109,6 +109,9 @@ function matchOffset(text: string, before: string) {
 // Searchable text is segmented into words, then SQLite's unicode61 splits
 // punctuation inside a word (for example, "docs.office" or "claim_key").
 function wordIndex(text: string, segments: Intl.Segments, term: string) {
+  // Consecutive Han characters have no whitespace boundary. Keep the
+  // substring behavior used on an already normalized page.
+  if (/^\p{Script=Han}+$/u.test(term)) return text.indexOf(term);
   let part: Intl.SegmentData | undefined;
   // Avoid repeatedly asking ICU to locate the same common letter in a long
   // OCR page. This affects excerpt placement only, never the indexed hits.
@@ -120,8 +123,14 @@ function wordIndex(text: string, segments: Intl.Segments, term: string) {
       (/[a-z0-9]/.test(text.charAt(index - 1)) || /[a-z0-9]/.test(text.charAt(index + term.length)))
     )
       continue;
+    if (
+      (index === 0 || /\s/u.test(text[index - 1]!)) &&
+      (index + term.length === text.length || /\s/u.test(text[index + term.length]!))
+    )
+      return index;
     if (!part || index >= part.index + part.segment.length) {
-      if (!remaining--) break;
+      if (!remaining) continue;
+      remaining--;
       part = segments.containing(index);
     }
     if (!part?.isWordLike) continue;

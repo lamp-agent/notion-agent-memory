@@ -172,3 +172,8 @@ test('repeated word interiors cannot exhaust the search before an indexed full-w
     'an international team will import changes tomorrow. '.repeat(40) + 'Ａ catalog is ready';
   assert.match(matchedExcerpt(body, tokenize('a'), 60), /Ａ catalog is ready/);
 });
+
+test('a standalone normalized match stays visible after many ambiguous occurrences', () => {
+  const body = 'Q74É '.repeat(12) + 'daily notes. '.repeat(70) + 'Ｑ７４ approved.';
+  assert.match(matchedExcerpt(body, tokenize('Q74')), /Ｑ７４ approved/);
+});
