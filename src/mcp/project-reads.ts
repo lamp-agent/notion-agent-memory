@@ -46,7 +46,16 @@ export function projectMemory(memory: MemoryTools, policy: ProjectPolicy): Memor
     remember: (input) => memory.remember(input),
     armTrigger: (input) => memory.armTrigger(input),
     supersede: (input) => memory.supersede(input),
-    consolidateMemories: (input) => memory.consolidateMemories(input),
+    consolidateMemories(input) {
+      // Previewing may synthesize episodic evidence. Resolve its project
+      // before the provider sees any text. Keep write receipt inputs intact.
+      if (input.dry_run === false || policy.mode === 'legacy')
+        return memory.consolidateMemories(input);
+      const choice = selectProject(policy, input);
+      if ('scope_required' in choice) return choice;
+      if (choice.kind !== 'one') return selectionRequired('missing_scope');
+      return memory.consolidateMemories({ ...input, scope: choice.scope });
+    },
     recall(input) {
       const request = projectRead(policy, input);
       return 'scope_required' in request ? request : memory.recall(request.options);

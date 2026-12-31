@@ -14,9 +14,9 @@ notion-agent-memory scope preview --personal
 notion-agent-memory scope preview --all-scopes
 ```
 
-The report compares `legacy` and `explicit` on the same registered, enabled sources and effective date. It lists eligible scopes before matching, ranking, byte limits and decision checks. A scope can appear here even if a later query has no usable evidence. `bootstrap` describes a direct call without global preferences. `context` describes the session brief, including any requested global layer. `expand` describes which project a citation may read. `""` means personal memory.
+The report compares `legacy` and `explicit` on the same registered, enabled sources and effective date. It lists eligible scopes before matching, ranking, byte limits and decision checks. A scope can appear here even if a later query has no usable evidence. `bootstrap` describes a direct call without global preferences. `context` describes a brief without a task query. `context_with_query` includes projects with matching tiers available only to search. Both account for any requested global layer. `expand` describes which project a citation may read. `""` means personal memory.
 
-The preview takes an offline snapshot. It does not sync, open the live database for writing, disclose page bodies, increase access counts or consume reminders. An unavailable, stale-schema or incompletely synced cache may produce `ok: false`. Fix the cause before interpreting the report. If profiles differ, supply the same `--env-file` to both commands.
+The preview takes an offline snapshot. It does not sync, open the live database for writing, disclose page bodies, increase access counts or consume reminders. An unavailable, stale-schema or incompletely synced cache may produce `ok: false`. Fix the cause before interpreting the report. Token-free project files with a data source take priority over the home file for local reads. If profiles differ, supply the same `--env-file` to both commands.
 
 ## Choose a project
 
@@ -30,7 +30,7 @@ In one private server profile, set `KB_PROJECT_POLICY=explicit` and restart the 
 | Add global core preferences           | `context --scope catalog --include-global-core` | `memory_bootstrap({"scope":"catalog","include_global_core":true})` |
 | Compare projects on an unbound client | `recall "database" --all-scopes --json`         | `{"query":"database","all_scopes":true}`                           |
 
-- Project names are exact, including case and meaningful spaces. The literal scope `global` differs from `""`. `--auto-scope` explicitly requests the local override, Git origin or directory convention. Check that name before enabling a hook. A conflicting binding stops the read.
+- Project names are exact, including case and meaningful spaces. The literal scope `global` differs from `""`. `--auto-scope` explicitly requests the local override, Git origin or directory convention. Check that name before enabling a hook. Use a single-line project name for environment bindings and prompt fields. Existing multiline names can still be read by their exact JSON tool selectors. A conflicting binding stops the read.
 - In explicit mode, an unbound request without a selection returns `scope_required`. Ask for the project, then retry with the answer. A binding conflict requires a matching project or a change of profile. Do not automatically retry with `all_scopes`. This response is neither a search miss nor permission to make a change.
 - A project brief includes only its own memories by default. Opting into global core preferences adds core entries from `""` and `global`. It does not import unrelated project procedures. A personal-only brief stays personal.
 - A comparison is a passive recall. It skips reminders and reinforcement. Treat each labeled result separately. Follow each `expand` selector unchanged and keep batches within a single project. A binding cannot be widened into a comparison.
@@ -39,7 +39,7 @@ In one private server profile, set `KB_PROJECT_POLICY=explicit` and restart the 
 
 ## Limits and rollback
 
-Project selection narrows retrieval within the existing source permissions. It is not a tenant access control. In the full toolset, `kb_search` also requires selection and `kb_find_similar_or_conflicts` needs one project in explicit mode. Administrative and direct-ID knowledge tools, source registration and write receipts keep their existing meanings. A binding does not choose a write destination. Continue to specify the intended scope on authorized writes.
+Project selection narrows retrieval within the existing source permissions. It is not a tenant access control. In the full toolset, `kb_search` also requires selection and both `kb_find_similar_or_conflicts` and `memory_consolidate` previews need one project in explicit mode. For a consolidation commit, always specify the same scope as the preview and reuse the original request on retry. Administrative and direct-ID knowledge tools, source registration and write receipts keep their existing meanings. A binding does not choose a write destination. Continue to specify the intended scope on authorized writes.
 
 To use 2.x behavior, remove `KB_PROJECT_SCOPE`, set `KB_PROJECT_POLICY=legacy` and restart. Never combine a binding with `legacy`. Remove preview-only arguments when reconnecting an older executable. Follow the [upgrade guide](UPGRADE.md) for binary rollback, and preserve every operation receipt.
 

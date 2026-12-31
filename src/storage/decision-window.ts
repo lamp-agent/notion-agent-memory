@@ -132,6 +132,7 @@ export class DecisionWindow {
         item = {
           action: 'confirm_before_use',
           reason: 'missing_evidence',
+          ...(item.scope === undefined ? {} : { scope: item.scope }),
           as_of_iso: at,
           question: 'Confirm the replacement and validity dates before relying on this decision.',
         };

@@ -10,8 +10,8 @@ export type ProjectRequest = { scope?: string; all_scopes?: boolean };
 type Reason =
   'missing_scope' | 'binding_conflict' | 'ambiguous_scope' | 'invalid_scope' | 'mixed_scopes';
 
-function valid(scope: string) {
-  return scope === '' || (scope.length <= 256 && !!scope.trim() && !/\p{Cc}/u.test(scope));
+function validBinding(scope: string) {
+  return scope === '' || (!/\p{Cs}/u.test(scope) && !!scope.trim() && !/\p{Cc}/u.test(scope));
 }
 
 export function readProjectPolicy(env: NodeJS.ProcessEnv): ProjectPolicy {
@@ -20,7 +20,7 @@ export function readProjectPolicy(env: NodeJS.ProcessEnv): ProjectPolicy {
     env.KB_PROJECT_POLICY?.trim() ?? (binding === undefined ? defaultProjectPolicy : 'explicit');
   if (mode !== 'legacy' && mode !== 'explicit')
     throw new Error('KB_PROJECT_POLICY must be legacy or explicit.');
-  if (binding !== undefined && !valid(binding))
+  if (binding !== undefined && !validBinding(binding))
     throw new Error('KB_PROJECT_SCOPE must be an exact project name or empty for personal memory.');
   if (mode === 'legacy' && binding !== undefined)
     throw new Error('Clear KB_PROJECT_SCOPE before enabling legacy project selection.');
@@ -35,7 +35,7 @@ export function selectionRequired(reason: Reason) {
       'The selection conflicts with this client’s project binding. Confirm the intended project. Use the bound project or change KB_PROJECT_SCOPE and restart the client.',
     ambiguous_scope: 'Choose either one project or an explicit all-project comparison.',
     invalid_scope:
-      'Supply an exact project name without control characters or the empty string for personal memory.',
+      'Supply an exact Unicode project name without NUL or the empty string for personal memory.',
     mixed_scopes:
       'Read one project at a time. Use separate requests for citations from different projects.',
   }[reason];
@@ -50,7 +50,10 @@ export function selectProject(policy: ProjectPolicy, input: ProjectRequest): Cho
   const { scope, all_scopes } = input;
   if (all_scopes && scope !== undefined) return selectionRequired('ambiguous_scope');
   if (policy.mode === 'explicit') {
-    if (scope !== undefined && !valid(scope)) return selectionRequired('invalid_scope');
+    // Existing Notion names may contain line breaks or exceed the size of
+    // a prompt field. A typed tool selector must round-trip those exact names.
+    if (scope !== undefined && (/\p{Cs}/u.test(scope) || scope.includes('\0')))
+      return selectionRequired('invalid_scope');
     if (
       policy.binding !== undefined &&
       (all_scopes || (scope !== undefined && scope !== policy.binding))

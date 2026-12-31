@@ -21,7 +21,7 @@ import { SqliteStore } from '../storage/sqlite-store.js';
 import { nodeEngine, supportsNodeVersion } from '../version.js';
 import { auditDecisions, auditText } from './decision-audit.js';
 import { detectHarnesses } from './connect.js';
-import { cliHome, retrievalFallback, loadCliEnv } from './env.js';
+import { cliHome, loadCliEnv } from './env.js';
 import { parseNotionId } from './notion-id.js';
 import { cliSelection, projectRead, readProjectPolicy } from '../project-policy.js';
 import { projectFlags, resolveScope } from './scope.js';
@@ -85,7 +85,7 @@ function citationUrl(
 function settings(
   envFile: string | undefined,
   options: Options,
-  fallback: 'cache' | 'retrieval' | 'missing-config' = 'missing-config',
+  fallback: 'retrieval' | 'missing-config' = 'missing-config',
 ) {
   const { env, envFile: path } = loadCliEnv({
     ...options,
@@ -468,7 +468,7 @@ export async function runCommand(
     !z.union([z.iso.date(), z.iso.datetime({ offset: true })]).safeParse(at).success
   )
     throw new Error('--as-of needs an ISO date or timestamp with a time zone.');
-  const s = settings(values['env-file'], options, retrievalFallback(values));
+  const s = settings(values['env-file'], options, 'retrieval');
   const policy = readProjectPolicy(s.env);
   const request = projectRead(
     policy,

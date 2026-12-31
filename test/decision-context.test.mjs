@@ -448,3 +448,24 @@ test('bootstrap checks both ends when a core successor starts before the origina
     assert.match(brief, /Confirm/);
   }
 });
+
+test('a tier-restricted comparison labels the disputed project without naming hidden endpoints', async (t) => {
+  const { app, f, old, next, edit } = await scenario(t);
+  const page = f.pages.get(old);
+  page.created_by = page.last_edited_by = f.actors.person;
+  page.properties.Tier.select = { name: 'core' };
+  edit(old, moved);
+  await sync(app);
+  const comparison = await app.call('memory_recall', {
+    query: 'Database',
+    tiers: ['semantic'],
+    all_scopes: true,
+    as_of_iso: between,
+  });
+  const check = comparison.decision_checks?.find((item) => item.scope?.includes(scope));
+  assert.ok(check, JSON.stringify(comparison.decision_checks));
+  assert.equal(check.reason, 'missing_evidence');
+  for (const secret of [old, next, moved, future])
+    assert.ok(!JSON.stringify(check).includes(secret));
+  await app.stop();
+});

@@ -341,7 +341,7 @@ function legacyContextSource(memory: MemoryTools): ContextBriefSource {
       const alertBudget = contextReminderBudget(max);
       // Legacy inputs read one exact scope. Finish passive reads before consuming a reminder.
       const scopes =
-        input.exact_scope && !input.include_global_core
+        input.exact_scope && (!input.include_global_core || scope === '')
           ? [scope]
           : [...['', 'global'].filter((alias) => alias !== scope), scope];
       const entries = new Map<string, BootstrapEntry>();
@@ -507,11 +507,13 @@ function registerMemoryContext(
             ),
           decision_context: z.enum(['true', 'false']).exactOptional(),
           asked_at: z.iso.datetime({ offset: true }).max(64).exactOptional(),
-          scope: z
-            .string()
-            .max(256)
-            .refine((value) => !/\p{Cc}/u.test(value))
-            .exactOptional(),
+          scope: explicit
+            ? scope
+            : z
+                .string()
+                .max(256)
+                .refine((value) => !/\p{Cc}/u.test(value))
+                .exactOptional(),
           as_of_iso: z.iso.datetime({ offset: true }).max(64).exactOptional(),
         })
         .refine(

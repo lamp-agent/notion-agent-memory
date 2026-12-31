@@ -8,7 +8,7 @@ import {
   formatContextMarkdown,
   formatContextXml,
 } from '../service/context-brief.js';
-import { cliHome, retrievalFallback, loadCliEnv } from './env.js';
+import { cliHome, loadCliEnv } from './env.js';
 import { cliSelection, projectRead, readProjectPolicy } from '../project-policy.js';
 import { projectFlags } from './scope.js';
 
@@ -62,7 +62,7 @@ export async function runContext(argv: string[], options: ContextOptions = {}): 
     ...options,
     cwd,
     envFile: values['env-file'],
-    fallback: retrievalFallback(values),
+    fallback: 'retrieval',
   });
   const policy = readProjectPolicy(env);
   const request = projectRead(

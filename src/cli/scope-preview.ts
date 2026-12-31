@@ -10,7 +10,7 @@ import {
 } from '../project-policy.js';
 import { memoryWhere } from '../storage/memory-store.js';
 import { offlineSnapshot, unchecked } from '../storage/offline-snapshot.js';
-import { cliHome, retrievalFallback, loadCliEnv, type CliEnvOptions } from './env.js';
+import { cliHome, loadCliEnv, type CliEnvOptions } from './env.js';
 import { projectFlags } from './scope.js';
 
 type TierRow = { scope: string; tier: string };
@@ -32,27 +32,33 @@ function projection(
       selection: choice,
       recall,
       context: 'choose_one',
+      context_with_query: 'choose_one',
       bootstrap: 'choose_one',
       expand: 'use_each_project_pin',
     };
-  const context =
-    policy.mode === 'explicit'
-      ? globalCore && selected
-        ? projects(
-            (r) =>
-              r.scope === selected ||
-              ((r.scope === '' || r.scope === 'global') && r.tier === 'core'),
-          )
-        : recall
-      : projects((r) => {
-          if (!selected || selected === 'global') return r.scope === '' || r.scope === 'global';
-          return (
-            r.scope === selected ||
-            (globalCore && r.scope === '' && r.tier === 'procedural') ||
-            (globalCore && (r.scope === '' || r.scope === 'global') && r.tier === 'core')
-          );
-        });
-  return { selection: choice, recall, bootstrap: recall, context, expand: recall };
+  const included = (r: TierRow) => selected === undefined || r.scope === selected;
+  const inBrief = (r: TierRow) =>
+    r.tier === 'core' || r.tier === 'procedural' || r.tier === 'episodic';
+  const bootstrap = projects((r) => included(r) && inBrief(r));
+  const fromQuery = (r: TierRow) =>
+    policy.mode === 'legacy' && (!selected || selected === 'global')
+      ? r.scope === '' || r.scope === 'global'
+      : included(r);
+  const inContext = (r: TierRow) =>
+    inBrief(r) &&
+    (fromQuery(r) ||
+      (!!selected &&
+        globalCore &&
+        (((r.scope === '' || r.scope === 'global') && r.tier === 'core') ||
+          (policy.mode === 'legacy' && r.scope === '' && r.tier === 'procedural'))));
+  return {
+    selection: choice,
+    recall,
+    bootstrap,
+    context: projects(inContext),
+    context_with_query: projects((r) => inContext(r) || fromQuery(r)),
+    expand: recall,
+  };
 }
 
 export async function scopePreview(argv: string[], options: CliEnvOptions = {}) {
@@ -89,7 +95,7 @@ export async function scopePreview(argv: string[], options: CliEnvOptions = {}) 
   const { env } = loadCliEnv({
     ...options,
     envFile: values['env-file'],
-    fallback: retrievalFallback(values),
+    fallback: 'retrieval',
   });
   const policy = readProjectPolicy(env);
   const { cachePath, dataSourceId, extraDataSourceIds } = loadCacheConfig(env, cliHome(options));

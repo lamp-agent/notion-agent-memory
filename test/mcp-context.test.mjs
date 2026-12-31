@@ -465,3 +465,35 @@ test('custom adapters keep the requested decision window for each bootstrap read
     assert.equal(request.context_query, undefined);
   }
 });
+
+test('personal context stays personal with explicit selection on three-argument adapters', async (t) => {
+  for (const binding of [undefined, '']) {
+    const seen = [];
+    const adapter = {
+      bootstrap(input) {
+        seen.push(input.scope);
+        return {
+          context:
+            '[core ' +
+            randomUUID() +
+            '] ' +
+            (input.scope === '' ? 'Personal entry' : 'Other project'),
+        };
+      },
+    };
+    const rpc = await connect(
+      t,
+      createMcpServer({}, false, adapter, {
+        projects: { mode: 'explicit', ...(binding === undefined ? {} : { binding }) },
+      }),
+    );
+    const prompt = await rpc('prompts/get', {
+      name: 'load-user-context',
+      arguments: { ...(binding === undefined ? { scope: '' } : {}), include_global_core: 'true' },
+    });
+    assert.deepEqual(seen, ['']);
+    const text = prompt.result.messages.map((m) => m.content.text).join('\n');
+    assert.match(text, /Personal entry/);
+    assert.doesNotMatch(text, /Other project/);
+  }
+});

@@ -98,10 +98,13 @@ test('a project choice is explicit, exact and reversible, including personal mem
     needs(selectProject(policy, { scope: 'other' }), 'binding_conflict');
     needs(selectProject(policy, { all_scopes: true }), 'binding_conflict');
   }
-  for (const label of ['   ', 'a\nb', 'x'.repeat(257)])
+  for (const label of ['   ', 'a\nb', '\uD800'])
     assert.throws(() => readProjectPolicy({ KB_PROJECT_SCOPE: label }));
   assert.throws(() => readProjectPolicy({ KB_PROJECT_POLICY: 'legacy', KB_PROJECT_SCOPE: '' }));
   assert.throws(() => readProjectPolicy({ KB_PROJECT_POLICY: 'typo' }));
+  assert.equal(readProjectPolicy({ KB_PROJECT_SCOPE: 'x'.repeat(257) }).binding.length, 257);
+  for (const scope of ['\uD800', 'a\0b'])
+    needs(selectProject({ mode: explicit }, { scope }), 'invalid_scope');
 });
 
 for (const http of [false, true])
@@ -177,6 +180,7 @@ for (const http of [false, true])
         ['memory_recall', { ...request, all_scopes: true }],
         ['memory_bootstrap', { scope: '' }],
         ['kb_search', { query, scope: alternate }],
+        ['memory_consolidate', { scope: alternate, dry_run: true }],
       ])
         needs(await bound.call(tool, args), 'binding_conflict');
       if (http)
@@ -307,6 +311,20 @@ test('a personal binding in the environment survives project env discovery and n
   needs(await runCommand('recall', [query, '--json'], configured).then(JSON.parse));
   needs(await runContext(['--format', 'json'], configured).then(JSON.parse));
   needs((await scopePreview(['preview', '--json'], configured).then(JSON.parse)).explicit);
+  writeFileSync(
+    join(dir, '.env'),
+    'NOTION_DATA_SOURCE_ID=' + f.sources[0] + '\nKB_CACHE_PATH=' + f.cache,
+  );
+  for (const scope of [project, '']) {
+    const opts = { ...local, env: { KB_PROJECT_SCOPE: scope } };
+    for (const flags of [[], ['--decisions']]) {
+      only(await runContext(flags, opts), scope ? ['Cobolt'] : ['Ivory', 'Auburn']);
+      only(
+        await runCommand('recall', [query, ...flags], opts),
+        scope ? ['Cobolt'] : ['Ivory', 'Auburn'],
+      );
+    }
+  }
   assert.ok(!existsSync(join(dir, 'wrong.sqlite')));
 });
 
@@ -405,4 +423,107 @@ test('a strict MCP adapter receives only public schema fields after project sele
     decision_context: true,
   });
   assert.deepEqual(reader.bootstrap({}), { scope: project, decision_context: true });
+});
+
+test('retrieval flags cannot drop a token-free local binding on a partially configured client', async (t) => {
+  const { f, options } = await fixture(t);
+  const app = await launch(f);
+  await app.call('kb_sync', { mode: 'full' });
+  await app.stop();
+  const env = { NOTION_DATA_SOURCE_ID: f.sources[0], KB_CACHE_PATH: f.cache };
+  const home = join(options.homeDir, '.notion-agent-memory');
+  mkdirSync(home, { recursive: true });
+  const dir = join(options.cwd, 'sub');
+  mkdirSync(dir);
+  const profile =
+    'KB_PROJECT_SCOPE=alpha\nNOTION_DATA_SOURCE_ID=' + f.sources[0] + '\nKB_CACHE_PATH=' + f.cache;
+  for (const path of [join(home, '.env'), join(dir, '.env')]) {
+    writeFileSync(path, profile);
+    const opts = { ...options, env, cwd: dir };
+    for (const flags of [[], ['--decisions'], ['--personal'], ['--all-scopes']]) {
+      const compare = flags[0] === '--all-scopes';
+      const incompatible = compare || flags[0] === '--personal';
+      const preview = await scopePreview(['preview', ...flags, '--json'], opts).then(JSON.parse);
+      assert.equal(preview.configured_policy, explicit);
+      const recall = await runCommand('recall', [query, ...flags, '--json'], opts).then(JSON.parse);
+      const results = [recall];
+      if (!compare)
+        results.push(await runContext(['--format', 'json', ...flags], opts).then(JSON.parse));
+      if (incompatible) {
+        needs(preview.explicit, 'binding_conflict');
+        for (const result of results) needs(result, 'binding_conflict');
+      } else {
+        assert.deepEqual(preview.explicit.recall, [project]);
+        for (const result of results) only(result, ['Cobolt']);
+      }
+    }
+  }
+});
+
+test('every existing exact project name in a grouped comparison has a usable expansion', async (t) => {
+  const { f } = await fixture(t);
+  const names = ['x'.repeat(257), 'p\nq', '  '];
+  for (const name of names) {
+    const p = f.page('Deployment record', f.sources[0], name);
+    f.append(p, { type: 'paragraph', paragraph: { rich_text: rich('Deployment record.') } });
+  }
+  const app = await launch(f);
+  await app.call('kb_sync', { mode: 'full' });
+  const comparison = await app.call('memory_recall', {
+    ...request,
+    all_scopes: true,
+    pin_sources: 'grouped',
+    max_tokens: 32768,
+  });
+  for (const name of names) {
+    const hit = comparison.hits.find((h) => h.expand.scope === name);
+    assert.ok(hit, JSON.stringify(name));
+    const read = await app.call('memory_expand', hit.expand);
+    assert.equal(read.scope_required, undefined);
+    assert.equal(read.decisions[0].scope, name);
+  }
+  await app.stop();
+});
+
+test('preview separates bootstrap tiers from query-only semantic memory', async (t) => {
+  const { f, options } = await fixture(t);
+  const p = f.page('Deployment memo', f.sources[0], 'notes');
+  f.append(p, { type: 'paragraph', paragraph: { rich_text: rich('Deployment memo.') } });
+  const app = await launch(f);
+  await app.call('kb_sync', { mode: 'full' });
+  assert.equal((await app.call('memory_bootstrap', { scope: 'notes' })).context, '');
+  assert.equal((await app.call('memory_recall', { ...request, scope: 'notes' })).hits.length, 1);
+  await app.stop();
+  const report = await scopePreview(['preview', '--scope', 'notes', '--json'], options).then(
+    JSON.parse,
+  );
+  for (const row of [report.legacy, report.explicit]) {
+    assert.deepEqual(row.recall, ['notes']);
+    assert.deepEqual(row.bootstrap, []);
+    assert.ok(!row.context.includes('notes'));
+    assert.ok(row.context_with_query.includes('notes'));
+  }
+});
+
+test('consolidation previews select one scope without changing commit or retry input', () => {
+  const seen = [];
+  const adapter = {
+    consolidateMemories(input) {
+      seen.push(input);
+      return input;
+    },
+  };
+  const unbound = projectMemory(adapter, { mode: explicit });
+  const bound = projectMemory(adapter, { mode: explicit, binding: project });
+  needs(unbound.consolidateMemories({}));
+  needs(bound.consolidateMemories({ scope: alternate, dry_run: true }), 'binding_conflict');
+  assert.equal(seen.length, 0);
+  assert.deepEqual(bound.consolidateMemories({}), { scope: project });
+  assert.deepEqual(unbound.consolidateMemories({ scope: '', dry_run: true }), {
+    scope: '',
+    dry_run: true,
+  });
+  const receipt = { dry_run: false, operation_id: '280febbe-de11-40fd-9325-a114fe07d34b' };
+  assert.equal(bound.consolidateMemories(receipt), receipt);
+  assert.equal(unbound.consolidateMemories(receipt), receipt);
 });

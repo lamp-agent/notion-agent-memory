@@ -3,7 +3,6 @@ import { mkdir } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { parseEnv } from 'node:util';
-import { defaultProjectPolicy } from '../project-policy.js';
 
 export interface CliEnvOptions {
   env?: NodeJS.ProcessEnv;
@@ -32,16 +31,14 @@ export function discoverEnvFile(options: CliEnvOptions = {}) {
   if (existsSync(local)) {
     const settings = readEnvFile(local);
     if (
-      (options.fallback === 'cache' ||
-        (options.fallback === 'retrieval' &&
-          (settings.KB_PROJECT_POLICY !== undefined ||
-            settings.KB_PROJECT_SCOPE !== undefined ||
-            (!!settings.NOTION_DATA_SOURCE_ID?.trim() &&
-              ((options.env ?? process.env).KB_PROJECT_POLICY ?? defaultProjectPolicy) ===
-                'explicit')))) &&
+      options.fallback === 'cache' &&
       (settings.NOTION_DATA_SOURCE_ID?.trim() || settings.KB_CACHE_PATH?.trim())
     )
       return local;
+    // Retrieval also works offline. A project with a source can choose a
+    // cache or bind reads even without credentials. Empty placeholders in a
+    // checkout must not shadow a working home profile.
+    if (options.fallback === 'retrieval' && settings.NOTION_DATA_SOURCE_ID?.trim()) return local;
     if (
       settings.NOTION_TOKEN?.trim() &&
       (options.fallback === 'missing-token' || settings.NOTION_DATA_SOURCE_ID?.trim())
@@ -52,27 +49,19 @@ export function discoverEnvFile(options: CliEnvOptions = {}) {
   return existsSync(user) ? user : undefined;
 }
 
-// Scope preview and the commands it predicts must select the same file.
-// Server setup still requires a usable token when discovering a profile.
-export function retrievalFallback(flags: {
-  decisions?: boolean | undefined;
-  personal?: boolean | undefined;
-  'all-scopes'?: boolean | undefined;
-}) {
-  return flags.decisions || flags.personal || flags['all-scopes'] ? 'cache' : 'retrieval';
-}
-
 export function loadCliEnv(options: CliEnvOptions = {}) {
   const cwd = options.cwd ?? process.cwd();
   const ambient = options.env ?? process.env;
-  const needsFile =
+  // Project selection flags must never affect profile discovery. A source
+  // plus an explicit policy or binding is a complete offline profile.
+  const offline =
     options.fallback === 'cache' ||
     (options.fallback === 'retrieval' &&
-      (ambient.KB_PROJECT_SCOPE !== undefined ||
-        (ambient.KB_PROJECT_POLICY ?? defaultProjectPolicy) === 'explicit'))
-      ? !ambient.NOTION_DATA_SOURCE_ID?.trim()
-      : !ambient.NOTION_TOKEN?.trim() ||
-        (options.fallback !== 'missing-token' && !ambient.NOTION_DATA_SOURCE_ID?.trim());
+      (ambient.KB_PROJECT_SCOPE !== undefined || ambient.KB_PROJECT_POLICY !== undefined));
+  const needsFile = offline
+    ? !ambient.NOTION_DATA_SOURCE_ID?.trim()
+    : !ambient.NOTION_TOKEN?.trim() ||
+      (options.fallback !== 'missing-token' && !ambient.NOTION_DATA_SOURCE_ID?.trim());
   const envFile =
     options.envFile !== undefined
       ? resolve(cwd, options.envFile)
@@ -82,7 +71,14 @@ export function loadCliEnv(options: CliEnvOptions = {}) {
   const env = { ...ambient };
   if (envFile !== undefined) {
     if (!existsSync(envFile)) throw new Error('Environment file does not exist: ' + envFile);
-    for (const [key, value] of Object.entries(readEnvFile(envFile)))
+    const settings = readEnvFile(envFile);
+    const id = (value: string | undefined) => value?.trim().replaceAll('-', '').toLowerCase();
+    const sameSource =
+      !id(ambient.NOTION_DATA_SOURCE_ID) ||
+      id(ambient.NOTION_DATA_SOURCE_ID) === id(settings.NOTION_DATA_SOURCE_ID);
+    const useProfile =
+      options.envFile !== undefined || options.fallback !== 'retrieval' || sameSource;
+    for (const [key, value] of Object.entries(useProfile ? settings : {}))
       if (
         options.envFile !== undefined ||
         (key === 'KB_PROJECT_SCOPE' ? env[key] === undefined : !env[key]?.trim())
