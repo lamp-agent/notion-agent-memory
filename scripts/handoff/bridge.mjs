@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
+import { isolatedEnv } from './isolation.mjs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 
@@ -22,9 +23,7 @@ const child = spawn(
   {
     cwd: dir,
     env: {
-      HOME: dir,
-      USERPROFILE: dir,
-      LANG: 'C.UTF-8',
+      ...isolatedEnv(dir),
       NOTION_DATA_SOURCE_ID: config.source,
       NOTION_TOKEN: 'fixture-notion',
       KB_CACHE_PATH: join(dir, 'index.sqlite'),
@@ -32,7 +31,6 @@ const child = spawn(
       KB_TRANSPORT: 'stdio',
       ...(config.policy ? { KB_PROJECT_POLICY: config.policy } : {}),
       ...(typeof config.binding === 'string' ? { KB_PROJECT_SCOPE: config.binding } : {}),
-      ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
     },
     stdio: ['pipe', 'pipe', 'inherit'],
   },

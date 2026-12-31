@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { createWriteStream, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { finished } from 'node:stream/promises';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const bridge = fileURLToPath(new URL('./bridge.mjs', import.meta.url));
@@ -120,7 +120,25 @@ function command(client, model, dir, build, tools) {
   ];
 }
 
-async function execute(dir, program, args, prompt, timeout) {
+// On Windows, launch a native binary or the actual JavaScript entry
+// behind an npm shim. No user-supplied command line is evaluated by a shell.
+function launcher(program, args) {
+  if (process.platform !== 'win32') return [program, args];
+  const packages = {
+    codex: ['@openai', 'codex', 'bin', 'codex.js'],
+    claude: ['@anthropic-ai', 'claude-code', 'cli.js'],
+  };
+  if (!Object.hasOwn(packages, program)) return [program, args];
+  for (const path of (process.env.PATH ?? '').split(delimiter).filter(Boolean)) {
+    const exe = join(path, program + '.exe');
+    if (existsSync(exe)) return [exe, args];
+    const cli = join(path, 'node_modules', ...packages[program]);
+    if (existsSync(join(path, program + '.cmd')) && existsSync(cli))
+      return [process.execPath, [cli, ...args]];
+  }
+  return [program, args];
+}
+export async function execute(dir, program, args, prompt, timeout) {
   const cwd = join(dir, 'work');
   mkdirSync(cwd, { mode: 0o700 });
   const privateStream = (name) => createWriteStream(join(dir, name), { flags: 'wx', mode: 0o600 });
@@ -133,7 +151,8 @@ async function execute(dir, program, args, prompt, timeout) {
   let timer,
     kill,
     timedOut = false;
-  const child = spawn(program, args, {
+  const [command, params] = launcher(program, args);
+  const child = spawn(command, params, {
     env,
     cwd,
     windowsHide: true,
@@ -155,7 +174,7 @@ async function execute(dir, program, args, prompt, timeout) {
   child.stdin.on('error', () => {});
   child.stdin.end(prompt);
   function stop(signal) {
-    if (child.pid && child.exitCode === null)
+    if (child.pid && (posix || child.exitCode === null))
       try {
         if (posix) process.kill(-child.pid, signal);
         else child.kill(signal);
@@ -163,19 +182,44 @@ async function execute(dir, program, args, prompt, timeout) {
         if (e.code !== 'ESRCH') throw e;
       }
   }
-  timer = setTimeout(() => {
-    timedOut = true;
-    stop('SIGTERM');
-    kill = setTimeout(() => stop('SIGKILL'), 3000);
-  }, timeout);
+  // A CLI can exit before a helper closes inherited pipes. Bound the
+  // entire operation, even when no close event is forthcoming.
+  const cutoff = new Promise((resolve) => {
+    timer = setTimeout(() => {
+      timedOut = true;
+      stop('SIGTERM');
+      kill = setTimeout(() => {
+        stop('SIGKILL');
+        child.stdout.destroy();
+        child.stderr.destroy();
+        child.stdin.destroy();
+        output.end();
+        errors.end();
+        child.unref();
+        resolve('timeout');
+      }, 3000);
+    }, timeout);
+  });
   try {
-    const result = await closed;
+    const result = await Promise.race([closed, cutoff]);
     await Promise.all([finished(output), finished(errors)]);
-    return result;
+    return timedOut ? 'timeout' : result;
   } finally {
     clearTimeout(timer);
     clearTimeout(kill);
   }
+}
+
+export function unavailable(message) {
+  if (
+    /insufficient (?:account )?(?:balance|credits?)|credit balance is too low|\b402\b/iu.test(
+      message,
+    )
+  )
+    return 'provider_balance';
+  if (/rate.limit|\b429\b|too many requests|usage limit/iu.test(message)) return 'rate_limit';
+  if (/unauthorized|not logged in|authentication required|\b401\b/iu.test(message))
+    return 'authentication';
 }
 
 // Never forward raw provider replies, account identifiers or diagnostic text.
@@ -219,8 +263,6 @@ export async function runClient({
       const msg = JSON.parse(events);
       result.usage = usageCounters(msg.usage);
       result.is_error = !!msg.is_error;
-      if (result.is_error && /insufficient balance|\b402\b/iu.test(String(msg.result)))
-        result.unavailable = 'provider_balance';
       if (!result.is_error) text = msg.result;
     } else {
       for (const line of events.split('\n').filter(Boolean)) {
@@ -251,6 +293,10 @@ export async function runClient({
     }
   } catch {
     result.delivered = false;
+  }
+  if (rc !== 'timeout' && rc !== 'launch_error' && (result.is_error || rc !== 0)) {
+    const reason = unavailable(events + '\n' + readFileSync(join(dir, 'stderr.txt'), 'utf8'));
+    if (reason) result.unavailable = reason;
   }
   write(dir, 'execution.json', result);
   return result;

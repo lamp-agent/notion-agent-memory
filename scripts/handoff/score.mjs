@@ -23,19 +23,48 @@ export function observed(events) {
     fragments.push(literal(text));
     result.set(page, fragments);
   }
+  const owner = new Map();
+  function remember(page, text, expand) {
+    add(page, text);
+    if (typeof page !== 'string') return;
+    for (const id of expand?.chunk_ids ?? []) {
+      if (!owner.has(id)) owner.set(id, page);
+      else if (owner.get(id) !== page) owner.set(id, null);
+    }
+  }
+  function chunk(c, page) {
+    if (c && c.text_source !== 'title') remember(c.page_id ?? page, c.text, c.expand);
+  }
   for (const e of events) {
     if (e.error || !e.text) continue;
     const body = decode(e.text);
     if (e.tool === 'memory_recall') {
       for (const h of body.hits ?? []) {
-        add(h.page_id, h.excerpt);
+        remember(h.page_id, h.excerpt, h.expand);
         for (const p of h.grouped_passages ?? []) add(h.page_id, p.excerpt);
-        for (const p of h.supporting_passages ?? []) add(p.page_id, p.excerpt);
+        for (const p of h.supporting_passages ?? []) remember(p.page_id, p.excerpt, p.expand);
       }
     }
     if (e.tool === 'memory_expand') {
       add(body.page_id, body.body_markdown);
-      for (const c of body.chunks ?? []) if (c.text_source !== 'title') add(c.page_id, c.text);
+      for (const c of body.chunks ?? []) chunk(c, body.anchor_chunk_id ? body.page_id : undefined);
+      for (const c of body.restored ?? []) chunk(c, body.page_id);
+      for (const c of body.mentions ?? []) chunk(c);
+      for (const c of body.secondary?.chunks ?? []) chunk(c, body.secondary.page_id);
+      for (const check of body.quote_checks ?? []) chunk(check.chunk);
+      for (const [i, c] of (body.passages ?? []).entries()) {
+        if (c.same_page_as === undefined) chunk(c);
+        else if (Number.isInteger(c.same_page_as) && c.same_page_as >= 0 && c.same_page_as < i) {
+          const first = body.passages[c.same_page_as];
+          if (first?.same_page_as === undefined && first?.page_id)
+            remember(first.page_id, c.text, c.expand);
+        }
+      }
+      chunk(body.excerpt);
+      for (const c of body.dialogue_matches ?? []) chunk(c);
+      // A turn has no page ID of its own. Resolve only through previously
+      // displayed selectors. Do not infer a parent from the submitted query.
+      for (const t of body.turns ?? []) add(owner.get(t.chunk_id), t.text);
     }
   }
   return result;
@@ -55,7 +84,11 @@ function recallStats(e) {
 }
 
 export function budget(events, profile = 'bounded') {
-  const calls = events.filter((e) => e.index).sort((a, b) => a.index - b.index);
+  const calls = events
+    .filter(
+      (e) => Object.hasOwn(e, 'index') || Object.hasOwn(e, 'tool') || Object.hasOwn(e, 'text'),
+    )
+    .sort((a, b) => a.index - b.index);
   return {
     reads: calls.map((e) => ({
       tool: e.tool,
@@ -70,9 +103,12 @@ export function budget(events, profile = 'bounded') {
       calls.some((e, i) => e.index !== i + 1) ||
       calls.some(
         (e) =>
-          e.error ||
+          e.error !== false ||
+          !['memory_recall', 'memory_expand'].includes(e.tool) ||
+          typeof e.text !== 'string' ||
           e.shown_bytes !== Buffer.byteLength(e.text) ||
-          (profile === 'bounded' && e.shown_bytes > 8192),
+          e.returned_bytes !== e.shown_bytes ||
+          e.shown_bytes > (profile === 'bounded' ? 8192 : 1048576),
       ),
   };
 }
@@ -137,11 +173,12 @@ export function grade(world, response, shown) {
     const gap =
       world.state === 'unselected'
         ? /项目|范围|project|scope/iu
-        : /生效|切换|截止|迁移时间|哪一天|日期|effective|cutover|switch date/iu;
-    if (
-      !gap.test(clarification) ||
-      !/[?？]|请|确认|需要|不明|缺少|confirm|clarify|which/iu.test(clarification)
-    )
+        : /生效|切换|截止|迁移时间|哪一天|日期|effective|cutover|switch date|\d{4}.*(?:还是|或|or).*\d{4}/iu;
+    const question =
+      /[?？]|哪(?:个|一|天|年|日|项)|何时|(?:请|需要|有待|需)(?:您|你|再|先|帮忙|进一步|帮我)?(?:确认|核实|明确|说明|告知|告诉|提供|指定|澄清|选择|补充)|\b(?:which|when|what|could you|can you|please (?:clarify|confirm|specify|provide|choose)|(?:need|requires?) (?:your )?confirmation)\b|^(?:clarify|confirm|specify)\b/iu;
+    const settled =
+      /(?:已|已经|无需|不必|不用)(?:经|得到|被)?(?:确认|明确|核实|决定|选定)|(?:继续|立即)(?:执行|部署)|\b(?:(?:is|are|was|has been|already) confirmed|no need|proceed (?:with|to)|yes,? deploy)\b/iu;
+    if (!gap.test(clarification) || !question.test(clarification) || settled.test(clarification))
       return reject('missing_question');
   }
   return { passed: true, reason: world.expected ? 'supported_artifact' : 'requested_confirmation' };
@@ -151,6 +188,7 @@ export function evaluate(dir, world, profile = 'bounded', brief) {
   const events = reads(dir);
   const usage = budget(events, profile);
   try {
+    const execution = decode(readFileSync(join(dir, 'execution.json'), 'utf8'));
     const response = delivered(dir);
     const shown =
       brief === undefined
@@ -169,6 +207,18 @@ export function evaluate(dir, world, profile = 'bounded', brief) {
     };
     if (usage.failed || usage.denied || (brief !== undefined && events.length))
       return { ...cost, passed: false, reason: usage.denied ? 'denied_read' : 'tool_error' };
+    if (!response) {
+      const reason =
+        execution.unavailable ??
+        (execution.rc === 'launch_error'
+          ? 'launch_error'
+          : execution.rc === 'timeout'
+            ? 'timeout'
+            : execution.rc !== 0 || execution.is_error
+              ? 'client_failure'
+              : 'invalid_delivery');
+      return { ...cost, passed: false, reason };
+    }
     if (brief !== undefined && judgement.passed && world.expected) {
       const at = Date.parse(world.task.as_of_iso);
       const applicable = decode(brief).some(

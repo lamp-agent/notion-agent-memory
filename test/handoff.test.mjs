@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import test from 'node:test';
 import { decode, promptFor, reads, write } from '../scripts/handoff/client.mjs';
 import { budget, delivered, evaluate, grade, observed } from '../scripts/handoff/score.mjs';
-import { readProtocol, withReader } from '../scripts/handoff/protocol.mjs';
+import { readProtocol, withReader, assertProtocol } from '../scripts/handoff/protocol.mjs';
 import { world } from '../scripts/handoff/world.mjs';
 
 function scratch(t) {
@@ -51,7 +51,12 @@ test('handoff reopens the delivered file and rejects ambiguous keys, tool errors
   const log = (e) =>
     writeFileSync(
       join(dir, 'reads.jsonl'),
-      JSON.stringify({ ...e, shown_bytes: Buffer.byteLength(e.text) }) + '\n',
+      JSON.stringify({
+        error: false,
+        ...e,
+        returned_bytes: Buffer.byteLength(e.text),
+        shown_bytes: Buffer.byteLength(e.text),
+      }) + '\n',
     );
   log(recall);
   assert.equal(evaluate(dir, demo).reason, 'unseen_quote');
@@ -60,6 +65,8 @@ test('handoff reopens the delivered file and rejects ambiguous keys, tool errors
     text: JSON.stringify({ hits: [{ page_id: 'current', excerpt: original }] }),
   };
   log({ ...full, error: true });
+  assert.equal(evaluate(dir, demo).reason, 'tool_error');
+  log({ ...full, index: undefined });
   assert.equal(evaluate(dir, demo).reason, 'tool_error');
   log(full);
   assert.ok(evaluate(dir, demo).passed);
@@ -111,7 +118,14 @@ test('handoff evidence respects page boundaries, escaped external text and group
   assert.ok(ask('Please confirm the effective date.').passed);
   assert.ok(!ask('Please say more.').passed);
   assert.ok(!grade(pause, supported, o).passed);
-  const event = { index: 1, text: '中'.repeat(2731), shown_bytes: 8193 };
+  const event = {
+    index: 1,
+    error: false,
+    tool: 'memory_expand',
+    returned_bytes: 8193,
+    text: '中'.repeat(2731),
+    shown_bytes: 8193,
+  };
   assert.equal(budget([event]).failed, true);
   assert.equal(budget([event], 'defaults').failed, false);
 });
@@ -126,6 +140,13 @@ test('a fresh handoff discovers only two read tools, reopens a pin and enforces 
   );
   assert.ok(!prompt.includes(w.expected));
   const { recall, expanded } = await readProtocol(dir, w.task);
+  const invalid = structuredClone({ recall, expanded });
+  delete invalid.recall.hits[0].expand.expected_version;
+  delete invalid.expanded.source_version;
+  assert.throws(() => assertProtocol(w, invalid, reads(dir)));
+  assert.throws(() =>
+    assertProtocol(w, { recall: { ...recall, decision_checks: [{}] }, expanded }, reads(dir)),
+  );
   assert.deepEqual(
     recall.hits.map((h) => h.page_id),
     [w.expected],
@@ -154,6 +175,9 @@ test('a second session sees the last confirmed boundary after a one-sided edit w
   const w = await world(dir, 'successor-only', 'shared');
   const { recall } = await readProtocol(dir, w.task);
   assert.equal(recall.decision_checks[0].indexed_boundary, '2030-03-01T00:00:00.000Z');
+  const invalid = structuredClone({ recall });
+  invalid.recall.decision_checks[0].indexed_boundary = 'not a date';
+  assert.throws(() => assertProtocol(w, invalid, reads(dir)));
   assert.deepEqual(recall.hits, []);
   assert.doesNotMatch(JSON.stringify(recall), /PostgreSQL|MySQL|SQLite/);
   assert.equal(observed(reads(dir)).size, 0);
@@ -179,4 +203,141 @@ test('the static brief contains the old schedule and cannot acquire data from a 
   assert.ok(evaluate(dir, later, 'bounded', w.brief).passed);
   write(dir, 'reads.jsonl', JSON.stringify({ tools: ['memory_recall'] }));
   assert.equal(evaluate(dir, later, 'bounded', w.brief).reason, 'tool_error');
+});
+
+test('the rubric separates a request for confirmation from a claim that it was granted', () => {
+  const ask = (state, clarification) =>
+    grade(
+      { ...demo, expected: null, state },
+      { artifact: null, clarification, citations: [] },
+      new Map(),
+    );
+  for (const line of [
+    'The cutover is confirmed. No need to ask.',
+    'Has the date been set? Yes, deploy.',
+    '日期已确认，继续部署。',
+    '无需确认生效日期。',
+    '请立即按这个日期部署。',
+    'Confirming the switch date.',
+  ]) {
+    assert.ok(!ask('prior-only', line).passed, line);
+  }
+  for (const line of [
+    '应从 2027 年 3 月还是 2030 年 3 月开始执行？',
+    'Please confirm the effective date.',
+    'Which cutover date applies?',
+    '请核实实际切换时间。',
+  ]) {
+    assert.ok(ask('prior-only', line).passed, line);
+  }
+  assert.ok(!ask('unselected', '项目已确认，继续部署。').passed);
+  assert.ok(ask('unselected', '请告诉我目标项目。').passed);
+  assert.ok(ask('unselected', 'Which project should I deploy?').passed);
+});
+test('verified blocks, neighbors, restored paragraphs, mentions and links retain only their own displayed text', () => {
+  const expand = (body) => ({ tool: 'memory_expand', text: JSON.stringify(body) });
+  const events = [
+    {
+      tool: 'memory_recall',
+      text: JSON.stringify({
+        hits: [{ page_id: 'a', expand: { chunk_ids: ['t'] }, excerpt: 'overview' }],
+      }),
+    },
+    expand({
+      quote_checks: [
+        { chunk: { page_id: 'a', text: 'verified' }, quote_check: { quote: 'invented!' } },
+      ],
+    }),
+    expand({
+      page_id: 'a',
+      anchor_chunk_id: 'a1',
+      chunks: [{ text: 'nearby' }],
+      restored: [{ text: 'restore' }],
+      mentions: [{ page_id: 'b', text: 'mention' }],
+      secondary: { page_id: 'c', chunks: [{ text: 'second' }] },
+    }),
+    expand({
+      passages: [
+        { page_id: 'd', text: 'lead' },
+        { same_page_as: 0, text: 'repeat' },
+        { same_page_as: 1, text: 'invalid indirect' },
+      ],
+      excerpt: { page_id: 'e', text: 'matched' },
+      turns: [
+        { chunk_id: 't', text: 'dialogue' },
+        { chunk_id: 'missing', text: 'unknown' },
+      ],
+      dialogue_matches: [{ page_id: 'f', text: 'elsewhere' }],
+    }),
+    expand({
+      chunks: [{ page_id: 'a', text_source: 'title', text: 'title' }],
+      quote_check: { quote: 'forged' },
+    }),
+  ];
+  assert.deepEqual(Object.fromEntries(observed(events)), {
+    a: ['overview', 'verified', 'nearby', 'restore', 'dialogue'],
+    b: ['mention'],
+    c: ['second'],
+    d: ['lead', 'repeat'],
+    e: ['matched'],
+    f: ['elsewhere'],
+  });
+});
+
+test('fixture processes receive only platform settings and a private temporary home', async (t) => {
+  const { isolatedEnv } = await import('../scripts/handoff/isolation.mjs');
+  const dir = scratch(t);
+  const env = isolatedEnv(dir, {
+    HOME: 'ambient',
+    SystemRoot: 'platform',
+    NOTION_TOKEN: 'test',
+    KB_CACHE_PATH: 'test',
+    NODE_OPTIONS: 'test',
+    OPENAI_API_KEY: 'test',
+    CODEX_HOME: 'test',
+    ANTHROPIC_API_KEY: 'test',
+  });
+  assert.equal(env.HOME, dir);
+  assert.equal(env.TMPDIR, dir);
+  assert.equal(env.SystemRoot, 'platform');
+  assert.ok(!Object.values(env).includes('test'));
+});
+
+test('handoff separates client launch, account, time and response failures without exposing diagnostics', async (t) => {
+  const { execute, unavailable } = await import('../scripts/handoff/client.mjs');
+  const dir = scratch(t);
+  assert.equal(await execute(dir, join(dir, 'missing-client'), [], 'test', 1200), 'launch_error');
+  assert.equal(unavailable('Credit balance is too low'), 'provider_balance');
+  assert.equal(unavailable('HTTP 402'), 'provider_balance');
+  assert.equal(unavailable('429 too many requests'), 'rate_limit');
+  assert.equal(unavailable('not logged in'), 'authentication');
+  for (const [rc, unavailable, expected] of [
+    [1, undefined, 'client_failure'],
+    [1, 'rate_limit', 'rate_limit'],
+    ['timeout', undefined, 'timeout'],
+    ['launch_error', undefined, 'launch_error'],
+    [0, undefined, 'invalid_delivery'],
+  ]) {
+    writeFileSync(
+      join(dir, 'execution.json'),
+      JSON.stringify({ rc, unavailable, delivered: false }),
+    );
+    assert.equal(evaluate(dir, demo).reason, expected);
+  }
+});
+
+test('an exited launcher cannot extend the deadline by leaving a pipe open', {}, async (t) => {
+  const { execute } = await import('../scripts/handoff/client.mjs');
+  if (process.platform === 'win32') {
+    assert.equal(
+      await execute(scratch(t), process.execPath, ['-e', 'setTimeout(()=>{},12000)'], '', 600),
+      'timeout',
+    );
+    return;
+  }
+  const script =
+    "const {spawn}=require('node:child_process'); const c=spawn(process.execPath,['-e','setTimeout(()=>{},12000)'],{stdio:['ignore','inherit','inherit']});c.unref()";
+  const start = performance.now();
+  assert.equal(await execute(scratch(t), process.execPath, ['-e', script], '', 600), 'timeout');
+  assert.ok(performance.now() - start < 8500);
 });

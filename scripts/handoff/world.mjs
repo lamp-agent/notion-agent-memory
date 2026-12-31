@@ -4,6 +4,34 @@ import { join } from 'node:path';
 import { provision, replace } from '../../test/decision-fixture.mjs';
 import { pathToFileURL } from 'node:url';
 import { write } from './client.mjs';
+import { Worker, workerData, parentPort } from 'node:worker_threads';
+import { isolatedEnv } from './isolation.mjs';
+
+export async function world(dir, state, mode, options = {}) {
+  const handle = new Worker(new URL(import.meta.url), {
+    env: isolatedEnv(dir),
+    execArgv: [],
+    workerData: {
+      entry: 'stage-handoff-world',
+      args: [
+        dir,
+        state,
+        mode,
+        { profile: options.profile, baseline: options.baseline, policy: options.policy },
+      ],
+    },
+  });
+  return new Promise((resolve, reject) => {
+    let data;
+    handle.once('message', (receipt) => {
+      data = receipt;
+    });
+    handle.once('error', reject);
+    handle.once('exit', (code) =>
+      code === 0 && data ? resolve(data) : reject(new Error('Fixture did not finish.')),
+    );
+  });
+}
 
 const original = '2030-03-01T00:00:00.000Z';
 const moved = '2027-03-01T00:00:00.000Z';
@@ -20,7 +48,7 @@ export const modes = ['shared', 'independent'];
 // Session A uses guarded MCP mutations against a disposable loopback API.
 // The editor changes selected page properties directly in that API. Reader B
 // either reopens A's closed cache or indexes the edited pages from scratch.
-export async function world(dir, state, mode, { profile = 'bounded', policy, baseline } = {}) {
+async function stage(dir, state, mode, { profile = 'bounded', policy, baseline } = {}) {
   assert.ok(states.includes(state) && modes.includes(mode));
   assert.ok(['bounded', 'defaults'].includes(profile));
   const cleanup = [];
@@ -111,3 +139,6 @@ export async function world(dir, state, mode, { profile = 'bounded', policy, bas
     for (const fn of cleanup.reverse()) await fn();
   }
 }
+
+if (workerData?.entry === 'stage-handoff-world')
+  parentPort.postMessage(await stage(...workerData.args));
