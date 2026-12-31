@@ -141,6 +141,23 @@ test('a late conversation with an inflected topic replaces a weaker page and ret
   assert.deepEqual(pages(await book.read(control)), baseline);
 });
 
+test('a clipped first turn does not hide dialogue pages from topic selection', async (t) => {
+  const first = [
+    'Alice: Do we have paint for the workshops?' +
+      ' The canvases are ready at the front desk.'.repeat(11),
+    'Ravi: I will check.',
+    'Alice: Let me know.',
+  ].join('\n');
+  const book = notebook(t, { first });
+  const baseline = await book.read({ follow_clues: false });
+  assert.equal(baseline[0].page_id, book.ids[0]);
+  assert.ok(first.indexOf('\n') > 400);
+  await verifyPromotion(book, session, answer);
+
+  // The same opening without subsequent turns is still an ordinary note.
+  await notebook(t, { first: first.split('\n')[0] }).unchanged('single long line');
+});
+
 test('a Chinese question favors the named speaker’s own answer over repeated mentions by a peer', async (t) => {
   const question = '小林的陶艺课程在哪里？';
   const quote = '小林：我的陶艺课程在松林公园东门的木屋里。';

@@ -1,7 +1,7 @@
 import { untrustedEnvelope } from '../security/memory-trust.js';
 import { eligibleParagraph } from '../service/compact-recovery.js';
 import type { MemoryFilter } from '../storage/memory-store.js';
-import { literalIdentifier } from '../storage/segmenter.js';
+import { literalIdentifier, retrievalExcerptLength } from '../storage/segmenter.js';
 import type { SqliteStore } from '../storage/sqlite-store.js';
 import type { MemoryHit } from './memory-ranking.js';
 import { questionTopics } from './mention-rank.js';
@@ -93,7 +93,9 @@ export function selectTranscriptPages(
     h.retrieval.rerank_score === null &&
     !h.retrieval.degraded_stages.length &&
     eligibleParagraph(h);
-  if (!ranked.every(eligible) || !first.excerpt.includes('\n')) return;
+  if (!ranked.every(eligible)) return;
+  // A clipped preview can fit entirely inside one turn. Check the original below.
+  if (first.excerpt.length < retrievalExcerptLength && !first.excerpt.includes('\n')) return;
   const candidates = pool.filter(eligible);
   if (candidates.length <= limit) return;
   const topics = questionTopics(question);
