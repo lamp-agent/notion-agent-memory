@@ -161,7 +161,11 @@ try {
   ])
     assert.ok(existsSync(join(root, file)), file);
   assert.equal(json(join(root, 'server.json')).version, meta.version);
-  assert.match(run(root, 'demo'), /PostgreSQL/);
+  const demo = run(root, 'demo');
+  assert.match(demo, /scope_required/);
+  assert.match(demo, /confirm_before_use/);
+  assert.match(demo, /The catalog uses PostgreSQL\. Effective 2024-01-01\./);
+  assert.equal(demo.match(/Quote verified against the pinned block\./g)?.length, 2);
   const previousBuilds = process.argv.slice(2);
   for (const checkout of previousBuilds.length ? previousBuilds : [undefined]) {
     const scratch = joinTemp();

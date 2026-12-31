@@ -25,6 +25,8 @@ for (const invocation of ['CLI demo', 'npm run demo']) {
       TEMP: temp,
       TMPDIR: temp,
       NO_COLOR: '1',
+      KB_PROJECT_SCOPE: 'private-fixture',
+      KB_CACHE_PATH: join(dir, 'existing.sqlite'),
       NODE_DISABLE_COMPILE_CACHE: '1',
       npm_config_cache: join(dir, 'npm-cache'),
       npm_config_userconfig: join(dir, '.npmrc'),
@@ -37,6 +39,23 @@ for (const invocation of ['CLI demo', 'npm run demo']) {
       invocation === 'CLI demo' ? [process.execPath, ['dist/index.js', 'demo']] : npm;
     const { stdout } = await run(cmd, args, { cwd, env });
     assert.match(stdout, /Harness Context Demo/);
+    assert.match(stdout, /Unbound client\s+·\s+scope_required/);
+    assert.match(stdout, /--scope <name> or --personal/);
+    assert.match(stdout, /Selected --scope catalog/);
+    const waiting = stdout.slice(
+      stdout.indexOf('One page edited'),
+      stdout.indexOf('Both pages agree'),
+    );
+    assert.match(waiting, /confirm_before_use/);
+    assert.match(waiting, /Disputed interval \[2024-01-01, 2025-01-01\)/);
+    assert.doesNotMatch(waiting, /PostgreSQL|MySQL|notion\.so/);
+    assert.match(
+      stdout,
+      /Both pages agree.*reopening the index\r?\n\s+The catalog uses PostgreSQL\. Effective 2024-01-01\./,
+    );
+    assert.doesNotMatch(stdout, /private-fixture|SQLite|reports service/);
+    assert.equal(stdout.match(/Quote verified against the pinned block\./g)?.length, 2);
+    assert.ok(!(await readdir(dir)).includes('existing.sqlite'));
     assert.match(stdout, /read-only session.*[\d.]+ ms.*token budget \d+\/2000/);
     assert.match(stdout, /## User Core Profile[\s\S]*Include a rollback plan/);
     assert.match(stdout, /## Project Core \(catalog\)[\s\S]*keep checkout online/);
