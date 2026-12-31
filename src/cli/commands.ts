@@ -18,6 +18,7 @@ import { KnowledgeService } from '../service/knowledge-service.js';
 import { MemoryLifecycle, type RememberInput } from '../service/memory-lifecycle.js';
 import { SqliteStore } from '../storage/sqlite-store.js';
 import { nodeEngine, supportsNodeVersion } from '../version.js';
+import { auditDecisions, auditText } from './decision-audit.js';
 import { detectHarnesses } from './connect.js';
 import { cliHome, loadCliEnv } from './env.js';
 import { parseNotionId } from './notion-id.js';
@@ -316,7 +317,30 @@ export async function runCommand(
   options: Options = {},
 ): Promise<string> {
   if (command === 'doctor') {
-    const { values } = parseArgs({ args: argv, options: { ...shared, offline: boolFlag } });
+    const { values } = parseArgs({
+      args: argv,
+      options: {
+        ...shared,
+        offline: boolFlag,
+        decisions: boolFlag,
+        scope: stringFlag,
+        'show-pages': boolFlag,
+      },
+    });
+    if (values.decisions || values.scope !== undefined || values['show-pages']) {
+      if (!values.offline || !values.decisions || !values.scope?.trim())
+        throw new Error('Use doctor --offline --decisions --scope <name> [--show-pages].');
+      const s = settings(values['env-file'], options);
+      const { cachePath, dataSourceId } = loadCacheConfig(s.env, s.homeDir);
+      const result = auditDecisions(
+        cachePath,
+        dataSourceId,
+        values.scope.trim(),
+        !!values['show-pages'],
+      );
+      if (!result.ok) options.onUnhealthy?.();
+      return values.json ? JSON.stringify(result) : auditText(result);
+    }
     const result = await diagnose(values['env-file'], !!values.offline, options);
     if (!result.ok) options.onUnhealthy?.();
     return values.json ? JSON.stringify(result) : diagnosisText(result);

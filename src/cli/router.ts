@@ -50,7 +50,7 @@ Clients: claude-code, codex, cursor, windsurf, claude-desktop, antigravity, open
   context: `[--scope <name> | --auto-scope] [--cwd <dir>] [--query <text>]
   [--context-query <text>] [--max-tokens <n>] [--no-global] [--sync-if-stale]
   [--format markdown|json|claude-hook|xml] [--env-file <path>]`,
-  doctor: '[--env-file <path>] [--offline] [--json]',
+  doctor: '[--env-file <path>] [--offline [--decisions --scope <name> [--show-pages]]] [--json]',
   status: '[--env-file <path>] [--json]',
   sync: '[--mode incremental|full|tombstone_sweep] [--page <id>] [--env-file <path>] [--json]',
   remember: `<text> [--title <title>] [--scope <name> | --auto-scope]

@@ -1,5 +1,11 @@
 # Upgrade and rollback
 
+## 2.3
+
+Use the [same upgrade and rollback steps](#from-21-to-22) with `notion-memory-mcp-2.3.0.tgz`. No new database migration is required from 2.2. After syncing, [inspect one project](NOTION.md#review-one-projects-decisions-offline) with writes disabled.
+
+从 2.2 升级不需要新数据库迁移。按下方步骤验证并安装 `notion-memory-mcp-2.3.0.tgz`。同步后运行 `notion-agent-memory doctor --offline --decisions --scope catalog`，将 `catalog` 换成项目名。报告给出的候选日期来自新页的明确生效日。回执只能证明替代关系，需人工核对日期。库为空、没有完成同步或未取得原页时，不能据此判断决定有效。
+
 ## From 2.1 to 2.2
 
 Use the same integration, primary data source, registered sources and cache path as before. Each local cache has its own write receipts. A fresh sync can rebuild a search index but cannot recover that ledger.

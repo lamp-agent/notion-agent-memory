@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.3.0
+
+- Inspect a single project's [replacement dates and relationships](docs/NOTION.md#review-one-projects-decisions-offline) with `doctor --offline --decisions --scope catalog`. The existing summary remains available without the new flags.
+- Distinguish a completed local check from missing or unreadable evidence. Page links require `--show-pages`. A suggested end date requires both a visible dated successor and a matching local receipt.
+
 ## 2.2.0
 
 See the [installation and rollback guide](docs/UPGRADE.md) for moving from 2.1. An installed-package smoke test covers both directions on a synthetic cache.

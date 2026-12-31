@@ -102,7 +102,7 @@ What `init` handles automatically for you:
 - Optionally seeds 3 editable starter Core Profile pages (`Engineering Preferences`, `Workstation & Tooling`, `Communication Style`) so your AI understands you on minute one.
 - Saves a private `0600` config to `~/.notion-agent-memory/.env` with `KB_TOOLSET=memory` and `KB_AUTO_SYNC_STALE_SECONDS=300`, then warms the local SQLite index.
 
-New **Memories** tables keep effective dates and replacement links in Notion. On an existing table, run `notion-agent-memory doctor` to [check the decision history columns](docs/NOTION.md#decision-history-across-indexes) before relying on a separate index.
+New **Memories** tables keep effective dates and replacement links in Notion. On an existing table, run `notion-agent-memory doctor` to [check the decision history columns](docs/NOTION.md#decision-history-across-indexes) before relying on a separate index. After syncing, [review individual decisions](docs/NOTION.md#review-one-projects-decisions-offline) with `notion-agent-memory doctor --offline --decisions --scope catalog`.
 
 To [reschedule a decision](docs/NOTION.md#reschedule-an-existing-decision), set the previous page’s `Valid Until` and the new page’s `Valid From` to the same instant in Notion. An index that has seen only one edit keeps the last confirmed switch time.
 

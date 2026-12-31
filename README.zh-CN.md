@@ -102,7 +102,7 @@ notion-agent-memory init --root "https://www.notion.so/你的记忆根页面链�
 - 可选自动生成 3 篇开箱即用的个人核心画像模板（工程偏好、本地环境工具链、沟通协作习惯），你只需在 Notion 里改几行字，AI 第一分钟就能懂你。
 - 以私有权限将配置写入 `~/.notion-agent-memory/.env`（默认开启精简工具集 `KB_TOOLSET=memory` 与 5 分钟智能懒同步），并自动完成首次建索引。
 
-新建的 **Memories** 表会在 Notion 中保存有效期和替代关系。已有表可用 `notion-agent-memory doctor` [检查决策历史所需的字段](docs/NOTION.md#decision-history-across-indexes)。检查不会修改表格或补写旧记录。
+新建的 **Memories** 表会在 Notion 中保存有效期和替代关系。已有表可用 `notion-agent-memory doctor` [检查决策历史所需的字段](docs/NOTION.md#decision-history-across-indexes)。检查不会修改表格或补写旧记录。同步后可运行 `notion-agent-memory doctor --offline --decisions --scope catalog` [逐条检查指定项目](docs/NOTION.md#review-one-projects-decisions-offline)。默认隐藏页面标识，在私有终端加 `--show-pages` 可查看原页链接。
 
 要[调整切换时间](docs/NOTION.md#reschedule-an-existing-decision)，请在 Notion 里把旧页的 `Valid Until` 和新页的 `Valid From` 改成同一时刻。只同步到一页时，已有的索引会保留上次确认的切换时间。
 

@@ -48,6 +48,24 @@ Run `notion-agent-memory doctor --offline --json` to inspect the most recent loc
 2. Check earlier decisions against their sources. Adding columns does not populate older pages. Without the dates, a fresh index may use page timestamps and expose a scheduled decision early. Without the relation, a search for an old term may miss the replacement. Preserve the original index and its write receipts.
 3. For a change that needs history, use `memory_supersede` with an explicit `valid_from`. The previous page stops applying at that instant. The replacement starts then. Editing the same paragraph in place cannot preserve both versions. Keep the replacement link intact. Changing its target can leave indexes with different histories.
 
+#### Review one project's decisions offline
+
+After a content sync, run the following commands against the selected cache and primary source. Replace `catalog` with the exact project name.
+
+```sh
+notion-agent-memory doctor --offline --decisions --scope catalog
+notion-agent-memory doctor --offline --decisions --scope catalog --json
+notion-agent-memory doctor --offline --decisions --scope catalog --show-pages
+```
+
+The first two commands list only issues, with the last successful content scan time, position in the project, affected fields and next steps. The scan time does not certify freshness. The local cache can contain subsequent page-only updates. Titles, body text, identifiers and receipt data stay private. `--show-pages` adds direct links to the locally visible prior page and its accessible same-project successor. Use it only in a private terminal. Offline lookup cannot detect newly revoked access in Notion.
+
+- `checked` counts active superseded pages. `review` identifies conflicting or incomplete records. If both boundaries are known, `affected` starts at the earlier instant and excludes the later one. Check both pages before relying on a disputed date.
+- A `candidate` is the successor's explicit start when the only missing field is the prior end and the stored relationship agrees with a completed local replacement receipt. The receipt confirms which pages were involved. Verify the date on the page before editing. A fresh index without receipts cannot suggest an end.
+- A missing cache, unverified source, missing sync timestamp, empty project or unreadable snapshot needs attention. The CLI exits with a nonzero status when review is needed or the check cannot run. A successful report applies only to the observed local replacements.
+
+This check needs no token. It does not sync, migrate the cache, modify receipts or update access counters. A live write-ahead log can contain the latest edits. In that case inspection uses a temporary private copy of the cache and log, removed on return. Use private temporary storage with enough space or stop the clients first. If the cache changes during inspection, retry after writers have stopped. Do not delete journal files.
+
 #### Reschedule an existing decision
 
 To move the switch to 2027, set the previous page’s `Valid Until` and the replacement’s `Valid From` to the same instant in Notion. Keep the previous page’s original `Valid From`, its `superseded` status and its single `Superseded By` link. A date without a time means midnight UTC.

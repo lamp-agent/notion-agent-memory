@@ -172,6 +172,14 @@ function cacheVersion(db: DatabaseSync): number {
   return version;
 }
 
+export function currentSchema(db: DatabaseSync): boolean {
+  try {
+    return cacheVersion(db) === migrations.length;
+  } catch {
+    return false;
+  }
+}
+
 export function initialize(db: DatabaseSync): void {
   db.exec('PRAGMA busy_timeout=5000');
   // Changing journal_mode affects the database file. Verify ownership first.
