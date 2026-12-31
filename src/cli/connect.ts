@@ -15,7 +15,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { hasCodexServer, mergeCodexServer } from './connect-toml.js';
 import { hasOpenClawServer, mergeOpenClawServer } from './connect-openclaw.js';
-import { cliHome, defaultEnvFile, discoverEnvFile, readEnvFile } from './env.js';
+import { cliHome, defaultEnvFile, discoverEnvFile, readEnvFile, sameSource } from './env.js';
 import { publishEnvFile } from './private-env-file.js';
 
 const clients = [
@@ -43,6 +43,7 @@ const autoContextArguments =
   ' context --auto-scope --sync-if-stale --format claude-hook --env-file ';
 type Json = Record<string, unknown>;
 export interface ConnectOptions {
+  env?: NodeJS.ProcessEnv;
   homeDir?: string;
   cwd?: string;
   execPath?: string;
@@ -298,10 +299,27 @@ export async function runConnect(argv: string[], options: ConnectOptions = {}) {
   const envFile =
     values['env-file'] !== undefined
       ? resolve(cwd, values['env-file'])
-      : (discoverEnvFile(options) ?? defaultEnvFile(options));
+      : (discoverEnvFile({ ...options, fallback: 'server' }) ?? defaultEnvFile(options));
   const hasEnvFile = statSync(envFile, { throwIfNoEntry: false })?.isFile();
   if (values['env-file'] !== undefined && !hasEnvFile)
     throw new Error('Environment file does not exist at ' + envFile);
+  const profile = hasEnvFile ? readEnvFile(envFile) : undefined;
+  // Automatic discovery turns into an explicit path in both the hook and
+  // server command. Do not pin settings that would override a selected
+  // source, binding or mode when that command is started later.
+  if (profile && values['env-file'] === undefined) {
+    const ambient = options.env ?? process.env;
+    const conflicts = (key: string) =>
+      ambient[key] !== undefined && profile[key] !== undefined && profile[key] !== ambient[key];
+    if (
+      !sameSource(ambient, profile) ||
+      conflicts('KB_PROJECT_SCOPE') ||
+      conflicts('KB_PROJECT_POLICY')
+    )
+      throw new Error(
+        'The discovered profile conflicts with the selected source or project. Choose an explicit --env-file.',
+      );
+  }
   const node = resolve(cwd, options.execPath ?? process.execPath);
   const entry = resolve(
     cwd,
@@ -312,8 +330,7 @@ export async function runConnect(argv: string[], options: ConnectOptions = {}) {
     args: ['--', entry, 'serve', '--transport', 'stdio', '--env-file', envFile],
   };
   if (values.toolset !== undefined) server.args.push('--toolset', values.toolset);
-  else if (!hasEnvFile || !readEnvFile(envFile).KB_TOOLSET?.trim())
-    server.args.push('--toolset', 'memory');
+  else if (!profile?.KB_TOOLSET?.trim()) server.args.push('--toolset', 'memory');
   const edits = new Map<string, Edit>();
   const add = (edit: Edit) => edits.set(edit.path, edit);
   const selected =

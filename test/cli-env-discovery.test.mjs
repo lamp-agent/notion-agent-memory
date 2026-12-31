@@ -100,3 +100,32 @@ test('serve discovers a matching profile without pairing one source with another
   assert.equal(complete.envFile, undefined);
   assert.equal(complete.env.KB_PROJECT_SCOPE, undefined);
 });
+
+test('connect pins the same matching source for both a session hook and its MCP server', async (t) => {
+  const f = await files(t);
+  const other = '1163b132-c090-4a41-8cac-b61b1efbeb52';
+  await writeFile(f.user, (await readFile(f.user, 'utf8')) + '\nKB_PROJECT_SCOPE=alpha');
+  await writeFile(
+    f.local,
+    'NOTION_TOKEN=fixture-wrong\nNOTION_DATA_SOURCE_ID=' + other + '\nKB_PROJECT_SCOPE=beta',
+  );
+  const opts = { ...f, env: { NOTION_DATA_SOURCE_ID: sourceId } };
+  const apply = (...flags) => runConnect(['claude-code', '--project', '--apply', ...flags], opts);
+  const check = async (path) => {
+    const config = JSON.parse(await readFile(join(f.cwd, '.mcp.json'), 'utf8'));
+    const args = config.mcpServers['notion-agent-memory'].args;
+    assert.equal(args[args.indexOf('--env-file') + 1], path);
+    const settings = JSON.parse(await readFile(join(f.cwd, '.claude', 'settings.json'), 'utf8'));
+    assert.ok(settings.hooks.SessionStart[0].hooks[0].command.includes(path));
+  };
+  await apply();
+  await check(f.user);
+  opts.env.KB_PROJECT_SCOPE = '';
+  await assert.rejects(apply(), /explicit --env-file/);
+  delete opts.env.KB_PROJECT_SCOPE;
+  opts.env.NOTION_DATA_SOURCE_ID = 'b1b09521-3a93-40b6-bb80-00abe42003ce';
+  await assert.rejects(apply(), /explicit --env-file/);
+  await check(f.user);
+  await apply('--env-file', f.local);
+  await check(f.local);
+});

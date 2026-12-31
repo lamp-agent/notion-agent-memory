@@ -1,8 +1,8 @@
 import { lstatSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { isDeepStrictEqual, parseArgs, parseEnv } from 'node:util';
+import { isDeepStrictEqual, parseArgs } from 'node:util';
 import { readProjectPolicy } from '../project-policy.js';
-import { defaultEnvFile, editEnv, type CliEnvOptions } from './env.js';
+import { defaultEnvFile, editEnv, parseProfile, type CliEnvOptions } from './env.js';
 import { publishEnvFile } from './private-env-file.js';
 import { projectFlags } from './scope.js';
 
@@ -53,11 +53,11 @@ export async function scopeProfile(argv: string[], options: CliEnvOptions = {}) 
     delete settings.KB_PROJECT_SCOPE;
     return settings;
   };
-  const parsed = parseEnv(next.toString('utf8'));
+  const parsed = parseProfile(next.toString('utf8'));
   if (
     parsed.KB_PROJECT_POLICY !== policy.mode ||
     parsed.KB_PROJECT_SCOPE !== policy.binding ||
-    !isDeepStrictEqual(other(parsed), other(parseEnv(prior.toString('utf8'))))
+    !isDeepStrictEqual(other(parsed), other(parseProfile(prior.toString('utf8'))))
   )
     throw new Error('Cannot change this profile without altering other settings.');
   const changed = !prior.equals(next);

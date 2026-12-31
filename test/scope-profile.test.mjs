@@ -1,3 +1,4 @@
+import { readEnvFile } from '../dist/cli/env.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -120,4 +121,36 @@ test('installed CLI routes bind and unbind without a token, SQLite or an initial
   assert.equal(JSON.parse(run('unbind', '--apply', '--json')).binding, null);
   assert.deepEqual(f.read(), { mode: 'explicit' });
   assert.ok(!existsSync(join(f.homeDir, '.notion-agent-memory', 'v2')));
+});
+
+test('a personal binding does not absorb the next setting after whitespace or export', async (t) => {
+  const f = profile(t);
+  for (const field of [
+    'KB_PROJECT_SCOPE = alpha',
+    'export KB_PROJECT_SCOPE=alpha',
+    'KB_PROJECT_SCOPE=alpha  ',
+  ]) {
+    writeFileSync(f.path, field + '\nNEXT=thing\n');
+    await f.run('bind', '--personal', '--apply');
+    const parsed = parseEnv(f.file());
+    assert.equal(parsed.KB_PROJECT_SCOPE, '');
+    assert.equal(parsed.NEXT, 'thing');
+    assert.deepEqual(f.read(), { mode: 'explicit', binding: '' });
+    await f.run('unbind', '--apply');
+    assert.deepEqual(f.read(), { mode: 'explicit' });
+    assert.equal(parseEnv(f.file()).NEXT, 'thing');
+  }
+});
+
+test('selection on the first line of a UTF-8 profile survives a byte order mark', async (t) => {
+  const f = profile(t);
+  writeFileSync(f.path, '\ufeffKB_PROJECT_SCOPE=alpha\r\nNEXT=thing\r\n');
+  assert.equal(readEnvFile(f.path).KB_PROJECT_SCOPE, 'alpha');
+  await f.run('bind', '--personal', '--apply');
+  assert.deepEqual(readProjectPolicy(readEnvFile(f.path)), { mode: 'explicit', binding: '' });
+  assert.ok(f.file().startsWith('\ufeff'));
+  await f.run('unbind', '--apply');
+  assert.equal(readEnvFile(f.path).NEXT, 'thing');
+  assert.deepEqual(readProjectPolicy(readEnvFile(f.path)), { mode: 'explicit' });
+  assert.ok(f.file().startsWith('\ufeffNEXT=thing\r\n'));
 });

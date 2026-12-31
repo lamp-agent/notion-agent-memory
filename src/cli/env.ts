@@ -21,11 +21,16 @@ export function defaultEnvFile(options: CliEnvOptions = {}) {
   return join(cliHome(options), '.notion-agent-memory', '.env');
 }
 
-export function readEnvFile(path: string) {
-  return parseEnv(readFileSync(path, 'utf8'));
+export function parseProfile(text: string) {
+  // Node includes an initial UTF-8 byte order mark in the first key.
+  return parseEnv(text.replace(/^\uFEFF/u, ''));
 }
 
-function sameSource(ambient: NodeJS.ProcessEnv, settings: NodeJS.ProcessEnv) {
+export function readEnvFile(path: string) {
+  return parseProfile(readFileSync(path, 'utf8'));
+}
+
+export function sameSource(ambient: NodeJS.ProcessEnv, settings: NodeJS.ProcessEnv) {
   const id = (value: string | undefined) => value?.trim().replaceAll('-', '').toLowerCase();
   const a = id(ambient.NOTION_DATA_SOURCE_ID);
   const b = id(settings.NOTION_DATA_SOURCE_ID);
@@ -149,7 +154,16 @@ export function editEnv(bytes: Buffer, values: Record<string, string | null>) {
   const assignments = new Map<string, string | null>();
   for (const [name, value] of Object.entries(values)) {
     if (!/^[A-Za-z_][\w]*$/.test(name)) throw new Error('Invalid environment variable name.');
-    assignments.set(name, value === null ? null : dotenvValue(value));
+    // A bare empty value after "export" or spaces can absorb the next
+    // assignment on Node 24. An empty binding must round-trip literally.
+    assignments.set(
+      name,
+      value === null
+        ? null
+        : name === 'KB_PROJECT_SCOPE' && value === ''
+          ? '""'
+          : dotenvValue(value),
+    );
   }
   const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
   let result = text.startsWith('\uFEFF') ? '\uFEFF' : '';
