@@ -470,3 +470,90 @@ for (const [mode, options] of [
     },
   );
 }
+
+test('a linked handoff checks the returned passage, the exact dated request and its receipt', async (t) => {
+  const dir = scratch(t);
+  const w = await world(dir, 'historical', 'independent', { policy: 'explicit' });
+  const linked = { linked: true };
+  const reply = await readProtocol(dir, w.task, { ...w, ...linked });
+  const events = reads(dir);
+  const calls = events.filter((e) => e.index);
+  const pin = reply.recall.hits[0].expand;
+  assert.deepEqual(calls[1].args.read_links.sources, [pin]);
+  assert.equal(pin.as_of_iso, w.task.as_of_iso);
+  assert.equal(assertProtocol(w, reply, events, linked).status, 'pass');
+  assert.throws(() => assertProtocol(w, reply, events));
+  for (const change of [
+    (data) => {
+      data.selection = 'unrelated';
+    },
+    (data) => {
+      data.passages[0].page_id = 'wrong';
+    },
+    (data) => {
+      data.passages[0].valid_until = null;
+    },
+    (data) => {
+      data.passages[0].valid_from = w.task.as_of_iso;
+    },
+    (data) => {
+      delete data.passages[0].expand.as_of_iso;
+    },
+    (data) => {
+      data.passages[0].expand.expected_version = 'Z'.repeat(43);
+    },
+    (data) => {
+      data.passages[0].text = 'Database';
+    },
+    (data) => {
+      data.passages[0].text = data.passages[0].text.replace('notion.so/', 'notion.so/other');
+    },
+    (data) => {
+      data.passages[0].trust_tier = 'human_verified';
+    },
+    (data) => {
+      data.passages.push(data.passages[0]);
+    },
+    (data) => {
+      data.passages = [];
+    },
+    (data) => {
+      data.limited = true;
+    },
+  ]) {
+    const item = structuredClone(reply);
+    change(item.expanded);
+    assert.throws(() => assertProtocol(w, item, record(dir, item), linked));
+  }
+  const source = w.sources.get(w.expected).find((s) => s.includes(w.engine));
+  for (const alteration of ['second', 'first', 'both', 'wrong URL']) {
+    const item = structuredClone(reply);
+    const hit = item.recall.hits[0];
+    const row = item.expanded.passages[0];
+    if (alteration === 'second' || alteration === 'both') {
+      row.trust_tier = 'human_verified';
+      row.text = source;
+    }
+    if (alteration === 'first' || alteration === 'both') {
+      hit.trust_tier = 'human_verified';
+      hit.excerpt = source;
+    }
+    if (alteration === 'wrong URL')
+      hit.excerpt = hit.excerpt.replace('notion.so/', 'notion.so/other');
+    assert.throws(() => assertProtocol(w, item, record(dir, item), linked));
+  }
+  const wrongBlock = { ...w, paragraph: { ...w.paragraph, chunk_id: 'block:unrelated' } };
+  assert.throws(() => assertProtocol(wrongBlock, reply, events, linked));
+  const altered = structuredClone(events);
+  delete altered.find((e) => e.index === 2).args.read_links.sources[0].as_of_iso;
+  assert.throws(() => assertProtocol(w, reply, altered, linked));
+});
+test('a linked handoff pauses on incomplete dates without sending an expansion', async (t) => {
+  const dir = scratch(t);
+  const w = await world(dir, 'prior-only', 'shared');
+  const result = await readProtocol(dir, w.task, { ...w, linked: true });
+  const verdict = assertProtocol(w, result, reads(dir), { linked: true });
+  assert.equal(verdict.status, 'pass');
+  assert.equal(verdict.reads.length, 1);
+  assert.equal(result.recall.decision_checks[0].action, 'confirm_before_use');
+});

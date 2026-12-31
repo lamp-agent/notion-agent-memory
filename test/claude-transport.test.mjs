@@ -219,3 +219,36 @@ test('the local transport runs only the selected absolute client path', async (t
     syncBuiltinESMExports();
   }
 });
+
+test('the linked transport preserves the complete dated block pin and never invents one for a page', () => {
+  const source = {
+    chunk_ids: ['block:47474747-0000-4999-8000-333333333333'],
+    decision_context: true,
+    expected_version: 't'.repeat(43),
+    scope: '',
+    as_of_iso: task.as_of_iso,
+  };
+  function request(expand) {
+    const script = exchange({ ...task, scope: '' }, true, { linked: true });
+    const first = script.next(input(), [], 'message0');
+    assert.equal(first.input.query, 'production');
+    assert(!Object.hasOwn(first.input, 'scope'));
+    const a = receipt(first, JSON.stringify({ hits: [{ expand }] }), 1);
+    return script.next(input(a), [a.row], 'message1');
+  }
+  const second = request(source);
+  assert.equal(second.name, 'mcp__notebook__memory_expand');
+  assert.deepEqual(second.input, {
+    read_links: {
+      sources: [source],
+      question: 'production database',
+      restore_chunk_ids: source.chunk_ids,
+      max_bytes: 8192,
+    },
+  });
+  const { chunk_ids, ...filters } = source;
+  assert.throws(() => request({ ...filters, page_id: 'page' }));
+  assert.throws(() => request({ ...filters, chunk_ids: [] }));
+  assert.throws(() => request({ ...source, as_of_iso: undefined }));
+  assert.throws(() => request({ ...source, scope: 'other' }));
+});

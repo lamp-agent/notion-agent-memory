@@ -40,6 +40,18 @@ npm run bench:projects -- --baseline ../baseline --scheduled-pairs 128 --rounds 
 
 Both readers use the explicit project policy on one disposable SQLite database. The first command uses a fresh index. The second collects SQLite statistics before the warmup. Try 1, 8, 40 and 128 pairs per project. Compare broad requests, exact names, future names, the cutover instant and a project with unrelated future notes. Every pair must return byte-identical JSON, including project, date and citation data. Each round has 52 requests per reader, including repeated queries. Report these timings separately from the [release workload](docs/HANDOFF.md#compare-local-retrieval-cost).
 
+## Check dated block pins through Claude Code
+
+After building, follow the [local transport instructions](docs/HANDOFF.md#check-claude-code-transport-locally) with a trusted installed client. For a single test on Linux, run
+
+```sh
+node scripts/check-claude-transport.mjs --claude /usr/bin/claude --case historical --mode independent --linked
+```
+
+The ordinary transport check reopens a page. `--linked` searches for a word in the body and sends the original block selector to `memory_expand.read_links`. It explicitly restores that block so the test can compare the complete text, project, validity dates, version and selection digest with the fixture. It verifies the source block and trust level on both reads, including the exact citation URL for an external paragraph. A missing project or conflicting dates must stop after the first request. Omit the case and mode to check all 14 combinations. Repeat with `--policy explicit` for the bound profile.
+
+The client uses a temporary profile and local fixed responses. Success checks request and response handling only. It leaves `model_score` null.
+
 ## Good First Contributions
 
 - **New AI Harness connectors** in `src/cli/connect.ts` and `integrations/` (with safe preview + idempotent `--apply` tests).

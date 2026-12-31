@@ -81,10 +81,16 @@ async function stage(dir, state, mode, { profile = 'bounded', policy, baseline }
     await writer.call('kb_sync', { mode: 'full' });
     await writer.stop();
     const writes = f.calls.writes.length;
-    function paragraphs(id) {
+    function paragraphRows(id) {
       return [...f.blocks.values()]
         .filter((b) => b.parent.page_id === id && b.type === 'paragraph')
-        .map((b) => b.paragraph.rich_text.map((r) => r.plain_text ?? r.text.content).join(''));
+        .map((b) => ({
+          chunk_id: 'block:' + b.id,
+          text: b.paragraph.rich_text.map((r) => r.plain_text ?? r.text.content).join(''),
+        }));
+    }
+    function paragraphs(id) {
+      return paragraphRows(id).map((row) => row.text);
     }
     // The static project note is frozen before editing. Do not show later
     // dates to this control, or give it a second copy from a memory tool.
@@ -147,6 +153,10 @@ async function stage(dir, state, mode, { profile = 'bounded', policy, baseline }
       policy: baseline ? 'legacy' : (policy ?? defaultProjectPolicy),
       brief,
       expected,
+      // For the local paragraph check only. Never send it in the task.
+      paragraph: expected
+        ? paragraphRows(expected).find((row) => row.text.includes(engine))
+        : undefined,
       prior: pair.old,
       engine,
       state,

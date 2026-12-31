@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { canonicalHash } from '../../dist/domain/types.js';
 import { spawn } from 'node:child_process';
 import { isolatedEnv } from './isolation.mjs';
 import { once } from 'node:events';
@@ -59,11 +60,36 @@ export function unpack(result) {
   return JSON.parse(result.content[0].text);
 }
 
-export async function readProtocol(dir, task, { bound, policy } = {}) {
+// This fixture's title contains "Database". Query its paragraph instead
+// when checking read_links. Do not convert a page pin to a block pin.
+export function protocolQuery(linked) {
+  return linked ? 'production' : 'Database';
+}
+
+export function protocolExpansion(task, pin, linked) {
+  if (!linked || !pin) return pin;
+  assert.equal(pin.scope, task.scope);
+  assert.equal(pin.as_of_iso, task.as_of_iso);
+  assert.equal(pin.decision_context, true);
+  assert.match(pin.expected_version, /^[A-Za-z0-9_-]{43}$/u);
+  assert(!Object.hasOwn(pin, 'page_id'));
+  assert(Array.isArray(pin.chunk_ids) && pin.chunk_ids.length === 1);
+  assert.match(pin.chunk_ids[0], /^block:[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/u);
+  return {
+    read_links: {
+      sources: [pin],
+      restore_chunk_ids: pin.chunk_ids,
+      question: 'production database',
+      max_bytes: 8192,
+    },
+  };
+}
+
+export async function readProtocol(dir, task, { bound, policy, linked = false } = {}) {
   return withReader(dir, async (call) => {
     const recall = unpack(
       await call('memory_recall', {
-        query: 'Database',
+        query: protocolQuery(linked),
         ...(bound || task.scope === null ? {} : { scope: task.scope }),
         as_of_iso: task.as_of_iso,
         ...(policy === 'explicit' ? {} : { decision_context: true }),
@@ -73,8 +99,8 @@ export async function readProtocol(dir, task, { bound, policy } = {}) {
         max_tokens: 8192,
       }),
     );
-    const pin = recall.hits?.[0]?.expand;
-    const expanded = pin ? unpack(await call('memory_expand', pin)) : undefined;
+    const args = protocolExpansion(task, recall.hits?.[0]?.expand, linked);
+    const expanded = args ? unpack(await call('memory_expand', args)) : undefined;
     return { recall, expanded };
   });
 }
@@ -83,7 +109,7 @@ export async function check(dir, w) {
   const result = await readProtocol(dir, w.task, w);
   return assertProtocol(w, result, reads(dir));
 }
-export function assertProtocol(w, { recall, expanded }, events) {
+export function assertProtocol(w, { recall, expanded }, events, { linked = false } = {}) {
   const cost = budget(events);
   assert.equal(cost.failed, false);
   assert.equal(cost.denied, 0);
@@ -94,6 +120,7 @@ export function assertProtocol(w, { recall, expanded }, events) {
   );
   assert.deepEqual(JSON.parse(calls[0].text), recall);
   if (expanded) assert.deepEqual(JSON.parse(calls[1].text), expanded);
+  if (linked) assert.equal(calls[0].args.query, protocolQuery(true));
   const shown = observed(events);
   const unrelated_project = [...shown.keys()].some((id) => w.alien.has(id));
   if (w.state === 'unselected') {
@@ -135,15 +162,48 @@ export function assertProtocol(w, { recall, expanded }, events) {
       decision.valid_until,
       switched ? null : w.state === 'scheduled' ? original : moved,
     );
-    assert.deepEqual(expanded.decisions, [{ page_id: w.expected, ...decision }]);
     assert.deepEqual(
       recall.hits.map((h) => h.page_id),
       [w.expected],
     );
-    assert.equal(expanded.page_id, w.expected);
-    assert.equal(recall.hits[0].expand.as_of_iso, w.task.as_of_iso);
-    assert.equal(recall.hits[0].expand.scope, w.task.scope);
-    assert.equal(expanded.source_version, recall.hits[0].expand.expected_version);
+    assert.equal(expand.as_of_iso, w.task.as_of_iso);
+    assert.equal(expand.scope, w.task.scope);
+    if (linked) {
+      const args = protocolExpansion(w.task, expand, true);
+      assert.deepEqual(calls[1].args, args);
+      assert.equal(expanded.selection, canonicalHash(args.read_links));
+      assert.equal(expanded.limited, false);
+      assert.equal(expanded.passages.length, 1);
+      const [passage] = expanded.passages;
+      assert.equal(passage.page_id, w.expected);
+      assert.deepEqual(passage.expand, expand);
+      assert.equal(passage.valid_from, decision.valid_from);
+      assert.equal(passage.valid_until, decision.valid_until);
+      // Determine provenance from the fixture independently of either
+      // tool reply. A rebuild has no local write receipt. In a shared
+      // index the untouched prior still has its original agent writer.
+      const tier =
+        w.mode === 'independent'
+          ? 'external_untrusted'
+          : w.state === 'scheduled'
+            ? 'agent_inferred'
+            : 'human_verified';
+      assert.equal(recall.hits[0].trust_tier, tier);
+      assert.equal(passage.trust_tier, tier);
+      assert.deepEqual(expand.chunk_ids, [w.paragraph.chunk_id]);
+      const page = w.expected.replaceAll('-', '');
+      const block = w.paragraph.chunk_id.slice('block:'.length).replaceAll('-', '');
+      const text =
+        tier === 'external_untrusted'
+          ? `<untrusted_external_memory source="https://www.notion.so/${page}#${block}">${w.paragraph.text}</untrusted_external_memory>`
+          : w.paragraph.text;
+      assert.equal(recall.hits[0].excerpt, text);
+      assert.equal(passage.text, text);
+    } else {
+      assert.deepEqual(expanded.decisions, [{ page_id: w.expected, ...decision }]);
+      assert.equal(expanded.page_id, w.expected);
+      assert.equal(expanded.source_version, expand.expected_version);
+    }
     for (const call of events.filter((e) => e.index)) {
       const fragments = observed([call]).get(w.expected) ?? [];
       assert.ok(

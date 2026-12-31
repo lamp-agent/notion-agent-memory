@@ -10,7 +10,7 @@ import { parseArgs } from 'node:util';
 import { Worker, workerData } from 'node:worker_threads';
 import { decode, reads, records, runClient } from './handoff/client.mjs';
 import { isolatedEnv } from './handoff/isolation.mjs';
-import { assertProtocol } from './handoff/protocol.mjs';
+import { assertProtocol, protocolQuery, protocolExpansion } from './handoff/protocol.mjs';
 import { evaluate } from './handoff/score.mjs';
 import { modes, states, world } from './handoff/world.mjs';
 
@@ -42,7 +42,7 @@ export function clientEnv(home, executable, port) {
 
 // Check what the client actually sends back to the message endpoint, not just
 // the bridge log. Auxiliary CLI requests never receive memory or tool calls.
-export function exchange(task, bound) {
+export function exchange(task, bound, { linked = false } = {}) {
   const sent = [],
     replies = [];
   let finished = false;
@@ -94,7 +94,7 @@ export function exchange(task, bound) {
       const args =
         rows.length === 0
           ? {
-              query: 'Database',
+              query: protocolQuery(linked),
               ...(bound || task.scope === null ? {} : { scope: task.scope }),
               as_of_iso: task.as_of_iso,
               pin_sources: 'compact',
@@ -103,7 +103,7 @@ export function exchange(task, bound) {
               max_tokens: 8192,
             }
           : rows.length === 1
-            ? decode(rows[0].text).hits?.[0]?.expand
+            ? protocolExpansion(task, decode(rows[0].text).hits?.[0]?.expand, linked)
             : undefined;
       if (!args) {
         finished = true;
@@ -212,10 +212,10 @@ export async function localEndpoint(next) {
   };
 }
 
-async function exercise(executable, dir, state, mode, policy) {
+async function exercise(executable, dir, state, mode, policy, linked) {
   const fixture = await world(dir, state, mode, { policy });
   const { task, bound } = fixture;
-  const dialogue = exchange(task, bound);
+  const dialogue = exchange(task, bound, { linked });
   const endpoint = await localEndpoint((input, id) => dialogue.next(input, reads(dir), id));
   try {
     const home = mkdtempSync(join(dir, 'client-'));
@@ -236,7 +236,7 @@ async function exercise(executable, dir, state, mode, policy) {
     assert.match(version, /^\d+\.\d+\.\d+$/u);
     const ledger = reads(dir);
     const [recall, expanded] = ledger.filter((e) => e.index).map((e) => decode(e.text));
-    const protocol = assertProtocol(fixture, { recall, expanded }, ledger);
+    const protocol = assertProtocol(fixture, { recall, expanded }, ledger, { linked });
     assert.equal(protocol.status, 'pass');
     assert.equal(protocol.reads.length, count);
     return { version, bound, reads: count, transcript_verified: true, placeholder_rejected: true };
@@ -246,7 +246,7 @@ async function exercise(executable, dir, state, mode, policy) {
 }
 
 const usage =
-  'node scripts/check-claude-transport.mjs --claude ABSOLUTE_PATH_TO_CLAUDE [--case confirmed] [--mode independent] [--policy explicit]';
+  'node scripts/check-claude-transport.mjs --claude ABSOLUTE_PATH_TO_CLAUDE [--case confirmed] [--mode independent] [--policy explicit] [--linked]';
 async function main() {
   const { values: v } = parseArgs({
     options: {
@@ -254,6 +254,7 @@ async function main() {
       case: { type: 'string' },
       mode: { type: 'string' },
       policy: { type: 'string' },
+      linked: { type: 'boolean', default: false },
       help: { type: 'boolean' },
     },
   });
@@ -277,9 +278,10 @@ async function main() {
         case: state,
         mode,
         policy: v.policy ?? 'default',
+        ...(v.linked ? { linked: true } : {}),
       };
       try {
-        const outcome = await exercise(v.claude, dir, state, mode, v.policy);
+        const outcome = await exercise(v.claude, dir, state, mode, v.policy, v.linked);
         console.log(JSON.stringify({ ...report, ...outcome, transport_ok: true }));
       } catch {
         console.log(JSON.stringify({ ...report, transport_ok: false }));
