@@ -10,14 +10,22 @@ const { values: opts } = parseArgs({
   options: {
     baseline: { type: 'string' },
     rounds: { type: 'string', default: '5' },
+    'scheduled-pairs': { type: 'string' },
+    analyze: { type: 'boolean' },
     help: { type: 'boolean' },
   },
 });
 const rounds = Number(opts.rounds);
+const scheduled = opts['scheduled-pairs'] !== undefined;
+const pairs = Number(opts['scheduled-pairs']);
 if (opts.help || !opts.baseline || !Number.isSafeInteger(rounds) || rounds < 1 || rounds > 100) {
   console.log('npm run bench:projects -- --baseline PATH_TO_TRUSTED_BUILT_CHECKOUT [--rounds 5]');
+  console.log('For two explicit-project builds add --scheduled-pairs 128 [--analyze]');
   process.exit(opts.help ? 0 : 2);
 }
+if (scheduled && (!Number.isSafeInteger(pairs) || pairs < 1 || pairs > 256))
+  throw new Error('--scheduled-pairs must be an integer from 1 to 256');
+if (opts.analyze && !scheduled) throw new Error('--analyze requires --scheduled-pairs');
 const candidate = fileURLToPath(new URL('../', import.meta.url));
 const baseline = resolve(opts.baseline);
 const stamp = '2028-01-01T00:00:00.000Z';
@@ -184,6 +192,66 @@ function seed(store) {
   };
 }
 
+// Isolate workloads where the same word occurs on many pages either
+// side of a future cutover. Keep the original release workload unchanged.
+function seedSchedule(store) {
+  let count = 0;
+  const before = '2025-01-01T00:00:00.000Z';
+  function add(scope, title, from, successor) {
+    const snapshot = page(
+      count++,
+      scope,
+      title,
+      'Routing rule for ' + title + '.',
+      successor ? 'superseded' : 'fact',
+      from,
+      successor,
+    );
+    workload.update(JSON.stringify(snapshot));
+    store.upsertPage(snapshot);
+    return snapshot.source.page_id;
+  }
+  const scopes = ['catalog', 'billing', ''];
+  for (const scope of scopes) {
+    const ids = [];
+    for (let i = 0; i < pairs; i++) {
+      const next = add(scope, 'planned' + i, change);
+      const old = add(scope, 'earlier' + i, start, next);
+      store.memory.supersede(old, next, change);
+      ids.push({ old, next });
+    }
+    for (let j = 0; j < 4; j++) {
+      const i = Math.floor((j * pairs) / 4);
+      const { old, next } = ids[i];
+      queries.push(
+        { scope, query: 'earlier' + i, as_of_iso: before, group: 'earlier', target: old },
+        { scope, query: 'planned' + i, as_of_iso: before, group: 'future' },
+        { scope, query: 'routing', as_of_iso: before, group: 'broad' },
+        { scope, query: 'planned' + i, as_of_iso: change, group: 'cutover', target: next },
+      );
+    }
+  }
+  // A real but unrelated replacement, plus future pages without predecessors.
+  const scope = 'intake';
+  const next = add(scope, 'confirmed', change);
+  const old = add(scope, 'archivedname', start, next);
+  store.memory.supersede(old, next, change);
+  for (let i = 0; i < pairs; i++) add(scope, 'standalone' + i, '2030-01-01T00:00:00.000Z');
+  for (let i = 0; i < 4; i++)
+    queries.push({ scope, query: 'routing', as_of_iso: stamp, group: 'unlinked', target: next });
+  workload.update(JSON.stringify(queries));
+  if (opts.analyze) store.db.exec('ANALYZE');
+  return {
+    pages: count,
+    replacements: pairs * scopes.length + 1,
+    projects: scopes.length + 1,
+    queries: queries.length,
+    sha256: workload.digest('hex'),
+    scheduled_pairs_per_project: pairs,
+    analyzed: !!opts.analyze,
+  };
+}
+
 async function engine(root, db, explicit) {
   const load = (name) => import(pathToFileURL(join(root, 'dist', name + '.js')).href);
   const { SqliteStore } = await load('storage/sqlite-store');
@@ -230,8 +298,8 @@ async function run() {
   const db = join(dir, 'index.sqlite');
   const engines = [];
   try {
-    engines.push(await engine(baseline, db, false));
-    const data = seed(engines[0].store);
+    engines.push(await engine(baseline, db, scheduled));
+    const data = scheduled ? seedSchedule(engines[0].store) : seed(engines[0].store);
     engines.push(await engine(candidate, db, true));
     const samples = [[], []];
     // Warm both readers. Every timed pair uses the same physical database,
@@ -240,7 +308,11 @@ async function run() {
       for (let i = 0; i < queries.length; i++) {
         const { scope, query, as_of_iso, target, group } =
           queries[(i * 113 + (round + 1) * 47) % queries.length];
-        for (const which of (i + round) & 1 ? [1, 0] : [0, 1]) {
+        // The query permutation shifts by an odd stride. In the schedule
+        // comparison invert each pair on the next round, including warmup.
+        const order = scheduled ? i : i + round;
+        let previous;
+        for (const which of order & 1 ? [1, 0] : [0, 1]) {
           const request = {
             scope,
             query,
@@ -256,13 +328,21 @@ async function run() {
           const ms = performance.now() - began;
           assert.equal(result.decision_checks?.length ?? 0, 0);
           assert.ok(result.hits.every((h) => h.expand.scope === scope));
-          if (which)
+          if (which || scheduled)
             assert.ok(
               result.hits.every(
                 (h) => h.decision?.scope === scope && h.decision.as_of_iso === as_of_iso,
               ),
             );
-          const bytes = Buffer.byteLength(JSON.stringify(result));
+          const body = JSON.stringify(result);
+          if (scheduled) {
+            if (previous !== undefined) assert.equal(body, previous, 'Scheduled replies differ');
+            previous = body;
+            if (target) assert.ok(result.hits.some((h) => h.page_id === target));
+            if (group === 'future') assert.deepEqual(result.hits, []);
+            if (group === 'broad') assert.ok(result.hits.length > 0);
+          }
+          const bytes = Buffer.byteLength(body);
           assert.ok(bytes <= 8192);
           if (round >= 0)
             samples[which].push({
@@ -300,7 +380,7 @@ async function run() {
           reference,
           preview,
           p95_ratio: ratio,
-          within_budget: ratio <= 1.15,
+          ...(scheduled ? { identical_replies: true } : { within_budget: ratio <= 1.15 }),
           complete_target_coverage: preview.overall.found === preview.overall.expected,
           coverage_regressions: samples[0].filter((r, i) => r.found && !samples[1][i].found).length,
         },

@@ -85,3 +85,102 @@ test('opening an older cache derives the scope index once and preserves the data
   assert.deepEqual(await lookup(again)(), check);
   assert.equal(again.db.prepare('PRAGMA integrity_check').get().integrity_check, 'ok');
 });
+
+test('a future page needs a predecessor in this project and source before it merits a scheduled search', async (t) => {
+  const w = workspace(t, { extras: 1 });
+  const earlier = w.page('Past warehouse address');
+  const current = w.page('Current warehouse address');
+  const draft = w.page('Delivery route');
+  const next = w.page('Moonbeam');
+  const { store, service } = w.start();
+  await service.sync();
+  const { store: writer } = w.start({ concurrent: true });
+  writer.memory.supersede(earlier.id, current.id, instant(100));
+  const when = instant(500);
+  writer.db.prepare('UPDATE sources SET valid_from=? WHERE page_id=?').run(when, next.id);
+  const read = lookup(store);
+  const lexical = t.mock.method(store.retrieval, 'lexicalRows');
+  function scheduled() {
+    return lexical.mock.calls.filter((c) => c.arguments[2]?.scheduledAfter !== undefined).length;
+  }
+  const options = { query: 'Moonbeam', as_of_iso: instant(300) };
+  const unrelated = await read(options);
+  assert.deepEqual(unrelated.hits, []);
+  assert.equal(unrelated.decision_checks, undefined);
+  assert.equal(scheduled(), 0);
+
+  // The same reader must notice a link committed by another process.
+  // The missing source properties require confirmation, even with no
+  // visible match for the scheduled name. Never expose the future text.
+  writer.memory.supersede(draft.id, next.id, when);
+  const pending = await read(options);
+  assert.equal(scheduled(), 1);
+  assert.equal(pending.decision_checks?.[0]?.action, 'confirm_before_use');
+  assert.deepEqual(pending.hits, []);
+  assert.ok(!JSON.stringify(pending).includes(next.id));
+  assert.doesNotMatch(JSON.stringify(pending), /Moonbeam/);
+
+  const move = writer.db.prepare('UPDATE sources SET scope=? WHERE page_id=?');
+  move.run('billing', draft.id);
+  assert.deepEqual(await read(options), unrelated);
+  assert.equal(scheduled(), 1);
+  move.run('', draft.id);
+  const source = writer.db.prepare('UPDATE sources SET data_source_id=? WHERE page_id=?');
+  source.run(w.ids[1], draft.id);
+  assert.deepEqual(await read(options), unrelated);
+  assert.equal(scheduled(), 1);
+  source.run(w.ids[0], draft.id);
+  const starts = writer.db.prepare('UPDATE sources SET valid_from=? WHERE page_id=?');
+  starts.run(instant(301), draft.id);
+  assert.deepEqual(await read(options), unrelated);
+  assert.equal(scheduled(), 1);
+  starts.run(instant(300), draft.id);
+  assert.equal((await read(options)).decision_checks?.[0]?.action, 'confirm_before_use');
+  assert.equal(scheduled(), 2);
+  await read({ ...options, as_of_iso: when });
+  assert.equal(scheduled(), 2);
+});
+
+test('a late disputed link remains visible when the project crosses the lookup threshold', async (t) => {
+  const w = workspace(t);
+  const changes = Array.from({ length: 32 }, (_, i) => [
+    w.page('Retired ' + i),
+    w.page('Current ' + i),
+  ]);
+  const notes = Array.from({ length: 40 }, (_, i) => w.page('Unrelated ' + i));
+  const old = w.page('Delivery route');
+  const next = w.page('Moonbeam');
+  const { store, service } = w.start();
+  await service.sync();
+  const when = instant(500);
+  const start = store.db.prepare('UPDATE sources SET valid_from=? WHERE page_id=?');
+  for (const page of notes) start.run(instant(400), page.id);
+  for (const [a, b] of changes.slice(0, 31)) store.memory.supersede(a.id, b.id, instant(100));
+  store.memory.supersede(old.id, next.id, when);
+  const read = lookup(store);
+  const options = { query: 'Moonbeam', as_of_iso: instant(300) };
+  const expected = await read(options);
+  assert.equal(expected.decision_checks?.[0]?.action, 'confirm_before_use');
+  assert.deepEqual(expected.hits, []);
+  const [a, b] = changes[31];
+  store.memory.supersede(a.id, b.id, instant(100));
+  assert.deepEqual(await read(options), expected);
+  store.db.exec('ANALYZE');
+  assert.deepEqual(await read(options), expected);
+  // The last 32 future pages also allow a direct lookup from that side.
+  for (const page of notes.slice(0, 9)) start.run(instant(200), page.id);
+  assert.deepEqual(await read(options), expected);
+  const lexical = t.mock.method(store.retrieval, 'lexicalRows');
+  function scheduled() {
+    return lexical.mock.calls.filter((c) => c.arguments[2]?.scheduledAfter !== undefined).length;
+  }
+  // Moving the prior into the future makes it the 33rd future page.
+  // The fallback and the direct lookup must agree on this negative.
+  start.run(instant(301), old.id);
+  const missing = await read(options);
+  assert.equal(missing.decision_checks, undefined);
+  assert.equal(scheduled(), 1);
+  start.run(instant(200), notes[9].id);
+  assert.deepEqual(await read(options), missing);
+  assert.equal(scheduled(), 1);
+});

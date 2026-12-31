@@ -58,6 +58,17 @@ export function migrateRetrieval(db: DatabaseSync) {
 const active = `JOIN sources s ON s.page_id=u.page_id AND s.status='active'
   JOIN active_data_sources d ON d.data_source_id=s.data_source_id`;
 
+// Both directions of the existence probe and the full text search
+// must agree on the time, project and source of the previous page.
+const priorLink = `p.superseded_by_page_id=s.page_id AND p.valid_from<=?
+  AND p.data_source_id=s.data_source_id AND p.scope=s.scope
+  AND p.status='active' AND p.epistemic_status='superseded'`;
+const hasPredecessor = `EXISTS(
+  SELECT 1 FROM sources p INDEXED BY memory_superseded_by WHERE ${priorLink})`;
+const upcoming = `SELECT 1 FROM sources s INDEXED BY memory_scope_tier
+  WHERE s.status='active' AND s.scope=?
+    AND s.memory_tier IN ('core','semantic','procedural','episodic') AND s.valid_from>?`;
+
 function dateBound(value: string, upper: boolean) {
   const day = /^\d{4}-\d{2}-\d{2}$/.test(value);
   if (
@@ -516,15 +527,15 @@ export class RetrievalStore {
         ? " AND s.epistemic_status='superseded' AND s.valid_until<=?"
         : ' AND s.superseded_by_page_id IS NOT NULL AND s.valid_until<=?'
       : scheduled
-        ? ` AND s.valid_from>? AND EXISTS(
-        SELECT 1 FROM sources p WHERE p.superseded_by_page_id=s.page_id AND p.valid_from<=?
-        AND p.data_source_id=s.data_source_id AND p.scope=s.scope
-        AND p.status='active' AND p.epistemic_status='superseded')`
+        ? ` AND s.valid_from>? AND ${hasPredecessor}`
         : '';
+    // Keep FTS outside the scheduled page loop. On fresh caches SQLite
+    // may otherwise repeat the entire text search for every successor.
+    const joins = scheduled ? `CROSS ${active}` : closedAt ? active : metadata;
     return this.stmt(
       `SELECT ${columns},bm25(chunks_fts,0,0,12,3,1,6)${weight} AS rank
       FROM chunks_fts JOIN search_chunks c ON c.rowid=chunks_fts.rowid JOIN content_chunks u ON u.chunk_id=c.chunk_id
-      ${closedAt || scheduled ? active : metadata} WHERE chunks_fts MATCH ? AND ${isCurrentChunk}${filter.sql}${closed}
+      ${joins} WHERE chunks_fts MATCH ? AND ${isCurrentChunk}${filter.sql}${closed}
       ORDER BY rank,u.page_id,u.block_id,u.chunk_kind,u.chunk_index LIMIT ?`,
     ).all(
       ...(identifier ? [query] : []),
@@ -533,6 +544,24 @@ export class RetrievalStore {
       ...(closedAt ? [closedAt] : scheduled ? [scheduled, scheduled] : []),
       Math.max(1, Math.min(250, limit)),
     );
+  }
+  private mayHaveScheduledPair(scope: string, at: string) {
+    if (!this.stmt(`${upcoming} LIMIT 1`).get(scope, at)) return false;
+    // Probe from a small side of the relationship. When both sides
+    // have more than 32 pages, defer to the full search. The bound
+    // limits the cost of proving absence, never the search results.
+    const manyPriors = this.stmt(
+      `SELECT 1 FROM sources INDEXED BY memory_superseded_scope
+       WHERE scope=? AND status='active' AND epistemic_status='superseded' LIMIT 1 OFFSET 32`,
+    ).get(scope);
+    if (manyPriors) {
+      if (this.stmt(`${upcoming} LIMIT 1 OFFSET 32`).get(scope, at)) return true;
+      return !!this.stmt(`${upcoming} AND ${hasPredecessor} LIMIT 1`).get(scope, at, at);
+    }
+    return !!this.stmt(
+      `SELECT 1 FROM sources p INDEXED BY memory_superseded_scope CROSS JOIN sources s
+       WHERE p.scope=? AND s.status='active' AND s.valid_from>? AND ${priorLink} LIMIT 1`,
+    ).get(scope, at, at);
   }
   /** Follow old wording only toward replacements, inside the final visibility snapshot. */
   replacementScores(
@@ -564,18 +593,12 @@ export class RetrievalStore {
       // With only a scheduled name as a clue, a gap can hide both sides.
       // Identify candidate pairs only. Never add future matches to ranking,
       // pins or quotes. The visibility-checked pair must itself be disputed.
-      // The scope/tier index can disprove the existence of any future
-      // page with four point/range seeks. Only a negative result is final.
-      // Positive and unscoped requests still use the full visibility check.
+      // Skip the extra text search if a bounded probe rules out a pair.
+      // Only a negative result is final. Positive and unscoped
+      // requests still use the full visibility check in this snapshot.
       if (
         linked &&
-        (memory.scope === undefined ||
-          this.stmt(
-            `SELECT 1 FROM sources INDEXED BY memory_scope_tier
-               WHERE status='active' AND scope=?
-                 AND memory_tier IN ('core','semantic','procedural','episodic') AND valid_from>?
-               LIMIT 1`,
-          ).get(memory.scope, memory.as_of_iso))
+        (memory.scope === undefined || this.mayHaveScheduledPair(memory.scope, memory.as_of_iso))
       ) {
         const scheduled = this.lexicalRows(
           {

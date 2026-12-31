@@ -29,6 +29,17 @@ Format changes before committing:
 npm run format
 ```
 
+## Measure historical reads with scheduled changes
+
+Build this checkout and a separate trusted [518ae4d checkout](https://github.com/lamp-agent/notion-agent-memory/commit/518ae4d9d3cd4cf2b3fa3bb5d40072168158e438) with the Node version in .nvmrc. Run both commands from the new checkout.
+
+```sh
+npm run bench:projects -- --baseline ../baseline --scheduled-pairs 128 --rounds 5
+npm run bench:projects -- --baseline ../baseline --scheduled-pairs 128 --rounds 5 --analyze
+```
+
+Both readers use the explicit project policy on one disposable SQLite database. The first command uses a fresh index. The second collects SQLite statistics before the warmup. Try 1, 8, 40 and 128 pairs per project. Compare broad requests, exact names, future names, the cutover instant and a project with unrelated future notes. Every pair must return byte-identical JSON, including project, date and citation data. Each round has 52 requests per reader, including repeated queries. Report these timings separately from the [release workload](docs/HANDOFF.md#compare-local-retrieval-cost).
+
 ## Good First Contributions
 
 - **New AI Harness connectors** in `src/cli/connect.ts` and `integrations/` (with safe preview + idempotent `--apply` tests).
