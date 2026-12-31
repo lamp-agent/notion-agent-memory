@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { createHash, randomUUID } from 'node:crypto';
-import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { readFileSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
@@ -186,6 +186,10 @@ test('mismatched dates, ambiguous properties, hidden successors and malformed sn
         "UPDATE sources SET status='active',epistemic_status='fact',scope='catalog',data_source_id=? WHERE page_id=?",
       ).run(f.sources[0], next);
     }
+    db.prepare('INSERT INTO prospective_control_pages(page_id) VALUES(?)').run(next);
+    assert.deepEqual((await visible()).pages, { prior: url(old) });
+    db.prepare('INSERT INTO prospective_control_pages(page_id) VALUES(?)').run(old);
+    assert.equal((await audit()).status, 'empty_scope');
   } finally {
     db.close();
   }
@@ -227,4 +231,30 @@ test('an empty, excluded, unsynced, damaged or incompatible cache never receives
   }
   writeFileSync(f.cache, 'PRIVATE invalid database');
   assert.equal((await audit()).ok, false);
+});
+
+test('a symlink to a live cache must observe the same committed WAL as the real path', async (t) => {
+  const f = await provision(t);
+  const store = new SqliteStore(f.cache);
+  t.after(() => store.close());
+  store.bind(f.sources[0]);
+  const alias = join(dirname(f.cache), 'alias cache #1.sqlite');
+  try {
+    symlinkSync(f.cache, alias, 'file');
+  } catch (e) {
+    if (process.platform === 'win32' && e.code === 'EPERM')
+      return t.skip('File symlinks unavailable');
+    throw e;
+  }
+  const db = new DatabaseSync(f.cache);
+  try {
+    db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+    assert.equal((await inspection(f)()).status, 'not_synced');
+    store.setState('last_content_sync_at:' + f.sources[0], end);
+    const actual = await inspection(f)();
+    assert.equal(actual.status, 'empty_scope');
+    assert.deepEqual(await inspection({ ...f, cache: alias })(), actual);
+  } finally {
+    db.close();
+  }
 });

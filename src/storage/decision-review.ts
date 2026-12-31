@@ -1,3 +1,4 @@
+import { memoryVisibility } from './memory-store.js';
 import type { SQLOutputValue } from 'node:sqlite';
 import {
   memoryColumns,
@@ -18,12 +19,12 @@ export const decisionPair = `
         EXISTS(SELECT 1 FROM sources sibling WHERE sibling.superseded_by_page_id=next.page_id
           AND sibling.page_id<>old.page_id AND sibling.scope=old.scope
           AND sibling.data_source_id=old.data_source_id AND sibling.status='active'
-          AND sibling.epistemic_status='superseded') AS multiple
+          AND sibling.epistemic_status='superseded' AND ${memoryVisibility('sibling')}) AS multiple
  FROM sources old
  LEFT JOIN sources next ON next.page_id=old.superseded_by_page_id
    AND old.scope=next.scope AND old.data_source_id=next.data_source_id
-   AND next.status='active' AND next.epistemic_status<>'archived'
- WHERE old.status='active' AND old.epistemic_status='superseded'`;
+   AND next.status='active' AND next.epistemic_status<>'archived' AND ${memoryVisibility('next')}
+ WHERE old.status='active' AND old.epistemic_status='superseded' AND ${memoryVisibility('old')}`;
 
 export type Pair = Record<string, SQLOutputValue>;
 type Field = 'valid_from' | 'valid_until' | 'epistemic_status' | 'superseded_by_page_id';

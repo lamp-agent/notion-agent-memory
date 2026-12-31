@@ -97,6 +97,29 @@ function instant(value: string) {
   return new Date(ms).toISOString();
 }
 
+// Replacement diagnostics must respect the same control and pending-write
+// exclusions as recall, including for a future or historical endpoint.
+export function memoryVisibility(
+  alias: 's' | 'old' | 'next' | 'sibling',
+  controls: ControlVisibility = 'hide-trigger-controls',
+) {
+  const pendingControl =
+    controls === 'hide-trigger-controls'
+      ? ' OR EXISTS (SELECT 1 FROM prospective_arming a WHERE a.child_id=o.operation_id)'
+      : '';
+  const conditions = [
+    `NOT EXISTS (SELECT 1 FROM write_operations w JOIN memory_operations o ON o.create_id=w.operation_id
+      WHERE w.target_page_id=${alias}.page_id AND w.action='create' AND w.state IN ('pending','completed')
+      AND (o.state IN ('pending','review')${pendingControl}))`,
+  ];
+  if (controls === 'hide-trigger-controls')
+    conditions.push(
+      `NOT EXISTS (SELECT 1 FROM prospective_memories p WHERE p.control_page_id=${alias}.page_id)`,
+      `NOT EXISTS (SELECT 1 FROM prospective_control_pages marker WHERE marker.page_id=${alias}.page_id)`,
+    );
+  return conditions.join(' AND ');
+}
+
 /** Callers supply the active registry join and the physically active sources alias s. */
 export function memoryWhere(
   filter: MemoryFilter,
@@ -104,22 +127,11 @@ export function memoryWhere(
   controls: ControlVisibility = 'hide-trigger-controls',
 ): { sql: string; params: SQLInputValue[] } {
   const at = instant(filter.as_of_iso ?? nowIso);
-  const pendingControl =
-    controls === 'hide-trigger-controls'
-      ? ' OR EXISTS (SELECT 1 FROM prospective_arming a WHERE a.child_id=o.operation_id)'
-      : '';
   const conditions = [
     "s.epistemic_status<>'archived'",
     's.valid_from<=?',
-    `NOT EXISTS (SELECT 1 FROM write_operations w JOIN memory_operations o ON o.create_id=w.operation_id
-      WHERE w.target_page_id=s.page_id AND w.action='create' AND w.state IN ('pending','completed')
-      AND (o.state IN ('pending','review')${pendingControl}))`,
+    memoryVisibility('s', controls),
   ];
-  if (controls === 'hide-trigger-controls')
-    conditions.push(
-      'NOT EXISTS (SELECT 1 FROM prospective_memories p WHERE p.control_page_id=s.page_id)',
-      'NOT EXISTS (SELECT 1 FROM prospective_control_pages marker WHERE marker.page_id=s.page_id)',
-    );
   const params: SQLInputValue[] = [at];
   if (!filter.include_history) {
     conditions.push(

@@ -1,4 +1,4 @@
-import { constants, copyFileSync, mkdtempSync, rmSync, statSync } from 'node:fs';
+import { constants, copyFileSync, mkdtempSync, realpathSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -30,16 +30,21 @@ function files(path: string) {
 /** SQLite can create -shm/-wal even on a read-only handle. For a quiescent
  * file use immutable mode. If committed pages may be in a WAL, read a private
  * copy including that WAL instead. Discard results on a concurrent change. */
-export function offlineSnapshot<T>(path: string, read: (db: DatabaseSync) => T) {
+export function offlineSnapshot<T>(requested: string, read: (db: DatabaseSync) => T) {
   let temp: string | undefined;
   let db: DatabaseSync | undefined;
   let failure: keyof typeof errors = 'unavailable_cache';
   const fail = (status: keyof typeof errors) => unchecked(status, errors[status]);
   try {
+    if (!statSync(requested, { throwIfNoEntry: false })) return fail('missing_cache');
+    // SQLite locates journals beside the real database, not its symlink.
+    const path = realpathSync.native(requested);
     const before = files(path);
     if (!before[0]) return fail('missing_cache');
     if (before[2]?.size) return fail('busy_cache');
-    const changed = () => files(path).some((s, i) => s?.stamp !== before[i]?.stamp);
+    const changed = () =>
+      realpathSync.native(requested) !== path ||
+      files(path).some((s, i) => s?.stamp !== before[i]?.stamp);
     let input = pathToFileURL(path).href + '?immutable=1';
     if (before[1]?.size) {
       temp = mkdtempSync(join(tmpdir(), 'notion-memory-inspect-'));

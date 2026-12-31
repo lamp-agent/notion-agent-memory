@@ -1,5 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { NOTION_ID_PATTERN } from '../domain/types.js';
+import { memoryVisibility } from '../storage/memory-store.js';
 import { decisionPair, reviewDecision } from '../storage/decision-review.js';
 import { offlineSnapshot, unchecked } from '../storage/offline-snapshot.js';
 
@@ -71,7 +72,9 @@ export function auditDecisions(path: string, source: string, scope: string, show
     if (
       !db
         .prepare(
-          "SELECT 1 FROM sources WHERE status='active' AND epistemic_status<>'archived' AND data_source_id=? AND scope=? LIMIT 1",
+          "SELECT 1 FROM sources s WHERE status='active' AND epistemic_status<>'archived' AND data_source_id=? AND scope=? AND " +
+            memoryVisibility('s') +
+            ' LIMIT 1',
         )
         .get(source, scope)
     )
