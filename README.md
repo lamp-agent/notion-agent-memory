@@ -12,6 +12,8 @@ Correct a decision on your phone. After the next sync, your agent can find it lo
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Node.js >= 24.22.1](https://img.shields.io/badge/Node.js-%3E%3D24.22.1-339933?logo=node.js&logoColor=white)](.nvmrc)
 [![Runtime Deps](https://img.shields.io/badge/Runtime%20Deps-2-38bdf8)](package.json)
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-lamp-agent-notion-agent-memory-70b71e7b/badge.svg)](https://www.tensorblock.co/mcp/servers/github-lamp-agent-notion-agent-memory-70b71e7b)
+
 
 **English** · **[简体中文](README.zh-CN.md)** · [10s Offline Demo](#try-it-in-10-seconds-zero-accounts-zero-api-keys) · [60s Setup](#60-second-setup-with-your-notion) · [Harness Guide](docs/HARNESS.md) · [Architecture](docs/ARCHITECTURE.md)
 

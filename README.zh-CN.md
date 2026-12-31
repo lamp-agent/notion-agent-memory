@@ -12,6 +12,8 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Node.js >= 24.22.1](https://img.shields.io/badge/Node.js-%3E%3D24.22.1-339933?logo=node.js&logoColor=white)](.nvmrc)
 [![Runtime Deps](https://img.shields.io/badge/Runtime%20Deps-2-38bdf8)](package.json)
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-lamp-agent-notion-agent-memory-70b71e7b/badge.svg)](https://www.tensorblock.co/mcp/servers/github-lamp-agent-notion-agent-memory-70b71e7b)
+
 
 [English](README.md) · **简体中文** · [10 秒免账号体验](#10-秒免账号体验零密钥零配置) · [60 秒接入你的 Notion](#60-秒接入你自己的-notion) · [Harness 接入指南](docs/HARNESS.md) · [系统架构](docs/ARCHITECTURE.md)
 
