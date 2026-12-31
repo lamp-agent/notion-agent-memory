@@ -24,7 +24,13 @@ npm link
 
 ## 2. 选择接入方式
 
-在 [Notion Integrations](https://www.notion.so/profile/integrations) 创建内部集成，给它授权访问目标数据库或根页。首次配置时，交互式终端可以隐藏令牌输入。已有配置的用户先阅读[升级和回退](UPGRADE.md#30-中文迁移说明)。试用不同数据源时用 `--env-file` 和 `--cache-path` 指定独立的配置文件和 SQLite 路径，后续命令使用相同的 `--env-file`。
+在 [Notion Integrations](https://www.notion.so/profile/integrations) 创建内部集成，给它授权访问目标数据库或根页。首次配置时，交互式终端可以隐藏令牌输入。已有配置的用户先阅读[升级和回退](UPGRADE.md#30-中文迁移说明)。请在仓库外的私有目录为不同数据源分别指定配置文件和 SQLite 路径。首次创建自定义配置文件时，保留 `init` 后的 `--`，避免 Node.js 尝试提前读取尚未创建的文件。后续命令使用相同的 `--env-file`。
+
+```sh
+notion-agent-memory init -- --database "<数据库链接>" --writes false --env-file ./reader.env --cache-path ./reader.sqlite
+```
+
+后续操作建议改用对应的绝对路径。下文使用默认配置文件。
 
 ### 只读接入已有数据库
 

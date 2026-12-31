@@ -66,6 +66,8 @@ test('read-only quickstart syncs an existing database, respects the chosen proje
   await init();
   delete env.NOTION_TOKEN;
   const before = await readFile(profile, 'utf8');
+  const unbound = JSON.parse(await run('context', '--format', 'json'));
+  assert.equal(unbound.scope_required.reason, 'missing_scope');
   assert.equal(parseEnv(before).KB_ENABLE_WRITES, 'false');
   const preview = JSON.parse(await run('scope', 'preview', '--json'));
   assert.equal(preview.configured_policy, 'explicit');
@@ -74,7 +76,9 @@ test('read-only quickstart syncs an existing database, respects the chosen proje
   await run('scope', 'bind', '--scope', 'catalog');
   assert.equal(await readFile(profile, 'utf8'), before);
   await run('scope', 'bind', '--scope', 'catalog', '--apply');
-  assert.doesNotMatch(await run('context'), /MySQL|billing|scope_required/);
+  const context = await run('context', '--format', 'json');
+  assert.equal(JSON.parse(context).scope, 'catalog');
+  assert.doesNotMatch(context, /MySQL|billing/);
   const recalled = await run('recall', '数据库', '--json');
   assert.ok(JSON.parse(recalled).hits.length > 0);
   assert.match(recalled, /PostgreSQL/);
@@ -85,6 +89,7 @@ test('read-only quickstart syncs an existing database, respects the chosen proje
     assert.match(config, /--guard-profile/);
   }
   assert.equal(existsSync(join(home, '.claude.json')), false);
+  assert.equal(existsSync(join(home, '.claude', 'settings.json')), false);
   assert.equal(existsSync(join(home, '.codex')), false);
   assert.equal(existsSync(join(f.dir, '.cursor')), false);
   await init();
