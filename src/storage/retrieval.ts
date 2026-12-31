@@ -478,7 +478,8 @@ export class RetrievalStore {
   private lexicalRows(
     input: RetrievalInput,
     limit: number,
-    projection?: { idsOnly: true } | { closedAt: string } | { scheduledAfter: string },
+    projection?:
+      { idsOnly: true } | { closedAt: string; inspect?: boolean } | { scheduledAfter: string },
   ) {
     const closedAt = projection && 'closedAt' in projection ? projection.closedAt : undefined;
     const scheduled =
@@ -503,7 +504,9 @@ export class RetrievalStore {
     // A historical match contributes only a page ID and a comparable lexical score.
     // Do not hydrate its text, context or citations as current evidence.
     const closed = closedAt
-      ? ' AND s.superseded_by_page_id IS NOT NULL AND s.valid_until<=?'
+      ? projection && 'inspect' in projection && projection.inspect
+        ? " AND s.epistemic_status='superseded' AND s.valid_until<=?"
+        : ' AND s.superseded_by_page_id IS NOT NULL AND s.valid_until<=?'
       : scheduled
         ? ` AND s.valid_from>? AND EXISTS(
         SELECT 1 FROM sources p WHERE p.superseded_by_page_id=s.page_id AND p.valid_from<=?
@@ -531,12 +534,10 @@ export class RetrievalStore {
     inspect?: Set<string>,
   ) {
     const scores = new Map<string, number>();
-    if (
-      !this.stmt(
-        "SELECT 1 FROM knowledge_edges INDEXED BY memory_successor WHERE edge_type='supersedes' LIMIT 1",
-      ).get()
-    )
-      return scores;
+    const linked = !!this.stmt(
+      "SELECT 1 FROM knowledge_edges INDEXED BY memory_successor WHERE edge_type='supersedes' LIMIT 1",
+    ).get();
+    if (!linked && !inspect) return scores;
     // A multi-token identifier may have matched only a shared number.
     const skip = !!live && new Set(tokenize(input.query)).size === 1;
     if (skip && !inspect) return scores;
@@ -545,6 +546,7 @@ export class RetrievalStore {
       100,
       {
         closedAt: memory.as_of_iso,
+        inspect: !!inspect,
       },
     );
     // A cold index can have a gap with no current hits. Retain only IDs
@@ -554,7 +556,7 @@ export class RetrievalStore {
       // With only a scheduled name as a clue, a gap can hide both sides.
       // Identify candidate pairs only. Never add future matches to ranking,
       // pins or quotes. The visibility-checked pair must itself be disputed.
-      if (!live && !closed.length) {
+      if (linked) {
         const scheduled = this.lexicalRows(
           {
             ...input,
@@ -566,7 +568,7 @@ export class RetrievalStore {
         for (const row of scheduled) inspect.add(String(row.page_id));
       }
     }
-    if (skip) return scores;
+    if (skip || !linked) return scores;
     const past = closed.filter((row) => -Number(row.rank) > live);
     if (!past.length) return scores;
     const seeds = [...new Set(past.map((row) => String(row.page_id)))];

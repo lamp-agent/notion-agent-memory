@@ -53,8 +53,13 @@ export async function runContext(argv: string[], options: ContextOptions = {}): 
   if (!Number.isSafeInteger(maxTokens) || maxTokens < 1 || maxTokens > 32768)
     throw new Error('--max-tokens must be an integer from 1 to 32768.');
   const cwd = resolve(options.cwd ?? process.cwd(), values.cwd ?? '.');
-  const scope = resolveScope(values.scope, !!values['auto-scope'], cwd);
-  const { env } = loadCliEnv({ ...options, cwd, envFile: values['env-file'] });
+  const scope = resolveScope(values.scope, !!values['auto-scope'], cwd, !!values.decisions);
+  const { env } = loadCliEnv({
+    ...options,
+    cwd,
+    envFile: values['env-file'],
+    ...(values.decisions ? { fallback: 'cache' as const } : {}),
+  });
   if (!env.NOTION_DATA_SOURCE_ID?.trim() && format === 'claude-hook')
     return formatClaudeHookJson(
       'Notion memory is unconfigured. Run notion-agent-memory init to connect it.',

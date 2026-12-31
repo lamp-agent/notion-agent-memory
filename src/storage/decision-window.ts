@@ -45,11 +45,7 @@ function blocked(row: Pair, at: string): DecisionCheck | undefined {
   return {
     action: 'confirm_before_use',
     reason,
-    scope: scopeLabel(
-      String(row.project),
-      String(row.prior_id),
-      row.prior_trust === 'external_untrusted',
-    ),
+    ...(row.prior_trust !== 'external_untrusted' ? { scope: String(row.project) } : {}),
     ...(typeof row.beginning === 'string' &&
     row.beginning <= at &&
     typeof row.cutoff === 'string' &&
@@ -84,6 +80,7 @@ export function checkText(check: DecisionCheck) {
 export class DecisionWindow {
   private readonly byPage;
   private readonly project;
+  private readonly core;
   private readonly selected;
   constructor(db: DatabaseSync) {
     const allowed =
@@ -99,19 +96,27 @@ export class DecisionWindow {
     ) ORDER BY old.page_id`,
     );
     this.project = db.prepare(allowed + ' ORDER BY old.page_id');
+    this.core = db.prepare(
+      allowed +
+        " AND (old.memory_tier='core' OR next.memory_tier='core') AND old.valid_from<=? ORDER BY old.page_id",
+    );
     this.selected = db.prepare(`SELECT s.scope,s.trust_tier,s.synced_at,s.valid_from,s.valid_until,
       s.last_edited_time,s.raw_properties_json FROM sources s
       JOIN active_data_sources d USING(data_source_id) WHERE s.page_id=? AND s.status='active'`);
   }
 
-  review(filter: MemoryFilter, at: string, ids?: readonly string[]) {
+  review(filter: MemoryFilter, at: string, ids?: readonly string[], coreOnly = false) {
     const checks = new Map<string, DecisionCheck>();
     if (ids && !ids.length) return checks;
     const scope = filter.scope ?? null;
     const tiers = new Set<string>(filter.tiers);
     const args = [scope, scope];
     const list = JSON.stringify(ids);
-    const pairs = ids ? this.byPage.iterate(...args, list, list) : this.project.iterate(...args);
+    const pairs = ids
+      ? this.byPage.iterate(...args, list, list)
+      : coreOnly
+        ? this.core.iterate(...args, at)
+        : this.project.iterate(...args);
     for (const row of pairs) {
       let item = blocked(row, at);
       if (!item) continue;

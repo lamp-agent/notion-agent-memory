@@ -73,7 +73,12 @@ export class MemoryExpansion {
 
   // Ordinary expansion may cross an asynchronous visual read. Batch checks
   // instead use the same selector and renderer synchronously in one snapshot.
-  private prepare(input: ExpandInput, at?: string, metadataOnly = false) {
+  private prepare(
+    input: ExpandInput,
+    at?: string,
+    mode: 'full' | 'selector' | 'supplement' = 'full',
+  ) {
+    const metadataOnly = mode !== 'full';
     const pageId = input.page_id === undefined ? undefined : normalizeId(input.page_id);
     const ids = input.chunk_ids;
     if (
@@ -146,13 +151,13 @@ export class MemoryExpansion {
       const decisions = decisionAt ? this.store.disclosure.decisionWindow : undefined;
       const decisionsFor =
         decisions && decisionAt
-          ? decisions.review(filter, decisionAt, metadataOnly ? undefined : pages)
+          ? decisions.review(filter, decisionAt, mode === 'supplement' ? undefined : pages)
           : undefined;
       const checks = [...new Set(pages.flatMap((id) => decisionsFor?.get(id) ?? []))];
       if (metadataOnly && decisionsFor) {
         if (checks[0]) throw new Error(checkText(checks[0]));
         // Also withhold disputed pages from cross-page supplemental lookup.
-        filter.withheld = [...decisionsFor.keys()];
+        if (mode === 'supplement') filter.withheld = [...decisionsFor.keys()];
       }
       const window = rows.slice(ids ? offset : 0, (ids ? offset : 0) + limit);
       return {
@@ -305,7 +310,7 @@ export class MemoryExpansion {
     const quote_checks = this.store.retrieval.withSnapshot(() => {
       const at = new Date().toISOString();
       return input.verify_quotes.flatMap(({ expand, quotes }) => {
-        const selection = this.prepare({ ...expand, limit: 16 }, at, true).read();
+        const selection = this.prepare({ ...expand, limit: 16 }, at, 'selector').read();
         const byId = new Map(selection.rows.map((row) => [row.chunk_id, row]));
         const narrow = expansionFor(
           this.store.disclosure,
@@ -345,8 +350,10 @@ export class MemoryExpansion {
       return this.store.retrieval.withSnapshot(() => {
         const now = new Date().toISOString();
         // All sources must still be current, even those ranked below the byte limit.
-        const sources = read_links.sources.map((selector) =>
-          this.prepare({ ...selector, limit: 16 }, now, true),
+        // Only the first filter drives cross-page retrieval. The other
+        // selectors have matching filters and need page-local checks.
+        const sources = read_links.sources.map((selector, index) =>
+          this.prepare({ ...selector, limit: 16 }, now, index === 0 ? 'supplement' : 'selector'),
         );
         const selections = sources.map((source) => source.read());
         return readLinks(this.store, read_links, selections, sources[0]!.filter);
@@ -360,14 +367,19 @@ export class MemoryExpansion {
       const request = 'find_mentions' in query ? query.find_mentions : query.read_around;
       return this.store.retrieval.withSnapshot(() => {
         const now = new Date().toISOString();
-        const { read, filter } = this.prepare({ ...request.expand, limit: 16 }, now, true);
+        const { read, filter } = this.prepare(
+          { ...request.expand, limit: 16 },
+          now,
+          'find_mentions' in query || query.read_around.trace ? 'supplement' : 'selector',
+        );
         // Validate both complete ordered selectors in this snapshot, even when
         // the first page later consumes all the space in the response.
         const primary = read();
         if ('find_mentions' in query)
           return findMentions(this.store, query.find_mentions, primary, filter);
         const { secondary } = query.read_around;
-        const other = secondary && this.prepare({ ...secondary, limit: 16 }, now, true).read();
+        const other =
+          secondary && this.prepare({ ...secondary, limit: 16 }, now, 'selector').read();
         return readAround(this.store, query.read_around, primary, filter, other);
       });
     }

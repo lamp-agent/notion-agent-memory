@@ -240,7 +240,23 @@ function layout(brief: ContextBrief, rankedCore?: BootstrapEntry[], locate?: Loc
     )
       selected.triggered_prospective_memories.push(alert);
   }
-  for (const warning of brief.warnings) add('warnings', '- ', oneLine(warning), Infinity, 'whole');
+  for (const warning of brief.warnings) {
+    if (add('warnings', '- ', oneLine(warning), Infinity, 'whole') !== undefined) continue;
+    if (warning.startsWith('Pause this change.') || warning.startsWith('Confirm the replacement')) {
+      if (
+        add('warnings', '- ', 'Pause. Confirm disputed dates or links.', Infinity, 'whole') ===
+        undefined
+      ) {
+        // Never make a truncated caution look like permission to proceed.
+        if (!brief.triggered_prospective_memories.length)
+          throw new Error(
+            'Context budget too small to show a disputed decision. Increase max_tokens.',
+          );
+        remaining = 0;
+      }
+      break;
+    }
+  }
 
   const cores = rankedCore ?? [...brief.global_core, ...brief.project_core];
   // Leave some room for a task-specific match when both profile and search have long excerpts.

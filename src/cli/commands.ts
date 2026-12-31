@@ -81,8 +81,12 @@ function citationUrl(
   );
 }
 
-function settings(envFile: string | undefined, options: Options) {
-  const { env, envFile: path } = loadCliEnv({ ...options, envFile });
+function settings(envFile: string | undefined, options: Options, cache = false) {
+  const { env, envFile: path } = loadCliEnv({
+    ...options,
+    envFile,
+    ...(cache ? { fallback: 'cache' as const } : {}),
+  });
   const homeDir = cliHome(options);
   const cwd = options.cwd ?? process.cwd();
   return { env, envFile: path, homeDir, cwd };
@@ -457,8 +461,8 @@ export async function runCommand(
     !z.union([z.iso.date(), z.iso.datetime({ offset: true })]).safeParse(at).success
   )
     throw new Error('--as-of needs an ISO date or timestamp with a time zone.');
-  const s = settings(values['env-file'], options);
-  const scope = resolveScope(values.scope, !!values['auto-scope'], s.cwd);
+  const s = settings(values['env-file'], options, !!values.decisions);
+  const scope = resolveScope(values.scope, !!values['auto-scope'], s.cwd, !!values.decisions);
   const result = await readCache(s, async (store) => {
     const provider = new OpenAICompatibleEmbeddings(loadEmbeddingConfig(s.env));
     const ranking = new MemoryRanking(

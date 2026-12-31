@@ -224,8 +224,12 @@ export class MemoryRanking {
       let checks: DecisionCheck[] | undefined;
       if (prior) {
         const window = this.store.disclosure.decisionWindow;
-        for (const hit of ranked.hits) prior.add(hit.page_id);
-        const withheld = window.review(verified, verified.as_of_iso, [...prior]);
+        const withheld =
+          ranked.withheld ??
+          window.review(verified, verified.as_of_iso, [
+            ...ranked.hits.map((h) => h.page_id),
+            ...ranked.lineage.flatMap((e) => [e.from_page_id, e.to_page_id]),
+          ]);
         checks = [...new Set(withheld.values())];
         ranked.hits = ranked.hits.filter((h) => !withheld.has(h.page_id));
         ranked.lineage = ranked.lineage.filter(
@@ -460,6 +464,16 @@ export class MemoryRanking {
         }
       }
     }
+    // A disputed match should not displace another independent page from
+    // a small limit. Explicit history can add lineage after ranking.
+    const withheld =
+      inspect && !history
+        ? this.store.disclosure.decisionWindow.review(memory, memory.as_of_iso, [
+            ...hits.keys(),
+            ...inspect,
+          ])
+        : undefined;
+    if (withheld) for (const id of withheld.keys()) hits.delete(id);
     const ordered = [...hits.values()].sort(
       (a, b) =>
         b.memory_score - a.memory_score ||
@@ -535,6 +549,7 @@ export class MemoryRanking {
     }
     return {
       hits: ranked,
+      withheld,
       support,
       ...(transcriptHeaders?.size ? { transcriptHeaders } : {}),
       ...(readingPlan ? { readingPlan } : {}),
@@ -604,6 +619,29 @@ export class MemoryRanking {
           ...(input.scope === undefined ? {} : { scope: input.scope }),
         };
         const coreFilter = { ...filter, includeGlobalScopes: globalBrief || layerCore };
+        // A cold gap can have no currently eligible page on either side.
+        // Check core replacements before iterating active rows, in exactly
+        // the scopes selected by this bootstrap.
+        const withheld = new Map<string, DecisionCheck>();
+        if (input.decision_context) {
+          const scopes = globalBrief
+            ? ['', 'global']
+            : layerCore
+              ? [input.scope, '', 'global']
+              : [input.scope];
+          for (const scope of new Set(scopes)) {
+            const checks = this.store.disclosure.decisionWindow.review(
+              { ...(scope === undefined ? {} : { scope }) },
+              as_of_iso,
+              undefined,
+              true,
+            );
+            for (const [id, check] of checks) {
+              withheld.set(id, check);
+              warnings.add(checkText(check));
+            }
+          }
+        }
         // Layered selection can pass over an oversized envelope, so read further
         // candidates lazily until even a plain core line cannot fit.
         const coreRows = flexible
@@ -620,9 +658,10 @@ export class MemoryRanking {
         const add = (m: BootstrapRow, share: number, coreCount = 0) => {
           if (input.decision_context) {
             const decisions = this.store.disclosure.decisionWindow;
-            const check = decisions
-              .review({ scope: m.scope }, as_of_iso, [m.page_id])
-              .get(m.page_id);
+            const check =
+              m.memory_tier === 'core'
+                ? withheld.get(m.page_id)
+                : decisions.review({ scope: m.scope }, as_of_iso, [m.page_id]).get(m.page_id);
             if (check) {
               warnings.add(checkText(check));
               return false;

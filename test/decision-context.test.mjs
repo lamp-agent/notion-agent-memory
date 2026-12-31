@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { dirname } from 'node:path';
+import { writeFileSync, mkdirSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { runCommand } from '../dist/cli/commands.js';
 import { runContext } from '../dist/cli/context.js';
 import { provision, replace } from './decision-fixture.mjs';
-import { stdioMeta } from './final-runtime-fixture.mjs';
+import { stdioMeta, rich } from './final-runtime-fixture.mjs';
 
 const future = '2030-03-01T00:00:00.000Z';
 const moved = '2027-03-01T00:00:00.000Z';
@@ -108,6 +109,7 @@ test('a partial reschedule pauses only the disputed choice, including a gap or o
     const reader = await f.launch({ models: false, writes: false, freshCache: true });
     await sync(reader);
     const cold = await recall(reader);
+    if (first === 'prior') assert.ok(!JSON.stringify(cold).includes(old.replaceAll('-', '')));
     // A scheduled successor's name can be the only clue. Its future text
     // cannot be quoted as current evidence.
     for (const query of ['MySQL', 'PostgreSQL']) {
@@ -243,6 +245,9 @@ test('session bootstrap and both MCP prompts pause a disputed core item without 
   const { app, f, old, next, edit, separate } = await scenario(t);
   for (const id of [old, next]) {
     const p = f.pages.get(id);
+    // This case is authored by a person. A cold index correctly demotes
+    // unverified bot-authored core pages to ordinary semantic memories.
+    p.created_by = f.actors.person;
     p.properties.Tier.select = { name: 'core' };
     p.last_edited_time = f.time();
     p.last_edited_by = f.actors.person;
@@ -254,6 +259,16 @@ test('session bootstrap and both MCP prompts pause a disputed core item without 
     as_of_iso: between,
     decision_context: true,
   });
+  const fresh = await f.launch({ models: false, writes: false, freshCache: true });
+  await sync(fresh);
+  const cold = await fresh.call('memory_bootstrap', {
+    scope,
+    as_of_iso: between,
+    decision_context: true,
+  });
+  assert.match(cold.warnings.join(' '), /Confirm/);
+  assert.doesNotMatch(cold.context, /MySQL|PostgreSQL/);
+  await fresh.stop();
   assert.match(boot.context, new RegExp(separate));
   assert.match(boot.warnings.join(' '), /Confirm/);
   assert.doesNotMatch(boot.context, /MySQL|PostgreSQL|SQLite/);
@@ -275,9 +290,25 @@ test('session bootstrap and both MCP prompts pause a disputed core item without 
 });
 
 test('a bounded response never drops the decision warning to fit a disputed excerpt', async (t) => {
-  const { app, old, edit } = await scenario(t);
+  const { app, old, edit, options } = await scenario(t);
   edit(old, moved);
   await sync(app);
+  const short = await runContext(
+    [
+      '--decisions',
+      '--query',
+      'Database',
+      '--scope',
+      scope,
+      '--as-of',
+      between,
+      '--max-tokens',
+      '220',
+    ],
+    options,
+  );
+  assert.match(short, /Confirm/);
+  assert.ok(Buffer.byteLength(short) <= 220);
   for (const max_tokens of [725, 850, 1600, 3500]) {
     const result = await recall(app, {
       max_tokens,
@@ -288,4 +319,97 @@ test('a bounded response never drops the decision warning to fit a disputed exce
     assert.ok(result.tokens_used <= max_tokens);
   }
   await app.stop();
+});
+test('two incompatible proposals include the retained boundary and never turn an expired page into current evidence', async (t) => {
+  const { app, edit, old, next } = await scenario(t);
+  edit(old, moved);
+  await app.call('kb_sync', { page_id: old });
+  edit(next, between);
+  await app.call('kb_sync', { page_id: next });
+  const at = '2029-06-01T00:00:00.000Z';
+  const report = await recall(app, { as_of_iso: at });
+  paused(report, future);
+  const details = await app.call('memory_expand', {
+    decision_context: true,
+    scope,
+    as_of_iso: at,
+    page_id: old,
+  });
+  assert.equal(details.decision_checks[0].indexed_boundary, future);
+  assert.doesNotMatch(JSON.stringify(details), /MySQL/);
+  await app.stop();
+});
+
+test('a cold gap, an inaccessible successor and a one-hit limit keep other decisions available', async (t) => {
+  const { app, f, old, next, edit, separate } = await scenario(t);
+  edit(old, moved);
+  await sync(app);
+  const one = await recall(app, { limit: 1, query: 'MySQL Database' });
+  assert.equal(one.hits[0].page_id, separate);
+  assert.equal(one.decision_checks[0].action, 'confirm_before_use');
+  const independent = f.page('PostgreSQL backup ticket', f.sources[0], scope);
+  f.append(independent, {
+    type: 'paragraph',
+    paragraph: { rich_text: rich('PostgreSQL backup owner.') },
+  });
+  const fresh = await f.launch({ models: false, writes: false, freshCache: true });
+  await sync(fresh);
+  const search = await recall(fresh, { query: 'PostgreSQL' });
+  assert.equal(search.decision_checks[0].reason, 'dates_disagree');
+  assert.deepEqual(
+    search.hits.map((h) => h.page_id),
+    [independent.id],
+  );
+  assert.ok(!JSON.stringify(search).includes(next));
+  await fresh.stop();
+  f.pages.get(old).properties['Superseded By'].relation = [];
+  f.pages.get(next).in_trash = true;
+  // Drop the unrelated project too so there are no replacement edges.
+  for (const p of f.pages.values())
+    if (p.properties.Scope.rich_text[0]?.plain_text === 'billing') p.in_trash = true;
+  const empty = await f.launch({ models: false, writes: false, freshCache: true });
+  await sync(empty);
+  const orphan = await recall(empty, { query: 'MySQL' });
+  assert.deepEqual(orphan.hits, []);
+  assert.equal(orphan.decision_checks[0].action, 'confirm_before_use');
+  assert.doesNotMatch(JSON.stringify(orphan), /MySQL|PostgreSQL/);
+  await empty.stop();
+  await app.stop();
+});
+
+test('opted-in CLI reads preserve exact project names and discover a token-free project cache', async (t) => {
+  const { app, f, options } = await scenario(t);
+  const exact = ' catalog ';
+  const other = f.page('glacier padded', f.sources[0], exact);
+  f.append(other, {
+    type: 'paragraph',
+    paragraph: { rich_text: rich('glacier belongs to padded project.') },
+  });
+  await sync(app);
+  await app.stop();
+  const homeDir = options.homeDir;
+  const project = join(homeDir, 'project');
+  mkdirSync(project);
+  mkdirSync(join(homeDir, '.notion-agent-memory'), { recursive: true });
+  writeFileSync(
+    join(homeDir, '.notion-agent-memory', '.env'),
+    'NOTION_TOKEN=fixture-notion\nNOTION_DATA_SOURCE_ID=' +
+      f.sources[1] +
+      '\nKB_CACHE_PATH=empty.sqlite',
+  );
+  writeFileSync(
+    join(project, '.env'),
+    'NOTION_DATA_SOURCE_ID=' + f.sources[0] + '\nKB_CACHE_PATH=' + f.cache,
+  );
+  writeFileSync(join(project, '.notion-memory.json'), JSON.stringify({ scope: exact }));
+  for (const args of [['--scope', exact], ['--auto-scope']]) {
+    const local = { cwd: project, homeDir, env: {} };
+    const flags = [...args, '--decisions', '--as-of', between];
+    const hit = await runCommand('recall', ['glacier', ...flags], local);
+    const brief = await runContext(['--query', 'glacier', ...flags], local);
+    for (const output of [hit, brief]) {
+      assert.match(output, /padded/);
+      assert.doesNotMatch(output, /backups use/);
+    }
+  }
 });

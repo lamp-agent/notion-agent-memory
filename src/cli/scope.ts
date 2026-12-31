@@ -46,11 +46,12 @@ export function resolveScope(
   scope: string | undefined,
   autoScope: boolean,
   cwd: string,
+  exact = false,
 ): string | undefined {
   if (scope !== undefined) {
     if (autoScope) throw new Error('Choose one of --scope and --auto-scope.');
     if (!scope.trim()) throw new Error('--scope needs a nonempty name.');
-    return scope.trim();
+    return exact ? scope : scope.trim();
   }
   if (!autoScope) return;
   const current = resolve(cwd);
@@ -65,7 +66,7 @@ export function resolveScope(
       }
       if (typeof name !== 'string' || !name.trim())
         throw new Error('Expected a nonempty scope in ' + override);
-      return name.trim();
+      return exact ? name : name.trim();
     }
     if (existsSync(join(dir, '.git'))) return inferredName(originName(dir) ?? basename(dir));
     if (dirname(dir) === dir) return inferredName(basename(current));
