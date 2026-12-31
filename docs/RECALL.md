@@ -32,6 +32,23 @@ For a 2.x control, use `--personal-legacy` with the same runner files. It suppli
 
 The public datasets use a single personal scope. Synthetic pages can share timestamps. Pages synced separately or carrying different valid dates may need more space. These measurements cover evidence shown in the tool response. They cannot measure cross-project isolation, prove an agent adopted the right decision or establish the behavior of a live Notion workspace.
 
+### Evidence coverage in the 3.0 preview
+
+These results compare the [reference](https://github.com/lamp-agent/notion-agent-memory/commit/538df3974aca258d0fcd77ca139e112b71990bba) and [development build](https://github.com/lamp-agent/notion-agent-memory/commit/1270cdc845384d85e32709190b801e2cbca62026) using the same development runner scripts and the two profiles above. The 3.0 profile charges validity and project information against the same 8,192-byte first response. Each cell gives the number of questions meeting the criterion, in reference → development order. The last two columns include one optional linked read. A dash means this combination was not measured.
+
+| Visible evidence                        | Tasks | First response | With 3 KiB follow-up | With 8 KiB follow-up |
+| --------------------------------------- | ----: | -------------: | -------------------: | -------------------: |
+| Bilingual notes, target quotation       |    64 |        44 → 44 |              55 → 55 |              61 → 61 |
+| Bilingual notes, whole target paragraph |    64 |        32 → 30 |              32 → 30 |              38 → 38 |
+| LoCoMo, separate turns                  | 1,527 |      910 → 883 |            994 → 968 |        1,035 → 1,023 |
+| LoCoMo, one transcript per session      | 1,527 |      939 → 905 |            982 → 951 |                    — |
+| MobileMem, retrospective                | 1,317 |      589 → 540 |            780 → 739 |            957 → 936 |
+| MobileMem, temporal                     |    56 |        19 → 19 |              22 → 21 |              26 → 26 |
+
+LoCoMo and MobileMem require every marked turn in full. The [transcript run](TRANSCRIPTS.md) used `--dialogue-overviews`. It found every required page for 1,303 reference and 1,300 development questions after the follow-up. Finding a page can still leave a required sentence out of view. The two LoCoMo rows use the same questions and the two note rows use the same notes.
+
+On the development build, widening the read preserved the first response for every paired question. For separate LoCoMo turns, 55 questions gained full coverage and none lost it. Mean follow-up bytes per question rose from 2,889 to 8,029. For retrospective MobileMem, 198 gained and one lost full coverage as the reader selected different passages. Mean bytes rose from 2,815 to 7,931. At equal limits the reference still covered more questions on both datasets. These development measurements and the [independent handoff trials](HANDOFF-RESULTS.md) evaluate different outcomes.
+
 ## Compare first and repeated queries
 
 Use a checkout built as above and a second trusted build of [the 2.x comparison point](https://github.com/lamp-agent/notion-agent-memory/commit/538df3974aca258d0fcd77ca139e112b71990bba). Each build needs its own dependencies. The command executes code from both paths. The default candidate is the checkout containing the script. To compare installed packages, pass the two package roots containing `dist/` as `--baseline` and `--candidate`.

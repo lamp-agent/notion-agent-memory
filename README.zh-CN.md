@@ -247,7 +247,7 @@ notion-agent-memory doctor
 
 ## 实测性能指标
 
-用[跨会话交接评测](docs/HANDOFF.md#中文)检查另一个客户端能否根据改过日期的决定交付正确配置，并引用它实际看到的原文。默认只跑本地模拟库，真实客户端需要显式选用。[首轮 Codex 实测](docs/HANDOFF-RESULTS.md)列出了冻结版本的正确交付率、实际成本和待验项。
+用[跨会话交接评测](docs/HANDOFF.md#中文)检查另一个客户端能否根据改过日期的决定交付正确配置，并引用它实际看到的原文。默认只跑本地模拟库，真实客户端需要显式选用。[两轮 Codex 实测](docs/HANDOFF-RESULTS.md)列出了冻结版本的正确交付率、实际成本和待验项。
 
 [离线记忆召回评测](docs/RECALL.md)分别统计前 5 条、前 10 条结果找齐证据会话的比例，并在 LongMemEval_S 和 LoCoMo10 上检查 8 KiB 预算内实际返回了多少完整证据。 [MobileMem 时序评测](docs/RECALL.md#check-earlier-evidence-at-the-time-of-a-question)按提问时间截断记录，检查最新消息也匹配时，能否找回更早会话中的原文。
 
