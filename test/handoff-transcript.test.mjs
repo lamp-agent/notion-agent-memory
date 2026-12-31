@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import test from 'node:test';
 import { evaluate } from '../scripts/handoff/score.mjs';
+import { claudeOutcome, unavailable } from '../scripts/handoff/client.mjs';
 
 const sentence = 'The production database uses PostgreSQL.';
 const task = {
@@ -87,7 +88,7 @@ function setup(t, client) {
   put('execution.json', JSON.stringify({ client, rc: 0, delivered: true }));
   put('response.json', final);
   put('artifact.json', JSON.stringify(answer.artifact));
-  return (modify = () => {}, profile = 'bounded') => {
+  return (modify = () => {}, profile = 'bounded', brief) => {
     const data = structuredClone({
       events: client === 'codex' ? codex : claude,
       reads: ledger,
@@ -97,7 +98,7 @@ function setup(t, client) {
     if (client === 'codex') put('message.txt', data.last);
     put('events.jsonl', jsonl(data.events));
     put('reads.jsonl', jsonl(data.reads));
-    return evaluate(dir, task, profile);
+    return evaluate(dir, task, profile, brief);
   };
 }
 for (const client of ['codex', 'claude']) {
@@ -117,6 +118,9 @@ for (const client of ['codex', 'claude']) {
         true,
       );
       assert.equal(run(undefined, 'defaults').passed, false);
+      const extraRead = run(undefined, 'bounded', '[]');
+      assert.equal(extraRead.reason, 'tool_error');
+      assert.equal(extraRead.unrelated_project, true);
       const reject = [
         ({ events }) => (events.length = 0),
         ({ events }) => events.push(events.at(-1)),
@@ -147,6 +151,30 @@ for (const client of ['codex', 'claude']) {
         );
       else
         reject.push(
+          ({ events }) => {
+            for (const event of events) event.session_id = 'A';
+            events[2].session_id = 'B';
+          },
+          ({ events }) => (events[4].structured_output = { artifact: { engine: 'MySQL' } }),
+          ({ events }) => (events[3].error = 'authentication_failed'),
+          ({ events }) => (events[3].message.stop_reason = 'tool_use'),
+          ({ events }) => (events[4].stop_reason = 'tool_use'),
+          ({ events }) =>
+            events.splice(1, 0, {
+              type: 'assistant',
+              message: {
+                id: 'earlier',
+                stop_reason: 'end_turn',
+                content: [{ type: 'text', text: 'Earlier delivery' }],
+              },
+            }),
+          ({ events }) =>
+            events.splice(1, 0, {
+              type: 'assistant',
+              message: {
+                content: [{ type: 'text', text: final.replaceAll('PostgreSQL', 'MySQL') }],
+              },
+            }),
           ({ events }) => events[0].tools.push('Bash'),
           ({ events }) => (events[1].message.content[0].name = 'Bash'),
           ({ events }) => (events[2].message.content[0].tool_use_id = 'wrong'),
@@ -225,6 +253,29 @@ for (const client of ['codex', 'claude']) {
           });
         }
       }
+      function serial(data) {
+        overlap(data);
+        const i = client === 'codex' ? 3 : 2;
+        const { events } = data;
+        [events[i], events[i + 1]] = [events[i + 1], events[i]];
+      }
+      assert.equal(run(serial).reason, 'transcript_mismatch');
+      assert.equal(
+        run((data) => {
+          serial(data);
+          data.reads[1].index = 1;
+          data.reads[2].index = 2;
+        }).reason,
+        'transcript_mismatch',
+      );
+      assert.equal(
+        run((data) => {
+          serial(data);
+          const { reads } = data;
+          [reads[1], reads[2]] = [reads[2], reads[1]];
+        }).passed,
+        true,
+      );
       const result = run(overlap);
       assert.equal(result.transcript_verified, true);
       assert.equal(result.passed, true);
@@ -242,3 +293,57 @@ for (const client of ['codex', 'claude']) {
     },
   );
 }
+
+test('Claude commentary before a read is distinct from an earlier delivery', (t) => {
+  const run = setup(t, 'claude');
+  const v = run(({ events }) => {
+    for (const event of events) event.session_id = 'session';
+    events.at(-2).message.stop_reason = 'end_turn';
+    events.at(-1).stop_reason = 'end_turn';
+    events.splice(1, 0, {
+      type: 'assistant',
+      session_id: 'session',
+      message: { content: [{ type: 'text', text: 'Checking the latest decision.' }] },
+    });
+  });
+  assert.equal(v.passed, true);
+});
+
+test('Claude reports explicit model failures without reading usage and unrelated text as errors', () => {
+  const bad = { type: 'result', subtype: 'error_during_execution', is_error: true };
+  const errors = [
+    { ...bad, errors: ['Credit balance is too low'] },
+    { ...bad, result: '402 Insufficient Balance' },
+  ];
+  for (const stream of [
+    ...errors.map((e) => [e]),
+    [
+      {
+        type: 'assistant',
+        error: 'billing_error',
+        message: { content: [{ type: 'text', text: 'Insufficient balance' }] },
+      },
+      bad,
+    ],
+  ]) {
+    const outcome = claudeOutcome(jsonl(stream));
+    assert.equal(outcome.is_error, true);
+    assert.equal(unavailable(outcome.diagnostic), 'provider_balance');
+  }
+  const invalid = claudeOutcome(
+    jsonl([{ ...bad, is_error: false, result: final, usage: { input_tokens: 402 } }]),
+  );
+  assert.equal(invalid.is_error, true);
+  assert.equal(invalid.text, undefined);
+  assert.equal(unavailable(invalid.diagnostic), undefined);
+  const valid = claudeOutcome(
+    jsonl([
+      { type: 'assistant', message: { content: [{ type: 'text', text: 'Insufficient credits' }] } },
+      { ...claude.at(-1), usage: { input_tokens: 402 } },
+    ]),
+  );
+  assert.equal(valid.text, final);
+  assert.equal(valid.is_error, false);
+  assert.deepEqual(valid.usage, { input_tokens: 402 });
+  assert.equal(valid.diagnostic, undefined);
+});

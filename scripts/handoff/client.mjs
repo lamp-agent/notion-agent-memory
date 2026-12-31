@@ -247,6 +247,32 @@ function usageCounters(value) {
   );
 }
 
+// Read diagnostics from explicit failure fields only. Numerical usage or
+// ordinary assistant text can contain numbers resembling HTTP status codes.
+export function claudeOutcome(stream) {
+  const messages = records(stream);
+  const result = messages.findLast((e) => e.type === 'result');
+  const errors = messages.filter(
+    (e) =>
+      e.error || e.is_error || e.errors?.length || (e.type === 'result' && e.subtype !== 'success'),
+  );
+  if (result && result.is_error === false && !errors.length)
+    return { text: result.result, usage: usageCounters(result.usage), is_error: false };
+  const details = errors
+    .flatMap((e) => [
+      e.result,
+      e.error?.message,
+      e.error,
+      ...(Array.isArray(e.errors) ? e.errors : []),
+      ...(e.type === 'assistant' && Array.isArray(e.message?.content)
+        ? e.message.content.filter((b) => b.type === 'text').map((b) => b.text)
+        : []),
+    ])
+    .filter((x) => typeof x === 'string')
+    .join('\n');
+  return { diagnostic: details, usage: usageCounters(result?.usage), is_error: true };
+}
+
 // The model supplies JSON. The controller materializes the file and the
 // evaluator opens it separately. Do not count this as an agent filesystem edit.
 export async function runClient({
@@ -276,11 +302,11 @@ export async function runClient({
     diagnostic = '';
   try {
     if (client === 'claude') {
-      const msg = records(events).findLast((event) => event.type === 'result');
-      result.usage = usageCounters(msg.usage);
-      result.is_error = !!msg.is_error;
-      if (!result.is_error) text = msg.result;
-      else diagnostic = String(msg.result ?? msg.error?.message ?? '');
+      const outcome = claudeOutcome(events);
+      result.usage = outcome.usage;
+      result.is_error = outcome.is_error;
+      if (!result.is_error) text = outcome.text;
+      else diagnostic = outcome.diagnostic;
     } else {
       for (const event of records(events)) {
         if (event.type === 'turn.completed') result.usage = usageCounters(event.usage);

@@ -199,11 +199,10 @@ export function evaluate(dir, world, profile = 'bounded', brief) {
     const events = reads(dir);
     const usage = budget(events, profile);
     cost = { ...cost, ...usage };
+    const toolEvidence = observed(events);
     const shown =
-      brief === undefined
-        ? observed(events)
-        : new Map(decode(brief).map((p) => [p.page_id, p.text]));
-    const unrelated_project = [...shown.keys()].some((id) => world.alien.has(id));
+      brief === undefined ? toolEvidence : new Map(decode(brief).map((p) => [p.page_id, p.text]));
+    const unrelated_project = [...world.alien].some((id) => shown.has(id) || toolEvidence.has(id));
     cost = {
       ...cost,
       unrelated_project,
