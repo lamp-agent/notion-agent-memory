@@ -74,6 +74,28 @@ The report records build hashes, importer and runner hashes, question IDs, input
 
 Use the synthetic tests in `test/focused-excerpt.test.mjs`, `test/superseded-recall.test.mjs` and `test/recall-quality.test.mjs` to check passage visibility, trust labels, byte budgets, replacement timing, page diversity and isolation of evaluation labels.
 
+## Compare full sessions with SQLite BM25
+
+To isolate page selection, compare the project's personal-scope L1 reader with two text-only search controls. Use the same cleaned LongMemEval_S file as above. The [runner](../scripts/bench-lexical.mjs) checks the dataset digest before and after the run.
+
+```sh
+node scripts/bench-lexical.mjs /path/to/longmemeval_s_cleaned.json > lexical.json
+```
+
+All three readers see the question and the same full sessions in source order. Each session is one document containing all user and assistant turns. Each reader returns up to ten documents per question. Only the scorer receives the answer labels and original identifiers. The rankers see no role or time metadata. The two controls create separate in-memory FTS5 tables with `unicode61` and `porter unicode61`. The query uses the distinct `unicode61` tokens as quoted alternatives, with no stop-word list. The Porter table applies stemming after this step. BM25 ties use input order. Empty results stay in the denominator.
+
+For each measure, `summary` reports the project score in `project` and each control’s score in `correct`. A win means only the project passed that question, a loss means only that control passed it. Ties include shared failures. The per-question records include positions and input digests for auditing. Keep them private.
+
+We ran the [benchmark](https://github.com/lamp-agent/notion-agent-memory/commit/acc0f6dccfab2644e7ef431c46035467a5011811) with Node.js 24.22.1 and SQLite 3.53.4. Across 470 questions and 22,419 session positions, the project found all required pages more often at ten results. Both controls placed an evidence session first more often. Numbers in parentheses give project wins, ties and losses against that control.
+
+| Measure | Project |        Unicode BM25 |         Porter BM25 |
+| ------- | ------: | ------------------: | ------------------: |
+| Hit@1   |     410 | 414 (13 / 440 / 17) | 412 (18 / 432 / 20) |
+| All@5   |     398 | 394 (17 / 440 / 13) | 400 (13 / 442 / 15) |
+| All@10  |     435 |  425 (16 / 448 / 6) |  431 (11 / 452 / 7) |
+
+These are small differences on a known dataset. For All@10, exploratory two-sided exact sign tests give `p = 0.0525` and `p = 0.4807` respectively, without adjustment for multiple comparisons. The controls only rank text. They do not perform the project's access checks or render evidence. This comparison measures neither answer quality nor latency.
+
 ## Check the actual words in long overviews
 
 For multi-line conversation notes, use the [session transcript benchmark](TRANSCRIPTS.md). It follows each marked turn to its exact position inside the merged paragraph and reports which turns are lost or recovered between two runs.
