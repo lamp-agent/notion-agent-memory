@@ -50,7 +50,7 @@ function snapshot(text, index) {
 
 export const sessionCorpus = Object.freeze({ datasetSha, stamp, snapshot });
 
-async function retrieve({ sessions, query }, settings = options) {
+export async function retrieve({ sessions, query }, settings = options) {
   const store = new SqliteStore(':memory:');
   try {
     const now = () => Date.parse(stamp);
