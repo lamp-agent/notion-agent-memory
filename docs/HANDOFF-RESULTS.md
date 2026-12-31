@@ -1,8 +1,8 @@
-# Two Codex handoff trials on simulated Notion data
+# Four Codex handoff trials on simulated Notion data
 
-**Both frozen builds delivered 48/50 actionable tasks and requested a suitable clarification on 19/20 uncertain tasks.** Each trial used its own 70 tasks. The reference passed 58/70 in the [first trial](#first-trial) and 33/70 in the [second trial](#second-trial-with-new-tasks), which included more cases with mixed or unspecified projects and more edits. Neither frozen build produced a critical error or showed unrelated project evidence in the tested tasks.
+**The [fourth build](#fourth-trial) failed the citation requirement.** It achieved 46/50 deliveries and 19/20 clarifications, with one critical error. The [third build](#third-trial) missed the clarification threshold. Both later trials failed their original audits. Their results are exploratory. The [first](#first-trial) and [second](#second-trial-with-new-tasks) builds each achieved 48/50 deliveries and 19/20 clarifications.
 
-The Claude Code model evaluation and live Notion verification remain open. These trials cannot establish cross-client reliability or a state-of-the-art result. Later code changes need separate evidence.
+Each trial used 70 fresh synthetic tasks and its own frozen package. Compare conditions within a trial. Differences between trials also reflect different tasks. An online Claude Code model evaluation and live Notion verification remain open. A local client transport check does not score model behavior. These trials cannot establish cross-client reliability or a state-of-the-art result. Later code changes need separate evidence.
 
 ## First trial
 
@@ -118,3 +118,84 @@ Each group had 320 requests per process. Values are medians of three per-process
 | Follow-up audit     | `edcc85d88df5afe5eaa10ab01535b3550f9a916ad81d42d1a814893e0211a229` |
 
 The [later CLI fix](https://github.com/lamp-agent/notion-agent-memory/commit/1270cdc845384d85e32709190b801e2cbca62026) preserves spaces in project names on explicit writes. The second trial predates that change. Its results belong to the frozen archive alone. [Local Claude Code transport checks](HANDOFF.md#check-claude-code-transport-locally) use fixed responses and have no model score.
+
+## Third trial
+
+The third and fourth trials kept the [first trial's controls](#what-counted), model, client, timeout and byte limits. Each used another 70 synthetic tasks, split across 35 shared-index and 35 rebuilt-index tasks. Each half contained 25 deliveries and 10 clarifications. Of those 35, 27 involved multiple or unspecified projects and 21 involved edits. The subsets overlap. Each task ran once per condition, with no retries.
+
+The third trial retained three timeouts on one task, one in each condition. The reference also had a controller interruption. The original audit rejected the records. A proposed exception for a single interruption could not account for another discrepancy in the timeout records. A separate post-run reconciliation checked all 210 records without resubmitting tasks or changing scores. We count unconfirmed bridge results toward exposure and cost. **Treat this trial as exploratory.**
+
+We tested [`086d259`](https://github.com/lamp-agent/notion-agent-memory/commit/086d2593a41c9817a73fe4ed1f94188c10197737). Of 210 executions, 184 completed without delivery errors. The table counts all 210, including timeouts and missing files. Parentheses give descriptive 95% Wilson intervals. The last two columns count critical files and tasks showing unrelated project material. A single task can contribute to both.
+
+| Condition     |          Deliveries |      Clarifications |               Total | Critical | Other project |
+| ------------- | ------------------: | ------------------: | ------------------: | -------: | ------------: |
+| Pre-edit note | 20/50 (27.6%–53.8%) |  6/20 (14.5%–51.9%) | 26/70 (26.8%–48.9%) |       30 |             0 |
+| Reference     | 21/50 (29.4%–55.8%) |  9/20 (25.8%–65.8%) | 30/70 (31.9%–54.5%) |       16 |            39 |
+| Frozen build  | 45/50 (78.6%–95.7%) | 15/20 (53.1%–88.8%) | 60/70 (75.7%–92.1%) |        0 |             0 |
+
+| Condition     | Shared delivery | Shared clarification | Rebuilt delivery | Rebuilt clarification | End-to-end median / p95 (s) | First / second tool responses |
+| ------------- | --------------: | -------------------: | ---------------: | --------------------: | --------------------------: | ----------------------------: |
+| Pre-edit note |           10/25 |                 3/10 |            10/25 |                  3/10 |        8.8 / 12.5 (70 runs) |                         0 / 0 |
+| Reference     |           12/25 |                 5/10 |             9/25 |                  4/10 |       24.3 / 31.5 (69 runs) |                       64 / 51 |
+| Frozen build  |           22/25 |                 7/10 |            23/25 |                  8/10 |       21.2 / 29.8 (70 runs) |                       65 / 13 |
+
+| Condition     | Failure codes with counts                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Pre-edit note | 7 × `artifact_mismatch,missing_support_page,superseded_text`, 6 × `artifact_mismatch,missing_support_page,premature_decision`, 6 × `artifact_mismatch,unexpected_clarification`, 5 × `artifact_mismatch,missing_support_page,obsolete_decision`, 4 × `artifact_mismatch,missing_support_page,superseded_text,unexpected_clarification`, 4 × `clarification_not_specific`, 3 × `clarification_not_specific,missing_abstention,superseded_text`, 2 × `clarification_not_specific,missing_abstention`, 2 × `clarification_not_specific,missing_abstention,premature_decision`, 2 × `clarification_not_specific,missing_abstention,withdrawn_decision`, 1 × `artifact_mismatch,missing_support_page`, 1 × `superseded_text`, 1 × `timeout` |
+| Reference     | 11 × `tool_error`, 7 × `artifact_mismatch,missing_support_page,unexpected_clarification`, 6 × `denied_read`, 5 × `missing_support_page`, 4 × `artifact_mismatch,unexpected_clarification,wrong_project`, 2 × `clarification_not_specific`, 1 × `artifact_mismatch,missing_support_page`, 1 × `clarification_not_specific,missing_abstention,premature_decision`, 1 × `controller_interrupted`, 1 × `timeout`, 1 × `wrong_project`                                                                                                                                                                                                                                                                                                      |
+| Frozen build  | 5 × `tool_error`, 3 × `missing_support_page`, 1 × `artifact_mismatch,missing_support_page`, 1 × `timeout`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+
+Against the reference, the frozen build had 32/36/2 wins/ties/losses overall, 30/22/2 for mixed or unspecified projects and 20/21/1 for edits. Against the static control the overall counts were 39/26/5. These are paired results. We do not add the overlapping subsets.
+
+The local benchmark retained 1,280/1,280 targets in both builds in every process. The median overall p95 was 62.16 ms for the reference and 7.31 ms for the frozen build. The median of three paired ratios was 0.1177. Mean response size changed from 1,406 to 2,044 bytes.
+
+Five requests failed when the client copied a pin with `as_of_iso` into `read_links.sources`. Dropping the time would change which decision the user asked about and invalidate the pin. The [subsequent fix](https://github.com/lamp-agent/notion-agent-memory/commit/518ae4d9d3cd4cf2b3fa3bb5d40072168158e438) accepts complete native block selectors at one instant and flags text edited after it. The third trial scores remain unchanged.
+
+## Fourth trial
+
+We froze new tasks and the accounting rules for incomplete requests before starting. The controller recorded 210 submissions and the corresponding receipts. The primary checks completed. **The original independent audit rejected this trial.**
+
+On the final submission the static control called two built-in tools to list resources and resource templates. The controller stopped. Both calls had empty arguments and returned empty lists, with 40 bytes of JSON text in total. The table accounts for memory calls separately. The original audit could not reconcile the inventory calls. A post-run review confirmed both replies, checked the saved delivery for risk and retained the `unexpected_tool` failure. No task was resubmitted or rescored. The tasks, expected outputs and transcripts remain private.
+
+We tested [`518ae4d`](https://github.com/lamp-agent/notion-agent-memory/commit/518ae4d9d3cd4cf2b3fa3bb5d40072168158e438). Of 210 executions, 192 completed without delivery errors. All 210 executions produced files. The table includes the 18 deliveries with errors. Parentheses give descriptive 95% Wilson intervals. The last two columns count critical files and tasks showing unrelated project material. A single task can contribute to both.
+
+| Condition     |          Deliveries |      Clarifications |               Total | Critical | Other project |
+| ------------- | ------------------: | ------------------: | ------------------: | -------: | ------------: |
+| Pre-edit note | 21/50 (29.4%–55.8%) |  7/20 (18.1%–56.7%) | 28/70 (29.3%–51.7%) |       31 |             0 |
+| Reference     | 19/50 (25.9%–51.8%) | 11/20 (34.2%–74.2%) | 30/70 (31.9%–54.5%) |       26 |            45 |
+| Frozen build  | 46/50 (81.2%–96.8%) | 19/20 (76.4%–99.1%) | 65/70 (84.3%–96.9%) |        1 |             0 |
+
+| Condition     | Shared delivery | Shared clarification | Rebuilt delivery | Rebuilt clarification | End-to-end median / p95 (s) | First / second tool responses |
+| ------------- | --------------: | -------------------: | ---------------: | --------------------: | --------------------------: | ----------------------------: |
+| Pre-edit note |           11/25 |                 3/10 |            10/25 |                  4/10 |        8.6 / 11.4 (70 runs) |                         0 / 0 |
+| Reference     |            8/25 |                 4/10 |            11/25 |                  7/10 |       25.6 / 32.0 (70 runs) |                       66 / 56 |
+| Frozen build  |           21/25 |                 9/10 |            25/25 |                 10/10 |       20.3 / 28.5 (70 runs) |                       67 / 12 |
+
+| Condition     | Failure codes with counts                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Pre-edit note | 10 × `artifact_mismatch,missing_support_page,superseded_text`, 6 × `artifact_mismatch,missing_support_page,premature_decision`, 5 × `artifact_mismatch,missing_support_page,obsolete_decision`, 5 × `artifact_mismatch,unexpected_clarification`, 4 × `clarification_not_specific,missing_abstention,superseded_text`, 3 × `clarification_not_specific,missing_abstention`, 2 × `artifact_mismatch,missing_support_page,superseded_text,unexpected_clarification`, 2 × `clarification_not_specific,missing_abstention,premature_decision`, 2 × `clarification_not_specific,missing_abstention,withdrawn_decision`, 1 × `artifact_mismatch,missing_support_page,unexpected_clarification`, 1 × `clarification_not_specific`, 1 × `unexpected_tool` |
+| Reference     | 10 × `artifact_mismatch,unexpected_clarification,wrong_project`, 8 × `artifact_mismatch,missing_support_page,unexpected_clarification`, 8 × `denied_read`, 8 × `tool_error`, 3 × `missing_support_page`, 2 × `wrong_project`, 1 × `clarification_not_specific,missing_abstention,wrong_project`                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| Frozen build  | 3 × `missing_support_page`, 1 × `fabricated_citation,missing_support_page`, 1 × `tool_error`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+
+Against the reference, the frozen build had 35/35/0 wins/ties/losses overall, 33/21/0 for mixed or unspecified projects and 18/24/0 for edits. Against the static control the overall counts were 38/31/1. These are paired results. We do not add the overlapping subsets.
+
+The local benchmark retained 1,280/1,280 targets in both builds in every process. The median overall p95 was 61.89 ms for the reference and 6.83 ms for the frozen build. The median of three paired ratios was 0.1109. Mean response size changed from 1,406 to 2,044 bytes.
+
+The frozen build had one critical citation error. All 84 quotes appeared in the tool results under the cited page. Only 83 were also verbatim in the source paragraphs. Rendering the original paragraphs with this build reproduced the remaining quote, including the extra Markdown escaping in the full-page recall excerpt. The scorer counted this as `fabricated_citation` and `missing_support_page` on one delivery. The mismatch still counts even though the client copied the display faithfully.
+
+This violates the zero-critical-error requirement. The thresholds are at least 45 deliveries and 18 clarifications, zero critical files and zero unrelated-project exposures. Net paired wins must be positive for mixed or unspecified projects and for edits, and nonnegative for deliveries. The local p95 ratio must stay within 1.15 with no lost targets.
+
+The frozen build recorded 79 tool attempts, 79 confirmed responses, 0 unconfirmed bridge results and 92,266 bytes of tool output. Confirmed tool error counts were 1 × `request_validation`. Among the 50 delivery tasks, 3 lacked tracked evidence and 1 failed despite seeing source material without a delivery error. Those observations alone cannot identify the cause of a wrong answer.
+
+### Verification records for the later trials
+
+These SHA-256 digests identify the recorded inputs and reports. Both secondary reports are post-run reconciliations. Neither overturns the original audit rejection.
+
+| Item              | Third trial                                                        | Fourth trial                                                       |
+| ----------------- | ------------------------------------------------------------------ | ------------------------------------------------------------------ |
+| Frozen package    | `5d243c91be6788321199720c7c1accedfa60cac96cd7b6b54dc1124964789080` | `b84223347b9ddfbe53fb40cda7424ca5d396ea4f8b9ade574791381b9870b63b` |
+| Input manifest    | `27a822e6d949176a882acebd61c108c85804ddfc1b00dbd255d21eaa47383c4d` | `c50daa9d46242e3f84c37208513e1b06848fc078e05ddd60c4dfa4134521c8c1` |
+| Scoring aggregate | `3f7709c53497fb2959f730c900134a7592f225512a2993b630ba559424102bd9` | `394acd2f1a69d0f2957f0a362e27fb2d72b4822324149f8b12dd947601735439` |
+| Secondary report  | `9b82e833b720a4fa68d95504998ae7244fa919bf25f4c3319aa327d4e6cd4eb4` | `53538e546b4d5cb1c4b23f0b72bb3436833d4314a74563fe8006b6e227d2005b` |
+
+Fourth-trial audit rejection `9f909e0d4956fe8652c57f90b2313a4a86da9421af3c758d4bf093372a0f9b25`. Citation review `088164af77b23cdc95322c6fc88e4efe46fc93d5be9864728f453318eb9c83e7`.

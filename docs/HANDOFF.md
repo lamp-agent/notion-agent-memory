@@ -2,7 +2,7 @@
 
 A successful search can still lead to the wrong deployment. This source-only benchmark checks the delivered JSON, its project and business date, and the exact evidence available to the second session. The default command runs locally with synthetic data. No Notion account, model, or client is required.
 
-See [results from two frozen development builds](HANDOFF-RESULTS.md) for a real Codex comparison, including failures and the remaining verification gaps.
+See [results from four frozen development builds](HANDOFF-RESULTS.md) for a real Codex comparison, including failures and the remaining verification gaps.
 
 ## Reproduce the protocol
 
@@ -50,7 +50,10 @@ Use a trusted native `claude` executable (`claude.exe` on Windows). Give the com
 ```sh
 node scripts/check-claude-transport.mjs --claude /usr/bin/claude --case confirmed --mode independent
 node scripts/check-claude-transport.mjs --claude /usr/bin/claude --case prior-only --mode shared --policy explicit
+node scripts/check-claude-transport.mjs --claude /usr/bin/claude --case historical --mode independent --linked
 ```
+
+The default check reopens a page. Use `--linked` to follow a dated block through `read_links`. The client must keep the original project, time, block and version. The check compares the restored paragraph and trust level with the fixture. A missing project or conflicting dates should stop the read before expansion.
 
 Omit the case and mode for all 14 combinations. Repeat with `--policy explicit` to exercise bound reads wherever the task names a scope. The unselected case stays unbound. The script stops on the first failure. Look for `transport_ok: true`, `transcript_verified: true` and `placeholder_rejected: true`. The field `model_score` is always `null`. A transport pass does not count as a model handoff.
 
