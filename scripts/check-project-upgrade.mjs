@@ -194,6 +194,72 @@ async function compareProjects(t, previous, candidate) {
   assert.equal(pins.size, markers.size);
 }
 
+// Check the displayed decision and its reopened source independently.
+// Neighboring projects can contain the same old sentence.
+export function verifyDecision(reply, opened, { page, scope, at, start, end, engine }) {
+  const sentence = 'The production database uses ' + engine + '.';
+  const other = engine === 'MySQL' ? /PostgreSQL|SQLite/ : /MySQL|SQLite/;
+  for (const value of [reply, opened]) {
+    assert.deepEqual(value.decision_checks ?? [], []);
+    assert.doesNotMatch(JSON.stringify(value), other);
+  }
+  assert.deepEqual(
+    reply.hits.map((h) => h.page_id),
+    [page],
+  );
+  const [hit] = reply.hits;
+  const { decision, expand } = hit;
+  assert.equal(hit.scope, scope);
+  assert.ok(hit.excerpt.includes(sentence));
+  assert.equal(decision.scope, scope);
+  assert.equal(decision.as_of_iso, at);
+  assert.equal(expand.decision_context, true);
+  assert.equal(expand.scope, scope);
+  assert.equal(expand.as_of_iso, at);
+  assert.match(expand.expected_version, /^[A-Za-z0-9_-]{43}$/u);
+  assert.equal(opened.source_version, expand.expected_version);
+  assert.deepEqual(opened.decisions, [{ page_id: page, ...decision }]);
+  assert.ok(opened.chunks.some((c) => c.text === sentence));
+  for (const chunk of opened.chunks) {
+    assert.equal(chunk.page_id, page);
+    assert.equal(chunk.source_scope, scope);
+  }
+  const windows = [hit.memory, decision, ...opened.chunks];
+  if ('page_id' in expand) {
+    assert.equal(expand.page_id, page);
+    assert.equal(opened.page_id, page);
+    assert.equal(opened.source_scope, scope);
+    assert.ok(opened.body_markdown.split('\n').includes(sentence));
+    windows.push(opened);
+  } else {
+    assert.deepEqual(expand.chunk_ids, [hit.chunk_id]);
+    assert.deepEqual(
+      opened.chunks.map((c) => c.chunk_id),
+      expand.chunk_ids,
+    );
+  }
+  for (const item of windows) {
+    assert.equal(item.valid_from, start);
+    assert.equal(item.valid_until, end);
+  }
+}
+
+export function verifyDispute(reply, { scope, at, page, initial, moved }) {
+  assert.deepEqual(reply.hits, []);
+  assert.equal(reply.decision_checks.length, 1);
+  const [check] = reply.decision_checks;
+  assert.equal(check.reason, 'dates_disagree');
+  assert.equal(check.action, 'confirm_before_use');
+  assert.equal(check.prior_page_id, page);
+  assert.equal(check.scope, scope);
+  assert.equal(check.as_of_iso, at);
+  assert.equal(check.prior_until, moved);
+  assert.equal(check.successor_from, initial);
+  assert.equal(check.indexed_boundary, initial);
+  assert.deepEqual(check.affected, { from: moved, until: initial });
+  assert.doesNotMatch(JSON.stringify(reply), /MySQL|PostgreSQL|SQLite/);
+}
+
 // A human moves one boundary before the other. Upgrade and roll back
 // between those edits. Both programs must pause the same disputed choice.
 async function compareDates(t, previous, candidate) {
@@ -212,56 +278,41 @@ async function compareDates(t, previous, candidate) {
     p.last_edited_by = f.actors.person;
     p.last_edited_time = f.time();
   };
-  let pair, pin;
+  const origin = '2022-03-01T00:00:00.000Z';
+  let pair, pin, scheduled;
   await session(f, previous, { ...preview, offline: false, writes: true }, async (app) => {
     pair = await replace(app, scope, initial, 'PostgreSQL');
     await replace(app, 'billing', initial, 'SQLite');
     await app.call('kb_sync', { mode: 'full' });
-    const { hits } = await lookup(app);
-    assert.deepEqual(
-      hits.map((h) => h.page_id),
-      [pair.old],
-    );
-    pin = hits[0].expand;
-    assert.ok(pin.expected_version);
-    assert.equal(pin.as_of_iso, between);
+    scheduled = await lookup(app);
+    pin = scheduled.hits[0].expand;
   });
   const writes = f.calls.writes.length;
-  const paused = async (app) => {
-    const reply = await lookup(app);
-    assert.deepEqual(reply.hits, []);
-    assert.equal(reply.decision_checks.length, 1);
-    const [check] = reply.decision_checks;
-    assert.equal(check.reason, 'dates_disagree');
-    assert.equal(check.action, 'confirm_before_use');
-    assert.deepEqual(check.affected, { from: moved, until: initial });
-    assert.doesNotMatch(JSON.stringify(reply), /MySQL|PostgreSQL|SQLite/);
-  };
+  const paused = async (app) =>
+    verifyDispute(await lookup(app), { scope, at: between, page: pair.old, initial, moved });
   await session(f, candidate, { offline: false }, async (app) => {
     const opened = await app.call('memory_expand', pin);
-    assert.match(JSON.stringify(opened), /MySQL/);
+    verifyDecision(scheduled, opened, {
+      page: pair.old,
+      scope,
+      at: between,
+      start: origin,
+      end: initial,
+      engine: 'MySQL',
+    });
     edit(pair.old, 'Valid Until');
     await app.call('kb_sync', { page_id: pair.old });
     await paused(app);
   });
   const confirmed = async (app) => {
-    for (const [at, page, chosen, other] of [
-      [before, pair.old, /MySQL/, /PostgreSQL|SQLite/],
-      [moved, pair.next, /PostgreSQL/, /MySQL|SQLite/],
-      [between, pair.next, /PostgreSQL/, /MySQL|SQLite/],
+    for (const [at, page, start, end, engine] of [
+      [before, pair.old, origin, moved, 'MySQL'],
+      [moved, pair.next, moved, null, 'PostgreSQL'],
+      [between, pair.next, moved, null, 'PostgreSQL'],
     ]) {
       const reply = await lookup(app, at);
-      assert.deepEqual(
-        reply.hits.map((h) => h.page_id),
-        [page],
-      );
-      const hit = reply.hits[0];
-      assert.equal(hit.decision.scope, scope);
-      assert.equal(hit.expand.as_of_iso, at);
-      const opened = await app.call('memory_expand', hit.expand);
-      const text = JSON.stringify(opened);
-      assert.match(text, chosen);
-      assert.doesNotMatch(text, other);
+      const opened = await app.call('memory_expand', reply.hits[0].expand);
+      verifyDecision(reply, opened, { page, scope, at, start, end, engine });
     }
     await assert.rejects(app.call('memory_expand', pin), /unavailable|changed since citation/);
   };
@@ -275,20 +326,35 @@ async function compareDates(t, previous, candidate) {
   assert.equal(f.calls.writes.length, writes);
 }
 
-export async function checkProjectUpgrade(previous, candidate) {
-  const cleanup = [];
-  const t = {
-    after(fn) {
-      cleanup.push(fn);
-    },
-  };
+export async function withUpgradeFixtures(run) {
+  const cleanup = [],
+    errors = [];
   try {
+    await run({
+      after(fn) {
+        cleanup.push(fn);
+      },
+    });
+  } catch (error) {
+    errors.push(error);
+  }
+  for (const done of cleanup.reverse()) {
+    try {
+      await done();
+    } catch (error) {
+      errors.push(error);
+    }
+  }
+  if (errors.length === 1) throw errors[0];
+  if (errors.length) throw new AggregateError(errors, 'Package check or fixture cleanup failed');
+}
+
+export async function checkProjectUpgrade(previous, candidate) {
+  await withUpgradeFixtures(async (t) => {
     await compareProjects(t, previous, candidate);
     await compareDates(t, previous, candidate);
-    console.log(
-      'Installed 2.6 preview and 3.0 selection, legacy rollback and interrupted reschedule verified.',
-    );
-  } finally {
-    for (const done of cleanup.reverse()) await done();
-  }
+  });
+  console.log(
+    'Installed 2.6 preview and 3.0 selection, legacy rollback and interrupted reschedule verified.',
+  );
 }
