@@ -27,7 +27,7 @@ npm run --silent bench:transcripts -- --personal --dialogue-overviews "$LOCOMO_F
 npm run --silent bench:transcripts -- --check personal.json > personal-summary.json
 ```
 
-Use `--personal-legacy` for a [2.x personal control](RECALL.md#measure-the-personal-scope). Both send the same explicit empty scope through the MCP prompt. The 3.0 run also checks applicability and reopens each cited block in its own scope. Replay checks the recorded profile and settings. Use `--compare` only within the same profile. Report different profiles separately, including their byte costs.
+Use `--personal-legacy` for a [2.x personal control](RECALL.md#measure-the-personal-scope). Both send the same explicit empty scope through the MCP prompt. The 3.0 run also checks applicability and reopens each cited block in its own scope at the fixed fixture time. The observer hashes the exact replies and compares selectors by their full field values, preserving chunk order. Replay checks the recorded profile and settings. Use `--compare` only within the same profile. Report different profiles separately, including their byte costs.
 
 To test the additional `dialogue_overviews: "true"` prompt argument against ordinary dialogue on the same inputs, keep `after.json` from the previous command.
 

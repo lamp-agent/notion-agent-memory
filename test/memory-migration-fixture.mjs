@@ -28,6 +28,7 @@ export function restoreV6Schema(db) {
   restoreV7Schema(db);
   removeVectorCacheVersion(db);
   db.exec(`DROP TABLE memory_reflection_scans; DROP TABLE memory_reflection_evidence; DROP TABLE memory_reflections; DROP TABLE memory_operations;
+    DROP INDEX memory_superseded_scope;
     DROP INDEX memory_scope_tier; DROP INDEX memory_bootstrap_scope; DROP INDEX memory_superseded_by; DROP INDEX memory_create_receipt;
     DROP INDEX edges_from; DROP INDEX edges_to; DROP INDEX edges_by_block; DROP INDEX memory_successor;
     ALTER TABLE knowledge_edges RENAME TO edges_v7;`);

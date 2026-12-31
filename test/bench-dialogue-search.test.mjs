@@ -3,6 +3,7 @@ import test from 'node:test';
 import { untrustedEnvelope } from '../dist/security/memory-trust.js';
 import { expansionFor } from '../dist/service/evidence.js';
 import { MemoryExpansion } from '../dist/service/memory-expansion.js';
+import { benchmarkProfile } from '../scripts/benchmark-profile.mjs';
 import { evaluateTranscripts } from '../scripts/bench-transcripts.mjs';
 import { auditLinkedMatches, checkLinkedQuote } from '../scripts/check-linked-excerpt.mjs';
 import { compareTranscriptPages } from '../scripts/compare-transcript-pages.mjs';
@@ -117,7 +118,7 @@ const search = 'dialogue_search';
 const extended = 'dialogue_extended';
 const run = (world, mode) => evaluateTranscripts([world], observeTranscripts, mode);
 
-test('a real MCP search appends independent windows, replays their costs and pairs page credit', async () => {
+function bannerConversation(padding = 160) {
   const conversation = {
     session_1: [
       turn('a', 'Ana', 'Who has the festival banners?'),
@@ -135,13 +136,43 @@ test('a real MCP search appends independent windows, replays their costs and pai
       turn(
         'answer' + i,
         'Ana',
-        'The festival banners are at booth ' + i + ' 🎏 & ' + 'a'.repeat(160),
+        'The festival banners are at booth ' + i + ' 🎏 & ' + 'a'.repeat(padding),
       ),
       turn('right' + i, 'Bea', 'c'.repeat(1980)),
     ];
   }
   const question = { question: 'Where are the festival banners?', category: 1, evidence };
-  const world = { conversation, qa: [question, question] };
+  return { conversation, qa: [question, question] };
+}
+
+test('scoped MCP previews keep their versions across parsing, independent reopens and replay', async () => {
+  for (const flag of ['--personal-legacy', '--personal']) {
+    const profile = await benchmarkProfile(flag);
+    const observe = (pages, queries, mode) => observeTranscripts(pages, queries, mode, profile);
+    for (const mode of ['linked', 'dialogue', 'dialogue_overviews', extended, search]) {
+      // Scoped pins also carry project and decision metadata. Check search
+      // with space for extra windows and with a nearly full linked read.
+      const worlds =
+        mode === search ? [bannerConversation(90), bannerConversation()] : [bannerConversation()];
+      const result = await evaluateTranscripts(worlds, observe, mode);
+      for (const group of result.groups) {
+        const [a, b] = group.rows.map((r) => r.observed);
+        assert.deepEqual(a.initial, b.initial);
+        assert.deepEqual(a.reopened, b.reopened);
+        assert.ok(a.initial.bytes <= 8192 && a.response.bytes <= 8192);
+        assert.deepEqual(
+          a.matchChecks?.map((m) => m.pin),
+          b.matchChecks?.map((m) => m.pin),
+        );
+      }
+      assert.deepEqual(summarize(result), result.summary);
+      if (mode === search) assert.ok(result.groups[0].rows[0].observed.matchChecks?.length);
+    }
+  }
+});
+
+test('a real MCP search appends independent windows, replays their costs and pairs page credit', async () => {
+  const world = bannerConversation();
   const base = await run(world, extended);
   const after = await run(world, search);
   const a = base.groups[0].rows[0].observed;

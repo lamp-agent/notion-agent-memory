@@ -69,7 +69,12 @@ export class MemoryExpansion {
     private readonly vault: AssetVault,
     private readonly maxBytes: number,
     private readonly mediaTools: MediaToolOptions = {},
+    private readonly now?: () => number,
   ) {}
+
+  private instant() {
+    return new Date(this.now?.() ?? Date.now()).toISOString();
+  }
 
   // Ordinary expansion may cross an asynchronous visual read. Batch checks
   // instead use the same selector and renderer synchronously in one snapshot.
@@ -308,7 +313,7 @@ export class MemoryExpansion {
     // Never narrow a caller's selector before checking its complete version,
     // including members the caller does not plan to cite.
     const quote_checks = this.store.retrieval.withSnapshot(() => {
-      const at = new Date().toISOString();
+      const at = this.instant();
       return input.verify_quotes.flatMap(({ expand, quotes }) => {
         const selection = this.prepare({ ...expand, limit: 16 }, at, 'selector').read();
         const byId = new Map(selection.rows.map((row) => [row.chunk_id, row]));
@@ -348,7 +353,7 @@ export class MemoryExpansion {
     if (input.read_links !== undefined) {
       const { read_links } = linkRequest.parse(input);
       return this.store.retrieval.withSnapshot(() => {
-        const now = new Date().toISOString();
+        const now = this.instant();
         // All sources must still be current, even those ranked below the byte limit.
         // Only the first filter drives cross-page retrieval. The other
         // selectors have matching filters and need page-local checks.
@@ -366,7 +371,7 @@ export class MemoryExpansion {
           : aroundRequest.parse(input);
       const request = 'find_mentions' in query ? query.find_mentions : query.read_around;
       return this.store.retrieval.withSnapshot(() => {
-        const now = new Date().toISOString();
+        const now = this.instant();
         const { read, filter } = this.prepare(
           { ...request.expand, limit: 16 },
           now,
@@ -384,7 +389,12 @@ export class MemoryExpansion {
       });
     }
     if (input.verify_quotes !== undefined) return this.verifyBatch(quoteBatch.parse(input));
-    const { read, render, offset, limit, textOffset } = this.prepare(input);
+    // A fixed benchmark clock must also drive ordinary pin reopens. Live
+    // reads keep the normal visibility check after asynchronous media I/O.
+    const { read, render, offset, limit, textOffset } = this.prepare(
+      input,
+      this.now ? this.instant() : undefined,
+    );
     const selected = this.store.retrieval.withSnapshot(read);
     if (selected.checks.length)
       return {

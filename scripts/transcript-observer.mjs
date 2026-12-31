@@ -36,6 +36,9 @@ const meta = {
   'io.modelcontextprotocol/clientInfo': { name: 'notes', version: '1' },
   'io.modelcontextprotocol/clientCapabilities': {},
 };
+// Hash actual replies as received. A selector can also pass through an
+// input schema, so compare its fields independent of object key order.
+// canonicalHash preserves array order and all filter and version values.
 const hash = (value) => sha(JSON.stringify(value));
 function receipt(value) {
   const wire = JSON.stringify(value);
@@ -129,7 +132,7 @@ function displayed(filters, pos, pin, view, span) {
     page: pos.session,
     block: pos.turn,
     level,
-    pin: hash(pin),
+    pin: canonicalHash(pin),
     visible: sha(text),
     points,
     ...info,
@@ -148,7 +151,7 @@ async function audit({ positions, expansion, exchange, profile }, evidence, link
   const reader = {
     async expand(pin) {
       const result = await expansion.expand(pin);
-      reopened.push([hash(pin), hash(result)]);
+      reopened.push([canonicalHash(pin), hash(result)]);
       const opened = parse(result);
       assert.equal(opened.source_version, pin.expected_version);
       assert.equal(opened.next_offset, null);
@@ -272,7 +275,7 @@ async function audit({ positions, expansion, exchange, profile }, evidence, link
       end,
       found: true,
       quote: sha(text),
-      pin: hash(expand),
+      pin: canonicalHash(expand),
     };
   }
   const check = span ? await verify(body.excerpt, span, body.excerpt.expand) : null;
@@ -287,8 +290,8 @@ async function audit({ positions, expansion, exchange, profile }, evidence, link
     extra,
     reopened,
     check,
-    ...(previews.length && { turnPreviews: previews.map(hash) }),
-    ...(overviews.length && { turnOverviews: overviews.map(hash) }),
+    ...(previews.length && { turnPreviews: previews.map(canonicalHash) }),
+    ...(overviews.length && { turnOverviews: overviews.map(canonicalHash) }),
     ...(turnChecks.length && { turnChecks }),
     searchPages,
     ...(matchChecks.length && { matchChecks }),

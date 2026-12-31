@@ -14,6 +14,7 @@ export const options = Object.freeze({
   reinforce: false,
 });
 const stamp = '2025-01-01T00:00:00.000Z';
+export const evidenceClock = () => Date.parse(stamp);
 const opaque = (key) => normalizeId(sha(key).slice(0, 32));
 
 export function buildDigest() {
@@ -78,7 +79,7 @@ export function buildStore(
         media_assets: [],
       });
     }
-    const now = () => Date.parse(stamp);
+    const now = evidenceClock;
     const hybrid = new HybridSearch(store, { embeddingModel: null, rerankModel: null }, now);
     return { engine: new MemoryRanking(store, hybrid, { ...ranking, now }), positions, close };
   } catch (error) {

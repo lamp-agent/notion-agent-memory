@@ -215,7 +215,11 @@ export async function auditLinkedMatches(reader, positions, links, body, pins, f
   const items = body.dialogue_matches;
   assert.ok(Array.isArray(items) && items.length && items.length <= 3);
   assert.equal(body.limited, true);
-  const blocked = new Set([...selected, ...pins.map(checkPin), ...(links.skip_chunk_ids ?? [])]);
+  const blocked = new Set([
+    ...selected,
+    ...pins.map((pin) => checkPin(pin, filters)),
+    ...(links.skip_chunk_ids ?? []),
+  ]);
   for (const id of [
     ...body.passages.map((p) => checkPin(p.expand, filters)),
     ...(body.excerpt ? [checkPin(body.excerpt.expand, filters)] : []),

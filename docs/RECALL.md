@@ -13,13 +13,13 @@ npm run --silent bench:recall -- /path/to/longmemeval_s_cleaned.json > run.json
 node -p 'require("./run.json").summary'
 ```
 
-To compare an older revision, copy the same `scripts/bench-recall.mjs` and `scripts/benchmark-profile.mjs` into a separate checkout of that revision, build it and run the script with Node. Keep the runtime, runner digest, data digest, options and per-question input hashes identical. Each report binds the compiled JavaScript and WebAssembly files to the run and records predicted and expected zero-based session positions. A malformed reference, invalid ranking or execution error aborts the run. No live Notion account, external model or network access is needed for evaluation.
+To compare an older revision, copy the same `scripts/bench-recall.mjs`, `scripts/benchmark-profile.mjs` and `scripts/evidence-utils.mjs` into a separate checkout of that revision, build it and run the script with Node. Keep the runtime, runner digest, data digest, options and per-question input hashes identical. Each report binds the compiled JavaScript and WebAssembly files to the run and records predicted and expected zero-based session positions. A malformed reference, invalid ranking or execution error aborts the run. No live Notion account, external model or network access is needed for evaluation.
 
 The runner verifies the pinned file before ingestion. It streams one question at a time and checks the file digest again at the end.
 
 ## Measure the personal scope
 
-Without a profile flag these scripts measure the historical direct ranking calls. To test the 3.0 project policy, put `--personal` first. This selects personal memory, enables decision checks and charges their bytes to the normal budget. The overview and automatic reading runners reopen the exact selectors after scoring inputs have been captured. They check each hit's decision window against its own source, even if it references another hit.
+Without a profile flag these scripts measure the historical direct ranking calls. To test the 3.0 project policy, put `--personal` first. This selects personal memory, enables decision checks and charges their bytes to the normal budget. The overview and automatic reading runners reopen the exact selectors after scoring inputs have been captured. Personal recall and its follow-up reads use the same fixed clock. The audit checks each hit's decision window against its own source, even if it references another hit.
 
 ```sh
 npm run --silent bench:recall -- --personal /path/to/longmemeval_s_cleaned.json > sessions.json

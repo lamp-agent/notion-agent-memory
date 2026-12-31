@@ -16,6 +16,7 @@ export async function benchmarkProfile(flag) {
   // also run against an earlier build without project-selection modules.
   const { projectRead, readProjectPolicy } = await import('../dist/project-policy.js');
   const { projectExpansion } = await import('../dist/mcp/project-reads.js');
+  const { evidenceClock } = await import('./evidence-utils.mjs');
   const policy = readProjectPolicy({});
   assert.equal(policy.mode, 'explicit');
   const { options } = projectRead(policy, { scope: '' });
@@ -23,7 +24,9 @@ export async function benchmarkProfile(flag) {
   return {
     filters: Object.freeze(options),
     reader(engine) {
-      const reader = direct.reader(engine);
+      // Freeze the same instant as recall before any audit. This keeps
+      // complete decision windows and raw replay receipts comparable.
+      const reader = new MemoryExpansion(engine.store, {}, 1024, {}, evidenceClock);
       return {
         expand(input) {
           const selected = projectExpansion(policy, input);
@@ -52,10 +55,5 @@ export function checkDecision(hits, index, expanded) {
   }
   assert.equal(decision.scope, '');
   assert.ok(decision.synced_at && decision.valid_from && decision.as_of_iso);
-  // Current reads can sample the clock at different instants.
-  assert.equal(expanded.decisions.length, 1);
-  const [{ page_id, as_of_iso, ...window }] = expanded.decisions;
-  assert.equal(page_id, hit.page_id);
-  assert.ok(as_of_iso);
-  assert.deepEqual({ ...window, as_of_iso: decision.as_of_iso }, decision);
+  assert.deepEqual(expanded.decisions, [{ ...decision, page_id: hit.page_id }]);
 }

@@ -55,6 +55,9 @@ test('the benchmark audits each distinct personal selector and its own decision 
     changed[1].same_decision_as = ref;
     assert.throws(() => checkDecision(changed, 1, opened));
   }
+  const wrongTime = structuredClone(opened);
+  wrongTime.decisions[0].as_of_iso = '2031-02-03T00:00:00.000Z';
+  assert.throws(() => checkDecision(hits, 1, wrongTime));
   const changed = structuredClone(hits);
   changed[0].decision.valid_from = '2035-03-04T00:00:00Z';
   assert.throws(() => checkDecision(changed, 1, opened));
