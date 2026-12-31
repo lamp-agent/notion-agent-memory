@@ -294,7 +294,7 @@ The 3,072-byte selection on the same sources stays intact. To make space in the 
 
 #### Read linked passages directly
 
-To run the same type of search directly, supply only `read_links` to `memory_expand`. Here `hits` are native paragraph hits from a pinned recall.
+To run the same type of search directly, supply only `read_links` to `memory_expand`. Here `hits` are native paragraph hits from a pinned recall. Use selectors with `chunk_ids` and `expected_version` for the current view. A selector with `as_of_iso` or `include_history: true` can be read directly. Keep all filters intact. For a dated paragraph and its neighbors use [read_around](#read-around-a-paragraph).
 
 ```js
 const request = {
@@ -324,7 +324,7 @@ const request = {
 
 ### Include neighbors from a second page
 
-When two hits describe different parts of a decision, pass both original selectors to one `memory_expand` call.
+When two native paragraph hits describe different parts of a decision, pass both original block selectors to one `memory_expand` call. Each must have `chunk_ids` and `expected_version`. If a hit's `expand` contains `page_id`, pass that object by itself as the top-level `memory_expand` arguments. Leave `secondary` out when only one hit has a block selector.
 
 ```js
 const args = {

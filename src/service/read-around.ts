@@ -36,12 +36,12 @@ export function compatibleWindows(first: Selector, second: Selector) {
 export const aroundOptions = z
   .strictObject({
     expand: pinnedBlocks.describe(
-      'Copy the complete pinned block selector, including filters and order.',
+      'Copy a pinned native paragraph selector with chunk_ids, preserving order, version and filters.',
     ),
     secondary: pinnedBlocks
       .exactOptional()
       .describe(
-        'Optional second pinned page with identical filters. Use remaining space for neighbors of its first block, under secondary.chunks. Requires both directions without find.',
+        'Optional block selector from a different page with identical filters. Copy an expand containing chunk_ids. Omit secondary for a page_id pin. Read secondary.chunks around its first block. Requires both directions without find.',
       ),
     anchor_chunk_id: chunkId
       .exactOptional()

@@ -546,3 +546,79 @@ test('a three-argument MCP server defaults to explicit selection even with a cus
     assert.deepEqual(calls.shift(), { ...args, scope: '', decision_context: true });
   }
 });
+
+test('expansion schemas distinguish standalone page pins, historical block windows and current linked notes', async (t) => {
+  const calls = [];
+  const rpc = await connect(
+    t,
+    createMcpServer(
+      {},
+      false,
+      {
+        expand(options) {
+          calls.push(options);
+          return { content: [{ type: 'text', text: '{}' }] };
+        },
+      },
+      { toolset: 'minimal' },
+    ),
+  );
+  const tool = (await rpc('tools/list')).result.tools.find((tool) => tool.name === 'memory_expand');
+  const props = tool.inputSchema.properties;
+  const around = props.read_around.properties;
+  const source = props.read_links.properties.sources.items;
+  assert.equal(source.additionalProperties, false);
+  assert.equal(Object.hasOwn(source.properties, 'as_of_iso'), false);
+  assert.equal(source.properties.include_history.const, false);
+  assert.equal(source.properties.chunk_ids.minItems, 1);
+  assert.equal(source.properties.chunk_ids.maxItems, 16);
+  assert.match(source.properties.chunk_ids.items.pattern, /block:/);
+  assert.match(tool.description, /page_id.*top level/);
+  assert.match(props.read_links.description, /as_of_iso/);
+  for (const s of [around.expand, around.secondary]) {
+    assert.ok(s.required.includes('chunk_ids') && s.required.includes('expected_version'));
+    assert.ok(Object.hasOwn(s.properties, 'as_of_iso'));
+    assert.equal(Object.hasOwn(s.properties, 'page_id'), false);
+    assert.match(s.description, /chunk_ids/);
+  }
+  assert.match(around.secondary.description, /page_id/);
+
+  const call = (args) => rpc('tools/call', { name: 'memory_expand', arguments: args });
+  const expected_version = 'v'.repeat(43);
+  const when = '2031-08-01T00:00:00Z';
+  const page = { page_id: randomUUID(), expected_version, scope: 'catalog', as_of_iso: when };
+  const pin = () => ({ chunk_ids: ['block:' + randomUUID()], expected_version, scope: 'catalog' });
+  const dated = { ...pin(), as_of_iso: when };
+  const other = { ...pin(), as_of_iso: when };
+  const linked = (...sources) => ({ read_links: { question: 'Which terminal?', sources } });
+  const current = pin();
+  const native = { ...pin(), include_history: false };
+  for (const bad of [
+    { read_around: { expand: page } },
+    { read_around: { expand: dated, secondary: page } },
+    { read_around: { expand: dated, secondary: current } },
+    linked(page),
+    linked(dated),
+    linked(current, dated),
+    linked({ ...current, include_history: true }),
+    linked({ ...current, chunk_ids: ['page:' + randomUUID()] }),
+    linked(current, current),
+  ]) {
+    const reply = await call(bad);
+    assert.ok(reply.error || reply.result?.isError);
+    assert.equal(calls.length, 0);
+  }
+  const selected = (p) => ({ ...p, decision_context: true });
+  const window = (expand, secondary) => ({ read_around: { expand, secondary } });
+  for (const [args, wanted] of [
+    [page, selected(page)],
+    [window(dated, other), window(selected(dated), selected(other))],
+    [linked(current, native), linked(selected(current), selected(native))],
+  ]) {
+    const n = calls.length;
+    const reply = await call(args);
+    assert.ok(!reply.error && !reply.result.isError);
+    assert.equal(calls.length, n + 1);
+    assert.deepEqual(calls.at(-1), wanted);
+  }
+});

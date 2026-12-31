@@ -31,9 +31,16 @@ const previewPins = z
   .max(10)
   .exactOptional();
 
+// Expose the same current-only selection contract in tools/list as in
+// tools/call. A refinement alone leaves historical pins in the JSON schema.
+const currentBlocks = pinnedBlocks.omit({ as_of_iso: true }).extend({
+  chunk_ids: z.array(nativeId).min(1).max(16),
+  include_history: z.literal(false).exactOptional(),
+});
+
 export const linkOptions = z
   .strictObject({
-    sources: z.array(pinnedBlocks).min(1).max(10),
+    sources: z.array(currentBlocks).min(1).max(10),
     question: mentionQuestion,
     share_page_metadata: z
       .boolean()
@@ -87,7 +94,6 @@ export const linkOptions = z
         (!extend_dialogue ||
           ((max_bytes ?? 3072) > 3072 && (turns.length > 0 || !!dialogue_overviews))) &&
         ids.length <= 48 &&
-        ids.every((id) => nativeId.safeParse(id).success) &&
         new Set(ids).size === ids.length &&
         new Set(restore).size === restore.length &&
         restore.every((id) => ids.includes(id)) &&
@@ -104,12 +110,7 @@ export const linkOptions = z
             sources.some((s) => s.chunk_ids.length === 1 && s.chunk_ids[0] === o.chunk_id),
           )) &&
         skip.every((id) => !ids.includes(id)) &&
-        sources.every(
-          (s, i) =>
-            !s.include_history &&
-            s.as_of_iso === undefined &&
-            (i === 0 || compatibleWindows(sources[0]!, s)),
-        )
+        sources.every((s, i) => i === 0 || compatibleWindows(sources[0]!, s))
       );
     },
     'Use distinct current native selectors with identical filters and at most 48 blocks. Restore only selected IDs and skip only other IDs.',
