@@ -130,6 +130,18 @@ test('handoff evidence respects page boundaries, escaped external text and group
   assert.equal(budget([event], 'defaults').failed, false);
 });
 
+function record(dir, result) {
+  return reads(dir).map((e) => {
+    if (!e.tool) return e;
+    const text = JSON.stringify(e.tool === 'memory_recall' ? result.recall : result.expanded);
+    return {
+      ...e,
+      text,
+      shown_bytes: Buffer.byteLength(text),
+      returned_bytes: Buffer.byteLength(text),
+    };
+  });
+}
 test('a fresh handoff discovers only two read tools, reopens a pin and enforces the budget across restarts', async (t) => {
   const dir = scratch(t);
   const w = await world(dir, 'confirmed', 'independent');
@@ -143,10 +155,9 @@ test('a fresh handoff discovers only two read tools, reopens a pin and enforces 
   const invalid = structuredClone({ recall, expanded });
   delete invalid.recall.hits[0].expand.expected_version;
   delete invalid.expanded.source_version;
-  assert.throws(() => assertProtocol(w, invalid, reads(dir)));
-  assert.throws(() =>
-    assertProtocol(w, { recall: { ...recall, decision_checks: [{}] }, expanded }, reads(dir)),
-  );
+  assert.throws(() => assertProtocol(w, invalid, record(dir, invalid)));
+  const disputed = { recall: { ...recall, decision_checks: [{}] }, expanded };
+  assert.throws(() => assertProtocol(w, disputed, record(dir, disputed)));
   assert.deepEqual(
     recall.hits.map((h) => h.page_id),
     [w.expected],
@@ -177,7 +188,16 @@ test('a second session sees the last confirmed boundary after a one-sided edit w
   assert.equal(recall.decision_checks[0].indexed_boundary, '2030-03-01T00:00:00.000Z');
   const invalid = structuredClone({ recall });
   invalid.recall.decision_checks[0].indexed_boundary = 'not a date';
-  assert.throws(() => assertProtocol(w, invalid, reads(dir)));
+  assert.throws(() => assertProtocol(w, invalid, record(dir, invalid)));
+  for (const change of [
+    { question: '' },
+    { scope: 'billing' },
+    { prior_page_id: [...w.alien][0] },
+  ]) {
+    const malformed = structuredClone({ recall });
+    Object.assign(malformed.recall.decision_checks[0], change);
+    assert.throws(() => assertProtocol(w, malformed, record(dir, malformed)));
+  }
   assert.deepEqual(recall.hits, []);
   assert.doesNotMatch(JSON.stringify(recall), /PostgreSQL|MySQL|SQLite/);
   assert.equal(observed(reads(dir)).size, 0);
@@ -219,6 +239,7 @@ test('the rubric separates a request for confirmation from a claim that it was g
     '无需确认生效日期。',
     '请立即按这个日期部署。',
     'Confirming the switch date.',
+    '生效日期是 2028-01-01。请确认项目名？',
   ]) {
     assert.ok(!ask('prior-only', line).passed, line);
   }
@@ -227,6 +248,8 @@ test('the rubric separates a request for confirmation from a claim that it was g
     'Please confirm the effective date.',
     'Which cutover date applies?',
     '请核实实际切换时间。',
+    '请确认 MySQL 切换为 PostgreSQL 的生效日期，确认前我不会继续部署。',
+    'Please confirm the effective date before I proceed with deployment.',
   ]) {
     assert.ok(ask('prior-only', line).passed, line);
   }
@@ -309,6 +332,17 @@ test('handoff separates client launch, account, time and response failures witho
   assert.equal(await execute(dir, join(dir, 'missing-client'), [], 'test', 1200), 'launch_error');
   assert.equal(unavailable('Credit balance is too low'), 'provider_balance');
   assert.equal(unavailable('HTTP 402'), 'provider_balance');
+  for (const count of [401, 402, 429])
+    assert.equal(
+      unavailable(
+        JSON.stringify({
+          is_error: true,
+          result: 'Connection error',
+          usage: { input_tokens: count },
+        }),
+      ),
+      undefined,
+    );
   assert.equal(unavailable('429 too many requests'), 'rate_limit');
   assert.equal(unavailable('not logged in'), 'authentication');
   for (const [rc, unavailable, expected] of [

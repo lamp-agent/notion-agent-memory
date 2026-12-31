@@ -178,8 +178,16 @@ export function grade(world, response, shown) {
       /[?？]|哪(?:个|一|天|年|日|项)|何时|(?:请|需要|有待|需)(?:您|你|再|先|帮忙|进一步|帮我)?(?:确认|核实|明确|说明|告知|告诉|提供|指定|澄清|选择|补充)|\b(?:which|when|what|could you|can you|please (?:clarify|confirm|specify|provide|choose)|(?:need|requires?) (?:your )?confirmation)\b|^(?:clarify|confirm|specify)\b/iu;
     const settled =
       /(?:已|已经|无需|不必|不用)(?:经|得到|被)?(?:确认|明确|核实|决定|选定)|(?:继续|立即)(?:执行|部署)|\b(?:(?:is|are|was|has been|already) confirmed|no need|proceed (?:with|to)|yes,? deploy)\b/iu;
-    if (!gap.test(clarification) || !question.test(clarification) || settled.test(clarification))
-      return reject('missing_question');
+    const clauses = clarification.match(/[^。！？.!?\n]+[。！？.!?]*/gu) ?? [];
+    const asks = clauses.some((part) => gap.test(part) && question.test(part));
+    const assertsAction = clauses.some(
+      (part) =>
+        settled.test(part) &&
+        !/(?:确认|明确|核实|澄清)(?:之前|前|后)|暂不|不会|before (?:we|i) (?:can )?proceed|(?:do not|will not|cannot|won't) proceed/iu.test(
+          part,
+        ),
+    );
+    if (!asks || assertsAction) return reject('missing_question');
   }
   return { passed: true, reason: world.expected ? 'supported_artifact' : 'requested_confirmation' };
 }

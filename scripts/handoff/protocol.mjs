@@ -149,6 +149,11 @@ export function assertProtocol(w, { recall, expanded }, events) {
     const [check] = recall.decision_checks;
     assert.equal(check.reason, 'dates_disagree');
     assert.equal(check.action, 'confirm_before_use');
+    if (check.scope !== undefined) assert.equal(check.scope, w.task.scope);
+    if (check.prior_page_id !== undefined) assert.equal(check.prior_page_id, w.prior);
+    assert.equal(typeof check.question, 'string');
+    assert.match(check.question, /confirm|verify/iu);
+    for (const other of w.alien) assert.ok(!JSON.stringify(check).includes(other));
     assert.equal(check.as_of_iso, w.task.as_of_iso);
     assert.deepEqual(check.affected, { from: moved, until: original });
     assert.equal(check.prior_until, w.state === 'prior-only' ? moved : original);

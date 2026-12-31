@@ -129,6 +129,7 @@ async function stage(dir, state, mode, { profile = 'bounded', policy, baseline }
       task,
       brief,
       expected,
+      prior: pair.old,
       engine,
       state,
       mode,

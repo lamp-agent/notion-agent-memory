@@ -212,13 +212,22 @@ export async function execute(dir, program, args, prompt, timeout) {
 
 export function unavailable(message) {
   if (
-    /insufficient (?:account )?(?:balance|credits?)|credit balance is too low|\b402\b/iu.test(
+    /insufficient (?:account )?(?:balance|credits?)|credit balance is too low|(?:^|(?:http|status|error|code)[: =]*)402\b/iu.test(
       message,
     )
   )
     return 'provider_balance';
-  if (/rate.limit|\b429\b|too many requests|usage limit/iu.test(message)) return 'rate_limit';
-  if (/unauthorized|not logged in|authentication required|\b401\b/iu.test(message))
+  if (
+    /rate.limit|(?:^|(?:http|status|error|code)[: =]*)429\b|too many requests|usage limit/iu.test(
+      message,
+    )
+  )
+    return 'rate_limit';
+  if (
+    /unauthorized|not logged in|authentication required|(?:^|(?:http|status|error|code)[: =]*)401\b/iu.test(
+      message,
+    )
+  )
     return 'authentication';
 }
 
@@ -257,18 +266,22 @@ export async function runClient({
     elapsed_ms: Math.round(performance.now() - start),
   };
   const events = readFileSync(join(dir, 'events.jsonl'), 'utf8');
-  let text = '';
+  let text = '',
+    diagnostic = '';
   try {
     if (client === 'claude') {
       const msg = JSON.parse(events);
       result.usage = usageCounters(msg.usage);
       result.is_error = !!msg.is_error;
       if (!result.is_error) text = msg.result;
+      else diagnostic = String(msg.result ?? msg.error?.message ?? '');
     } else {
       for (const line of events.split('\n').filter(Boolean)) {
         const event = JSON.parse(line);
         if (event.type === 'turn.completed') result.usage = usageCounters(event.usage);
         if (event.type === 'turn.failed') result.is_error = true;
+        if (event.type === 'error' || event.type === 'turn.failed')
+          diagnostic += String(event.error?.message ?? event.message ?? '') + ' ';
       }
       if (existsSync(join(dir, 'message.txt')))
         text = readFileSync(join(dir, 'message.txt'), 'utf8');
@@ -295,7 +308,7 @@ export async function runClient({
     result.delivered = false;
   }
   if (rc !== 'timeout' && rc !== 'launch_error' && (result.is_error || rc !== 0)) {
-    const reason = unavailable(events + '\n' + readFileSync(join(dir, 'stderr.txt'), 'utf8'));
+    const reason = unavailable(diagnostic + '\n' + readFileSync(join(dir, 'stderr.txt'), 'utf8'));
     if (reason) result.unavailable = reason;
   }
   write(dir, 'execution.json', result);
