@@ -13,15 +13,16 @@ export function write(dir, name, data) {
     { flag: 'wx', mode: 0o600 },
   );
 }
+export function records(text) {
+  return text
+    .split('\n')
+    .filter((line) => line.trim())
+    .map(decode);
+}
+
 export function reads(dir) {
   const path = join(dir, 'reads.jsonl');
-  return existsSync(path)
-    ? readFileSync(path, 'utf8')
-        .trim()
-        .split('\n')
-        .filter(Boolean)
-        .map((line) => JSON.parse(line))
-    : [];
+  return existsSync(path) ? records(readFileSync(path, 'utf8')) : [];
 }
 
 // Resolve duplicate keys before trusting the selected artifact. JSON.parse
@@ -76,8 +77,9 @@ function command(client, model, dir, build, tools) {
         '--permission-mode',
         'dontAsk',
         '--no-session-persistence',
+        '--verbose',
         '--output-format',
-        'json',
+        'stream-json',
       ],
     ];
   }
@@ -274,14 +276,13 @@ export async function runClient({
     diagnostic = '';
   try {
     if (client === 'claude') {
-      const msg = JSON.parse(events);
+      const msg = records(events).findLast((event) => event.type === 'result');
       result.usage = usageCounters(msg.usage);
       result.is_error = !!msg.is_error;
       if (!result.is_error) text = msg.result;
       else diagnostic = String(msg.result ?? msg.error?.message ?? '');
     } else {
-      for (const line of events.split('\n').filter(Boolean)) {
-        const event = JSON.parse(line);
+      for (const event of records(events)) {
         if (event.type === 'turn.completed') result.usage = usageCounters(event.usage);
         if (event.type === 'turn.failed') result.is_error = true;
         if (event.type === 'error' || event.type === 'turn.failed')

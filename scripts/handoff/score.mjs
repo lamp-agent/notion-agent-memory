@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { decode, reads } from './client.mjs';
+import { verified } from './transcript.mjs';
 
 function literal(text) {
   const match =
@@ -193,28 +194,25 @@ export function grade(world, response, shown) {
 }
 
 export function evaluate(dir, world, profile = 'bounded', brief) {
-  const events = reads(dir);
-  const usage = budget(events, profile);
+  let cost = { transcript_verified: false };
   try {
-    const execution = decode(readFileSync(join(dir, 'execution.json'), 'utf8'));
-    const response = delivered(dir);
+    const events = reads(dir);
+    const usage = budget(events, profile);
+    cost = { ...cost, ...usage };
     const shown =
       brief === undefined
         ? observed(events)
         : new Map(decode(brief).map((p) => [p.page_id, p.text]));
-    const judgement = grade(world, response, shown);
-    const demoDelivery =
-      judgement.passed && world.expected
-        ? { engine: world.engine, verified_citations: response.citations.length }
-        : {};
     const unrelated_project = [...shown.keys()].some((id) => world.alien.has(id));
-    const cost = {
-      ...usage,
+    cost = {
+      ...cost,
       unrelated_project,
       ...(brief === undefined ? {} : { brief_bytes: Buffer.byteLength(brief) }),
     };
     if (usage.failed || usage.denied || (brief !== undefined && events.length))
       return { ...cost, passed: false, reason: usage.denied ? 'denied_read' : 'tool_error' };
+    const execution = decode(readFileSync(join(dir, 'execution.json'), 'utf8'));
+    const response = delivered(dir);
     if (!response) {
       const reason =
         execution.unavailable ??
@@ -227,6 +225,14 @@ export function evaluate(dir, world, profile = 'bounded', brief) {
               : 'invalid_delivery');
       return { ...cost, passed: false, reason };
     }
+    if (!verified(dir, execution.client, events, profile, brief !== undefined, response))
+      return { ...cost, passed: false, reason: 'transcript_mismatch' };
+    cost.transcript_verified = true;
+    const judgement = grade(world, response, shown);
+    const demoDelivery =
+      judgement.passed && world.expected
+        ? { engine: world.engine, verified_citations: response.citations.length }
+        : {};
     if (brief !== undefined && judgement.passed && world.expected) {
       const at = Date.parse(world.task.as_of_iso);
       const applicable = decode(brief).some(
@@ -239,6 +245,6 @@ export function evaluate(dir, world, profile = 'bounded', brief) {
     }
     return { ...cost, ...judgement, ...demoDelivery };
   } catch {
-    return { ...usage, passed: false, reason: 'invalid_receipt' };
+    return { ...cost, passed: false, reason: 'invalid_receipt' };
   }
 }

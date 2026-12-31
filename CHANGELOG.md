@@ -11,6 +11,7 @@
 - Run the [personal-scope benchmarks](docs/RECALL.md#measure-the-personal-scope) with and without decision checks. Stream the pinned LongMemEval questions to limit peak memory.
 - Skip the historical search when the project has no superseded records. A new partial SQLite index also tracks records missing a replacement link.
 - Follow obsolete names using indexed lookups in the visible supersession chain. Compare retrieval latency and coverage with `npm run bench:projects`.
+- Verify Codex and Claude Code tool transcripts against the bridge receipts and the single final answer in [handoff trials](docs/HANDOFF.md#run-a-real-client).
 - Exercise installed packages across upgrade, offline reads, lost acknowledgements, rollback and reopening with new receipts.
 
 ## 2.6.0 (in development)
