@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 2.2.0
+
+See the [installation and rollback guide](docs/UPGRADE.md) for moving from 2.1. An installed-package smoke test covers both directions on a synthetic cache.
 
 ### Decision history
 
@@ -10,6 +12,7 @@
 
 ### Recall and citations
 
+- Keep transcript selection available when the preview ends before the first line break. Show matches in the original spelling when Unicode normalization changes character positions.
 - Improve multilingual matching and follow superseded terms to current memories. Recall can now show separately cited supporting passages, including nearby replies, within the response budget.
 - Add optional source versions to `memory_recall`. Use `--compact` or `--grouped` with CLI recall and `--json` to get reusable selectors. Direct recall still defaults to unpinned overviews.
 - Preserve historical filters when expanding a passage. Use `memory_expand` to verify one or several exact quotes, read surrounding paragraphs or trace a phrase across notes. If a source version no longer matches, repeat recall with the original filters.

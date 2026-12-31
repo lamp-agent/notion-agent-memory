@@ -29,7 +29,10 @@ test('help and version are available before setup, and unknown server flags fail
   const opts = await workspace(t);
   const run = (...args) =>
     spawnSync(process.execPath, [entry, ...args], { ...opts, encoding: 'utf8' });
-  for (const flag of ['--version', '-v']) assert.equal(run(flag).stdout.trim(), '2.1.0');
+  const { version } = JSON.parse(
+    await readFile(new URL('../package.json', import.meta.url), 'utf8'),
+  );
+  for (const flag of ['--version', '-v']) assert.equal(run(flag).stdout.trim(), version);
   for (const flag of ['--help', '-h', 'help']) {
     const result = run(flag);
     assert.equal(result.status, 0, result.stderr);

@@ -30,3 +30,14 @@ jobs:
       - run: npm run check
       - run: node scripts/demo.mjs
       - run: npm pack --dry-run --ignore-scripts
+      - name: Check out the v2.1.0 upgrade fixture
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 74a17b12a1032d07057c73a398a960e56dfa0cb2
+          path: .tools/previous
+          persist-credentials: false
+      - run: npm ci --ignore-scripts
+        working-directory: .tools/previous
+      - run: npm run build
+        working-directory: .tools/previous
+      - run: npm run check:package -- .tools/previous
