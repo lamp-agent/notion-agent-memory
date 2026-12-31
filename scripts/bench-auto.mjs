@@ -455,17 +455,10 @@ export async function compareAuto(
   };
 }
 
-if (import.meta.main) {
-  const profile = await benchmarkProfile(process.argv[2]);
-  const args = process.argv.slice(profile === direct ? 2 : 3);
-  const expanded = args[0] === '--linked-8k';
-  const linked = expanded || args[0] === '--linked';
-  const [dataset, path, license, ...extra] = args.slice(linked ? 1 : 0);
+export function linkedCorpus([dataset, path, license, ...extra]) {
   const locomo = dataset === 'locomo';
   if (!path || extra.length || !(locomo ? license : dataset === 'mobilemem' && !license))
-    throw new Error(
-      'Expected [--personal|--personal-legacy] [--linked|--linked-8k] locomo locomo10.json LICENSE.txt or mobilemem mobilemem_data.json',
-    );
+    throw new Error('Expected locomo locomo10.json LICENSE.txt or mobilemem mobilemem_data.json');
   const data = readFileSync(path);
   const datasetSha256 = sha(data);
   const licenseSha256 = locomo ? sha(readFileSync(license)) : undefined;
@@ -474,6 +467,16 @@ if (import.meta.main) {
     assert.equal(licenseSha256, '41003d4a74749c0220e33dd415042164b5a1093ed401f36277234f772d22d3d0');
   } else
     assert.equal(datasetSha256, '73977e068030cee506c32b4cd01cdec788938777450a57312b5f27ce136745b1');
+  return { dataset, data, datasetSha256, licenseSha256 };
+}
+
+if (import.meta.main) {
+  const profile = await benchmarkProfile(process.argv[2]);
+  const args = process.argv.slice(profile === direct ? 2 : 3);
+  const expanded = args[0] === '--linked-8k';
+  const linked = expanded || args[0] === '--linked';
+  const { dataset, data, datasetSha256, licenseSha256 } = linkedCorpus(args.slice(linked ? 1 : 0));
+  const locomo = dataset === 'locomo';
   const engineSha256 = buildDigest(),
     runnerSha256 = digest();
   const result = await compareAuto(
@@ -526,3 +529,6 @@ if (import.meta.main) {
     }),
   );
 }
+
+// Reuse the ordinary reader and its wire audit in the paired page-pin study.
+export { audit as auditSupplement, digest as autoDigest, read as readSupplement };

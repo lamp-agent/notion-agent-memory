@@ -21,7 +21,7 @@ const runners = [
 const digest = () =>
   hash(runners.map((name) => runnerDigest(new URL(name + '.mjs', import.meta.url))));
 
-function validatePin(pin, length, filters) {
+export function validatePin(pin, length, filters) {
   const { chunk_ids, expected_version } = pin;
   assert.deepEqual(pin, { chunk_ids, expected_version, ...filters });
   assert.match(expected_version, /^[\w-]{43}$/u);
