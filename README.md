@@ -31,7 +31,7 @@ Correct a decision on your phone. After the next sync, your agent can find it lo
 
 ---
 
-[Preview project selection](docs/PROJECTS.md) on a synced cache with `notion-agent-memory scope preview --json`. In 2.6 the new behavior is opt-in.
+**3.0 beta branch.** Reads use an exact project or binding. An unbound read without a selection returns `scope_required`. Use `--personal` for personal memory. Before upgrading, [preview both policies](docs/PROJECTS.md) with `notion-agent-memory scope preview --json` and check the [compatibility matrix](docs/UPGRADE.md#30-beta).
 
 [Install a release or upgrade from 2.1](docs/UPGRADE.md)
 
@@ -42,7 +42,7 @@ For a dated task, [check which decision applies](docs/MEMORY.md#check-an-effecti
 Requires **Node.js 24.22.1+**. The offline demo runs in one process with sample pages and a temporary SQLite index. It removes the index on exit.
 
 ```sh
-git clone https://github.com/lamp-agent/notion-agent-memory.git
+git clone --branch v3/project-default https://github.com/lamp-agent/notion-agent-memory.git
 cd notion-agent-memory
 npm ci
 npm run demo
@@ -110,7 +110,17 @@ New **Memories** tables keep effective dates and replacement links in Notion. On
 
 To [reschedule a decision](docs/NOTION.md#reschedule-an-existing-decision), set the previous page’s `Valid Until` and the new page’s `Valid From` to the same instant in Notion. An index that has seen only one edit keeps the last confirmed switch time.
 
-### 3. Connect your AI harness in one command
+### 3. Select a project and connect a client
+
+Preview and save a binding for a dedicated client. Replace `catalog` with the exact project name. Use `--personal` instead of `--scope catalog` for personal memory. For multiple projects, leave the client unbound and supply a scope per read. Existing inference hooks keep using `--auto-scope` until reconfigured.
+
+```sh
+notion-agent-memory scope bind --scope catalog
+notion-agent-memory scope bind --scope catalog --apply
+notion-agent-memory context --include-global-core
+```
+
+Bindings narrow retrieval. Always specify the intended write destination.
 
 Preview safely first, then add `--apply` (existing configs are backed up and deep-merged — your other MCP servers and settings are never overwritten):
 
@@ -134,7 +144,7 @@ notion-agent-memory doctor
 
 | AI Harness                  | One-Command Connect                                      | What Gets Wired                                                                                                           |
 | :-------------------------- | :------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------ |
-| **Claude Code**             | `notion-agent-memory connect claude-code --apply`        | MCP server (`--toolset memory`) + **`SessionStart` hook** injecting Global Profile + Auto-Scoped Project Context          |
+| **Claude Code**             | `notion-agent-memory connect claude-code --apply`        | MCP server (`--toolset memory`) + **`SessionStart` hook** using the bound project or requesting a selection               |
 | **OpenAI Codex**            | `notion-agent-memory connect codex --with-rules --apply` | Safe TOML merge into `~/.codex/config.toml` (preserves existing tables/comments) + `AGENTS.md` memory rules               |
 | **Cursor**                  | `notion-agent-memory connect cursor --project --apply`   | `.cursor/mcp.json` + `.cursor/rules/notion-memory.mdc` (`alwaysApply: true`)                                              |
 | **Windsurf**                | `notion-agent-memory connect windsurf --apply`           | Cascade MCP config + rules                                                                                                |
@@ -143,7 +153,7 @@ notion-agent-memory doctor
 | **OpenClaw**                | `notion-agent-memory connect openclaw --apply`           | `openclaw.json` MCP server or shared authenticated HTTP daemon                                                            |
 | **Any CLI / Hook / Script** | `notion-agent-memory context --auto-scope`               | Sub-50 ms compiled brief in `markdown`, `json`, `claude-hook`, or `xml`                                                   |
 
-> **Auto-Scope Detection:** Place `{ "scope": "my-project" }` in `.notion-memory.json` at any repo root (or let `--auto-scope` infer it from Git origin / folder name). In legacy mode the session brief adds global preferences. In explicit mode request them with `--include-global-core`.
+> **Auto-Scope Detection:** Place `{ "scope": "my-project" }` in `.notion-memory.json` at any repo root (or let `--auto-scope` infer it from Git origin / folder name). Check the inferred name with `scope preview --auto-scope`. Request global core preferences with `--include-global-core`.
 
 ---
 
@@ -184,11 +194,11 @@ Many memory MCP servers dump 20+ bloated schemas into every turn. `notion-agent-
 - Resources: `memory://profile` · `memory://context` · `memory://context/{scope}` · `memory://status`
 - Prompts: `load-user-context` · `answer-from-memory` · `save-session-memory`
 
-Use the [`answer-from-memory` prompt](docs/MEMORY.md#answer-from-memory) with a `question` and optional `scope`. Use `asked_at` to interpret “last week” in the question and `as_of_iso` to filter records by validity. An explicit Notion `Occurred At` start is shown as `source_occurred_at`. It gives your agent compact evidence and instructions to check each claim, cite both sides of unresolved conflicts and flag gaps. Without prompt support, call `memory_recall` with the question as `query`, `pin_sources: "compact"` and `reinforce: false`. Pass the chosen passage's complete `.expand` object directly to `memory_expand` to check the text or request images and video keyframes.
+Use the [`answer-from-memory` prompt](docs/MEMORY.md#answer-from-memory) with a `question` and a `scope` or client binding. Use `asked_at` to interpret “last week” in the question and `as_of_iso` to filter records by validity. An explicit Notion `Occurred At` start is shown as `source_occurred_at`. It gives your agent compact evidence and instructions to check each claim, cite both sides of unresolved conflicts and flag gaps. Without prompt support, call `memory_recall` with the question as `query`, `pin_sources: "compact"` and `reinforce: false`. Pass the chosen passage's complete `.expand` object directly to `memory_expand` to check the text or request images and video keyframes.
 
 For conversations and meeting notes, try [grouped citations](docs/MEMORY.md#group-passages-by-page). Set `pin_sources: "grouped"` on the prompt, or run `notion-agent-memory recall "Where did we move the mural?" --grouped --max-tokens 8192 --json`. The group shares a version check and can include more surrounding text. Use [verify_quotes](docs/MEMORY.md#verify-multiple-quotes) in `memory_expand` to check exact phrases from one or more groups in a single call.
 
-For a current question, [ask for one automatic read](docs/MEMORY.md#ask-for-one-automatic-read) with `{"question":"When is the Cobalt inspection?","follow_clues":"auto"}` on the `answer-from-memory` prompt. The prompt can restore a clipped passage, read nearby replies and trace a name within one additional 3,072-byte result. A name introduced in a grouped reply can lead to another page even if the question never mentions it. If space remains, the same read can include replies from a second page. Even a short overview can locate a reply when it carries the matching block ID. You can [measure the extra evidence and bytes](docs/RECALL.md#measure-automatic-reading) on local benchmark data. Each page keeps its own citations. Verify each cited claim before answering.
+For a current question, [ask for one automatic read](docs/MEMORY.md#ask-for-one-automatic-read) with `{"question":"When is the Cobalt inspection?","scope":"catalog","follow_clues":"auto"}` on the `answer-from-memory` prompt. The prompt can restore a clipped passage, read nearby replies and trace a name within one additional 3,072-byte result. A name introduced in a grouped reply can lead to another page even if the question never mentions it. If space remains, the same read can include replies from a second page. Even a short overview can locate a reply when it carries the matching block ID. You can [measure the extra evidence and bytes](docs/RECALL.md#measure-automatic-reading) on local benchmark data. Each page keeps its own citations. Verify each cited claim before answering.
 
 If the answer depends on several notes, [try multi-page reading](docs/MEMORY.md#follow-leads-across-several-pages) with `follow_clues: "linked"` on the same prompt. The server can follow a term introduced in a reply to a new page. It ranks individual passages under the same result limit. In conversations it favors replies near the first hit. A repeated page can use a zero-based `same_page_as` reference for metadata. Check each passage with its own `expand` selector. A clipped overview can also yield one partial `excerpt` from its source using the remaining bytes. Use its own selector to verify the quote in context.
 

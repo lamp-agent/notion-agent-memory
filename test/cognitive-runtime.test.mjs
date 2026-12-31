@@ -59,7 +59,12 @@ test('equally relevant low-importance episodes diverge after recall while pinned
     core = create('EditionIvory', 'core');
   const app = await f.launch({ models: false });
   await app.call('kb_sync');
-  const args = { query: 'Calibration checklist', tiers: ['episodic'], reinforce: false };
+  const args = {
+    scope: 'project',
+    query: 'Calibration checklist',
+    tiers: ['episodic'],
+    reinforce: false,
+  };
   const baseline = (await app.call('memory_recall', args)).hits;
   assert.deepEqual(ids(baseline).sort(), [first, second].sort());
   assert.equal(baseline[0].relevance, baseline[1].relevance);
@@ -67,7 +72,11 @@ test('equally relevant low-importance episodes diverge after recall while pinned
   const marker = baseline[1].page_id === first ? 'EditionAmber' : 'EditionAzure',
     target = baseline[1].page_id;
   for (let i = 0; i < 3; i++) {
-    const result = await app.call('memory_recall', { query: marker, tiers: ['episodic'] });
+    const result = await app.call('memory_recall', {
+      scope: 'project',
+      query: marker,
+      tiers: ['episodic'],
+    });
     assert.deepEqual(ids(result.hits), [target]);
   }
   await app.stop();
@@ -77,7 +86,12 @@ test('equally relevant low-importance episodes diverge after recall while pinned
   assert.ok(stronger[0].activation > stronger[1].activation);
   assert.equal(stronger[0].memory.access_count, 3);
   assert.equal(stronger[1].memory.access_count, 0);
-  const coreQuery = { query: 'Calibration checklist', tiers: ['core'], reinforce: false };
+  const coreQuery = {
+    scope: 'project',
+    query: 'Calibration checklist',
+    tiers: ['core'],
+    reinforce: false,
+  };
   const early = (
     await reopened.call('memory_recall', { ...coreQuery, as_of_iso: '2020-01-01T00:00:00Z' })
   ).hits;
@@ -189,7 +203,7 @@ test('memory HTTP and stdio agree on temporal recall, source properties, access 
   assert.ok(Number.isFinite(Date.parse(counter().last_accessed_at)));
   assert.equal(f.calls.writes.length, writesBefore);
   assert.deepEqual(
-    (await app.call('kb_search', { query: 'MySQL', mode: 'lexical' }))
+    (await app.call('kb_search', { scope: 'platform', query: 'MySQL', mode: 'lexical' }))
       .map((hit) => hit.page_id)
       .includes(oldId),
     true,
@@ -486,7 +500,7 @@ test('session bootstrap stays in scope and consolidation preserves the exact spe
     (await reopened.call('memory_consolidate', { scope, dry_run: true })).proposals,
     [],
   );
-  const all = await rest(f, reopened, 'bootstrap', { max_tokens: 512 });
+  const all = await rest(f, reopened, 'bootstrap', { scope, max_tokens: 512 });
   assert.equal(all.status, 200);
   assert.doesNotMatch(all.body.context, /PrivateFixtureMarker/);
 });

@@ -199,7 +199,10 @@ test('ranked results retain dates and reusable pins bound to their own editions'
 });
 
 async function transport(t, memory) {
-  const server = createMcpServer({}, false, memory, { toolset: 'minimal' });
+  const server = createMcpServer({}, false, memory, {
+    toolset: 'minimal',
+    projects: { mode: 'legacy' },
+  });
   const [client, channel] = InMemoryTransport.createLinkedPair();
   await server.connect(channel);
   await client.start();

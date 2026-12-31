@@ -86,7 +86,12 @@ async function prompt(t, hits, allowOverviews = false) {
       },
     ],
   }));
-  const server = createMcpServer({}, false, { recall, expand }, { toolset: 'minimal' });
+  const server = createMcpServer(
+    {},
+    false,
+    { recall, expand },
+    { toolset: 'minimal', projects: { mode: 'legacy' } },
+  );
   const [client, channel] = InMemoryTransport.createLinkedPair();
   await server.connect(channel);
   await client.start();

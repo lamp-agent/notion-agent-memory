@@ -69,6 +69,14 @@ export async function runContext(argv: string[], options: ContextOptions = {}): 
     policy,
     projectFlags(values, cwd, !!values.decisions || policy.mode === 'explicit'),
   );
+  if (!env.NOTION_DATA_SOURCE_ID?.trim() && format === 'claude-hook')
+    return formatClaudeHookJson(
+      'Notion memory is unconfigured. Run notion-agent-memory init to connect it.',
+    );
+  const shouldSync = !!values['sync-if-stale'];
+  const coldHook = format === 'claude-hook' && (!shouldSync || !env.NOTION_TOKEN?.trim());
+  if (coldHook && !existsSync(loadCacheConfig(env, cliHome(options)).cachePath))
+    return formatClaudeHookJson(emptyContextNote);
   if ('scope_required' in request) {
     const message = cliSelection(request);
     if (format === 'json') return JSON.stringify(request);
@@ -81,18 +89,7 @@ export async function runContext(argv: string[], options: ContextOptions = {}): 
       );
     return message;
   }
-  if (!env.NOTION_DATA_SOURCE_ID?.trim() && format === 'claude-hook')
-    return formatClaudeHookJson(
-      'Notion memory is unconfigured. Run notion-agent-memory init to connect it.',
-    );
-  const shouldSync = !!values['sync-if-stale'];
   const config = loadCacheConfig(env, cliHome(options));
-  if (
-    format === 'claude-hook' &&
-    (!shouldSync || !env.NOTION_TOKEN?.trim()) &&
-    !existsSync(config.cachePath)
-  )
-    return formatClaudeHookJson(emptyContextNote);
   const { compileFromCache } = await import('./context-cache.js');
   const { brief, empty } = await compileFromCache({
     config,

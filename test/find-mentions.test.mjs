@@ -238,7 +238,10 @@ test('MCP accepts recall pins and rejects invalid terms, selectors and mixed mod
   const { engine, reader, ids } = fixture(t, ['Juniper ' + max], [max]);
   const dispatch = t.mock.fn((input) => reader.expand(input));
   const memory = { recall: (input) => engine.recall(input), expand: dispatch };
-  const server = createMcpServer({}, false, memory, { toolset: 'minimal' });
+  const server = createMcpServer({}, false, memory, {
+    toolset: 'minimal',
+    projects: { mode: 'legacy' },
+  });
   const [client, transport] = InMemoryTransport.createLinkedPair();
   await server.connect(transport);
   await client.start();

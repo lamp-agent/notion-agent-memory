@@ -50,7 +50,7 @@ test('Claude Code project preview and apply preserve other servers, settings, ho
   const args = ['claude-code', '--project', '--with-rules'];
   const preview = await runConnect(args, paths);
   for (const file of [mcp, settings, rules]) assert.ok(preview.includes(file));
-  assert.match(preview, /context --auto-scope --sync-if-stale --format claude-hook/);
+  assert.match(preview, /context --sync-if-stale --format claude-hook/);
   assert.doesNotMatch(preview, /private fixture only/);
   assert.deepEqual([mcp, settings, rules].map(read), originals);
   assert.ok(!existsSync(mcp + '.bak'));
@@ -116,7 +116,6 @@ test('generated Claude hook passes literal paths and arguments to Node through t
   );
   assert.deepEqual(JSON.parse(output), [
     'context',
-    '--auto-scope',
     '--sync-if-stale',
     '--format',
     'claude-hook',
@@ -326,4 +325,24 @@ test('OpenClaw JSON5 updates only managed fields and retains comments in old arg
   save(path, malformed);
   await assert.rejects(runConnect(['openclaw', '--apply'], paths), /duplicate/);
   assert.equal(read(path), malformed);
+});
+
+test('generated hooks use bindings by default and replace only managed auto-scope hooks', async (t) => {
+  const paths = fixture(t);
+  const settings = join(paths.homeDir, '.claude', 'settings.json');
+  const envFile = join(paths.cwd, 'personal.env');
+  save(envFile, 'KB_PROJECT_SCOPE=""');
+  const apply = (...flags) =>
+    runConnect(['claude-code', '--apply', '--env-file', envFile, ...flags], paths);
+  const installed = () => json(settings).hooks.SessionStart.flatMap((g) => g.hooks);
+  await apply('--auto-scope');
+  assert.match(installed()[0].command, / context --auto-scope --sync-if-stale /);
+  await apply();
+  assert.equal(installed().length, 1);
+  assert.match(installed()[0].command, / context --sync-if-stale /);
+  await apply('--auto-scope');
+  assert.equal(installed().length, 1);
+  assert.match(installed()[0].command, / context --auto-scope /);
+  await assert.rejects(apply('--auto-scope', '--no-hooks'), /SessionStart/);
+  await assert.rejects(runConnect(['codex', '--auto-scope'], paths), /SessionStart/);
 });

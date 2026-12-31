@@ -188,7 +188,7 @@ test('MCP supports a grouped recall pin and rejects misplaced, unquoted or unsel
     {},
     false,
     { recall: (args) => engine.recall(args), expand: dispatch },
-    { toolset: 'minimal' },
+    { toolset: 'minimal', projects: { mode: 'legacy' } },
   );
   const [client, channel] = InMemoryTransport.createLinkedPair();
   await server.connect(channel);

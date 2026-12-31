@@ -30,7 +30,7 @@ Use `notion-agent-memory connect generic` to get a stdio example for another hos
 
 ## SessionStart hooks and project scope
 
-Claude Code's hook invokes `context --auto-scope --sync-if-stale --format claude-hook`. The CLI writes one JSON object to stdout with `hookSpecificOutput.hookEventName` set to `SessionStart` and the compiled brief in `additionalContext`. An empty cache produces a short setup note. Use `--no-hooks` when connecting Claude Code if the harness already provides context. [Hook settings example](../integrations/claude-code/settings.hooks.example.json)
+The 3.0 Claude Code hook invokes `context --sync-if-stale --format claude-hook`. It uses the profile's [project binding](PROJECTS.md#save-a-choice). If no binding is available it asks for the project. To infer a repository name at session start, preview `connect claude-code --auto-scope` and use `--apply` to install. Rerunning `connect` without that option replaces an older managed inference hook. The CLI writes one JSON object to stdout with `hookSpecificOutput.hookEventName` set to `SessionStart` and the compiled brief in `additionalContext`. An empty cache produces a short setup note. Use `--no-hooks` when connecting Claude Code if the harness already provides context. [Hook settings example](../integrations/claude-code/settings.hooks.example.json)
 
 To give a repository a stable scope across clones and renames, place this file at its root as `.notion-memory.json`.
 
@@ -45,7 +45,7 @@ notion-agent-memory context --auto-scope --query "database migration" --max-toke
 notion-agent-memory context --scope catalog --context-query "release checklist" --format json
 ```
 
-`--query` adds relevant evidence with citations. `--context-query` checks for matching reminders. The default brief includes global core and project context with a 2,000-token budget. Use `--no-global` for a project-only core selection. The default Markdown output reads the local cache. `--sync-if-stale` requests a bounded refresh and can fall back to cached evidence when offline. JSON includes budget statistics and citations. XML wraps the brief for harnesses that accept a tagged context field.
+`--query` adds relevant evidence with citations. `--context-query` checks for matching reminders. The default brief selects one project within a 2,000-byte budget. Use `--include-global-core` to add global core preferences or `--no-global` to suppress them in legacy mode. The default Markdown output reads the local cache. `--sync-if-stale` requests a bounded refresh and can fall back to cached evidence when offline. JSON includes budget statistics and citations. XML wraps the brief for harnesses that accept a tagged context field.
 
 ## MCP tools, resources, and prompts
 

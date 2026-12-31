@@ -271,11 +271,18 @@ test('remember captures typed properties under auto-scope and recall returns sco
   assert.ok(human.stdout.includes(anchor));
   assert.match(human.stdout, /score/i);
   assert.equal((await f.json('recall', 'periwinkle', '--scope', 'elsewhere')).hits.length, 0);
-  const earlier = await f.json('recall', 'periwinkle', '--as-of', '2000-01-01T00:00:00Z');
+  const earlier = await f.json(
+    'recall',
+    'periwinkle',
+    '--auto-scope',
+    '--as-of',
+    '2000-01-01T00:00:00Z',
+  );
   assert.equal(earlier.hits.length, 0);
   const compact = await f.json(
     'recall',
     'periwinkle',
+    '--auto-scope',
     '--history',
     '--detail',
     'l0',
@@ -337,7 +344,16 @@ test('supplementary answers keep the same block anchor through the CLI, MCP and 
   const answer = add('Room 704 in the west wing.');
   const anchor = '#' + answer.id.replaceAll('-', '');
   await f.json('sync', '--mode', 'full');
-  const args = ['recall', 'Bleuet', '--detail', 'auto_budget', '--max-tokens', '2500'];
+  const args = [
+    'recall',
+    'Bleuet',
+    '--scope',
+    'project',
+    '--detail',
+    'auto_budget',
+    '--max-tokens',
+    '2500',
+  ];
   const { stdout } = await f.run(...args);
   assert.match(stdout, /Room 704/);
   assert.ok(stdout.includes(anchor));
@@ -348,6 +364,7 @@ test('supplementary answers keep the same block anchor through the CLI, MCP and 
   const app = await f.launch({ models: false, writes: false, toolset: 'memory' });
   const result = await app.call('memory_recall', {
     query: 'Bleuet',
+    scope: 'project',
     detail_level: 'auto_budget',
     max_tokens: 2500,
     reinforce: false,
@@ -359,10 +376,28 @@ test('supplementary answers keep the same block anchor through the CLI, MCP and 
   assert.ok(result.tokens_used <= 2500);
   const full = await app.call('memory_expand', {
     page_id: item.page_id,
+    scope: 'project',
     chunk_ids: [item.chunk_id],
   });
   assert.match(JSON.stringify(full), /Room 704/);
 });
+
+// Current reads take their timestamp inside separate SQLite snapshots.
+// Compare every other field, including the edition pins and exact wire sizes.
+function sameCurrent(actual, expected) {
+  const normalized = (value) => {
+    const copy = structuredClone(value);
+    const hits = copy.hits ?? [copy];
+    const time = hits[0].decision.as_of_iso;
+    assert.equal(new Date(time).toISOString(), time);
+    for (const hit of hits) {
+      assert.equal(hit.decision.as_of_iso, time);
+      hit.decision.as_of_iso = 'current';
+    }
+    return copy;
+  };
+  assert.deepEqual(normalized(actual), normalized(expected));
+}
 
 test('grouped recall shares CLI and MCP selectors and verifies quotes with per-block versions', async (t) => {
   const f = await fixture(t, false);
@@ -389,7 +424,7 @@ test('grouped recall shares CLI and MCP selectors and verifies quotes with per-b
   assert.equal(answer.matched_via, 'adjacent');
   assert.ok(grouped.tokens_used < compact.tokens_used);
   assert.equal(grouped.tokens_used, Buffer.byteLength(JSON.stringify(grouped)));
-  assert.deepEqual(await f.json(...args, '--grouped', '--follow-clues'), grouped);
+  sameCurrent(await f.json(...args, '--grouped', '--follow-clues'), grouped);
   const { stdout } = await f.run(...args, '--grouped');
   for (const [i, block] of blocks.entries()) {
     assert.ok(stdout.includes(quotes[i]));
@@ -409,7 +444,7 @@ test('grouped recall shares CLI and MCP selectors and verifies quotes with per-b
     });
   await assert.rejects(recall(), /grouped.*auto_budget/);
   await assert.rejects(recall({ detail_level: 'l1' }), /grouped.*auto_budget/);
-  assert.deepEqual(await recall({ detail_level: 'auto_budget' }), grouped);
+  sameCurrent(await recall({ detail_level: 'auto_budget' }), grouped);
   await assert.rejects(
     app.call('memory_expand', { ...hit.expand, chunk_ids: [hit.expand.chunk_ids[0]] }),
     /selection changed/,
@@ -524,7 +559,7 @@ test('CLI and MCP follow local clues only on request and return the same related
   assert.doesNotMatch(JSON.stringify(direct), /Dock 17/);
 
   const result = await f.json(...args, '--follow-clues');
-  assert.deepEqual(await f.json(...args, '--follow-clues', '--grouped'), result);
+  sameCurrent(await f.json(...args, '--follow-clues', '--grouped'), result);
   const related = result.hits.find((h) => h.matched_via === 'related');
   assert.ok(related);
   assert.deepEqual(related.expand.chunk_ids, ['block:' + dock.id]);
@@ -550,10 +585,10 @@ test('CLI and MCP follow local clues only on request and return the same related
     });
   const original = await recall();
   assert.doesNotMatch(JSON.stringify(original), /Dock 17/);
-  assert.deepEqual(await recall({ follow_clues: false }), original);
+  sameCurrent(await recall({ follow_clues: false }), original);
   const extended = await recall({ follow_clues: true });
-  assert.deepEqual(await recall({ follow_clues: true, pin_sources: 'grouped' }), extended);
-  assert.deepEqual(
+  sameCurrent(await recall({ follow_clues: true, pin_sources: 'grouped' }), extended);
+  sameCurrent(
     extended.hits.find((h) => h.matched_via === 'related'),
     related,
   );

@@ -5,8 +5,10 @@ description: Load a user's Notion profile and project context at session start, 
 
 # Notion agent memory
 
-1. **Load session context.** Use the brief already supplied by the harness. If starting without one, read `memory://context/{scope}` with the project scope encoded as one path segment, or run `notion-agent-memory context --auto-scope` from the repository. Check the global profile, current project decisions, and any applicable reminders.
-2. **Recall before guessing.** When a preference, prior decision, or local convention matters, call `memory_recall` with a specific `query` and `scope`. For a dated question, supply `as_of_iso`. Read the original with `memory_expand` and the returned `page_id` when the excerpt is insufficient. Cite the returned Notion block link.
+Use the selected project or client binding. On `scope_required`, ask the user to choose. An empty scope selects personal memory. Request `all_scopes` only for a requested comparison and check each project separately. Pause changes affected by `decision_checks` until confirmed. Use `--include-global-core` only when the user wants global preferences.
+
+1. **Load session context.** Use the brief already supplied by the harness. If starting without one, read `memory://context/{scope}` with the project scope encoded as one path segment, or run `notion-agent-memory context` with the configured binding or an explicit `--scope <project>`. Check the global profile, current project decisions, and any applicable reminders.
+2. **Recall before guessing.** When a preference, prior decision, or local convention matters, call `memory_recall` with a specific `query` and `scope`. For a dated question, supply `as_of_iso`. Read the original with `memory_expand` and the complete returned `expand` selector when the excerpt is insufficient. Cite the returned Notion block link.
 3. **Capture durable context.** When the user asks to save something, search for it first. If it is new, call `memory_remember` with the observation, scope, and appropriate tier. Keep the source and effective date with the observation. Omit credentials and transient session output.
 4. **Evolve instead of duplicating.** When the user corrects a saved decision, verify the earlier page, then use `memory_supersede` with its `old_page_id` and the corrected `text`. Report the replacement page. For retryable writes, supply an `operation_id` on the first call and reuse it with the same request on the same service.
 

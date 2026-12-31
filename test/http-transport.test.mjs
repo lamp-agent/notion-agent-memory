@@ -415,7 +415,7 @@ test('memory MCP enforces the same resolution and write gates before calling lif
       'memory_supersede',
       { operation_id: randomUUID(), text: 'Replacement', old_page_id: observation.target_page_id },
     ],
-    [readonly.base, 'memory_consolidate', { dry_run: true }],
+    [readonly.base, 'memory_consolidate', { scope: '', dry_run: true }],
     [writable.base, 'memory_consolidate', commit],
     [writable.base, 'memory_arm_trigger', reminder],
   ]) {
@@ -424,6 +424,7 @@ test('memory MCP enforces the same resolution and write gates before calling lif
     assert.deepEqual(JSON.parse(response.result.content[0].text), args);
   }
   const image = await rpc(readonly.base, 'memory_expand', {
+    scope: '',
     chunk_ids: ['diagram:1'],
     include_visual_base64: true,
   });

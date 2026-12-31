@@ -1,5 +1,7 @@
 # OpenClaw
 
+Use the selected project or client binding. On `scope_required`, ask the user to choose. An empty scope selects personal memory. Request `all_scopes` only for a requested comparison and check each project separately. Pause changes affected by `decision_checks` until confirmed. Use `--include-global-core` only when the user wants global preferences.
+
 Run `notion-agent-memory init` on the machine that will run the memory server. Both connection modes use that server's Notion configuration and SQLite index.
 
 ## Local stdio

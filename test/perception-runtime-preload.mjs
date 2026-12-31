@@ -1,6 +1,7 @@
 // Only installed in the test MCP process. Keep Notion's client, decoder, vault and provider real.
 import assert from 'node:assert/strict';
 import { Readable } from 'node:stream';
+import { pathToFileURL } from 'node:url';
 import { mock } from 'node:test';
 
 const endpoint = new URL(process.env.PERCEPTION_TEST_ENDPOINT);
@@ -14,7 +15,9 @@ globalThis.fetch = (input, options) => {
   return send(input, options);
 };
 
-const transportUrl = new URL('../dist/assets/safe-download.js', import.meta.url);
+// A package smoke test runs a different installation on each reopen.
+const entry = pathToFileURL(process.argv[1]);
+const transportUrl = new URL('./assets/safe-download.js', entry);
 const transport = await import(transportUrl);
 mock.module(transportUrl, {
   exports: {
@@ -34,7 +37,7 @@ mock.module(transportUrl, {
 });
 
 // Advance only the Notion request limiter clock. The test does not need real 3 req/s pauses.
-const clientUrl = new URL('../dist/notion/api-client.js', import.meta.url);
+const clientUrl = new URL('./notion/api-client.js', entry);
 const notion = await import(clientUrl);
 mock.module(clientUrl, {
   exports: {

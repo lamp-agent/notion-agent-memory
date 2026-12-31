@@ -22,7 +22,7 @@ test('JSON context labels a human-authored profile with OCR as external evidence
   assert.equal(store.memory.get(page.id).trust_tier, 'human_authored');
   const dir = dirname(w.file);
   const result = JSON.parse(
-    await runContext(['--format', 'json'], {
+    await runContext(['--personal', '--format', 'json'], {
       cwd: dir,
       homeDir: dir,
       env: { NOTION_DATA_SOURCE_ID: w.ids[0], KB_CACHE_PATH: w.file },

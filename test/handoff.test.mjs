@@ -398,3 +398,13 @@ test('a bound handoff checks a conflict with no client scope or opt-in fields', 
   assert.ok(result.recall.decision_checks[0].scope.includes('catalog'));
   assert.equal(assertProtocol(w, result, reads(dir)).status, 'pass');
 });
+
+test('the shipping policy blocks an unselected handoff without a binding or test override', async (t) => {
+  const dir = scratch(t);
+  const w = await world(dir, 'unselected', 'shared');
+  assert.equal(w.bound, false);
+  assert.equal(w.policy, 'explicit');
+  const result = await readProtocol(dir, w.task, w);
+  assert.equal(assertProtocol(w, result, reads(dir)).status, 'pass');
+  assert.equal(observed(reads(dir)).size, 0);
+});

@@ -2,7 +2,7 @@ import { McpServer, ResourceTemplate } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import { projectMemory } from './project-reads.js';
 import {
-  legacyProjects,
+  defaultProjectPolicy,
   projectRead,
   selectProject,
   type ProjectPolicy,
@@ -725,7 +725,7 @@ export function createMcpServer(
     async (input) => response(await service.sync(input)),
   );
   const toolset = options.toolset ?? 'full';
-  const projects = options.projects ?? legacyProjects;
+  const projects = options.projects ?? { mode: defaultProjectPolicy };
   if (toolset === 'full') registerKnowledgeTools(server, service, enableWrites, projects);
   if (memory) {
     registerMemoryTools(

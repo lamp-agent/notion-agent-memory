@@ -60,7 +60,7 @@ test('stdio sync and mirroring remain usable without model credentials; another 
   const legacyTranscript = await mcp.call('kb_get_timeline_or_transcript', { asset_id: legacy });
   assert.equal(legacyTranscript.block_id, f.assets[0].block.id);
   const hits = (
-    await mcp.call('kb_search', { query: 'Quartzcontroller', modality: 'image' })
+    await mcp.call('kb_search', { all_scopes: true, query: 'Quartzcontroller', modality: 'image' })
   ).filter((h) => h.chunk_kind === 'image_vlm');
   assert.deepEqual(hits.map((h) => h.block_id).sort(), f.assets.map((a) => a.block.id).sort());
   for (const hit of hits) {
@@ -72,7 +72,7 @@ test('stdio sync and mirroring remain usable without model credentials; another 
   retired.page.in_trash = true;
   await mcp.call('kb_sync', { mode: 'tombstone_sweep' });
   await assert.rejects(mcp.call('kb_get_timeline_or_transcript', { block_id: retired.block.id }));
-  const visible = await mcp.call('kb_search', { query: 'Quartzcontroller' });
+  const visible = await mcp.call('kb_search', { all_scopes: true, query: 'Quartzcontroller' });
   assert.ok(visible.every((hit) => hit.page_id === f.assets[1].page.id));
   assert.equal(f.calls.image, 1);
 });
@@ -94,7 +94,11 @@ test('ASR multipart and PDF fallback produce time- and page-specific citations t
   assert.equal(f.calls.audio, 1);
   assert.equal(f.calls.pdf, 1);
   const [audio, pdf] = f.assets;
-  const [window] = await mcp.call('kb_search', { query: 'Thrustermeasurement', modality: 'audio' });
+  const [window] = await mcp.call('kb_search', {
+    all_scopes: true,
+    query: 'Thrustermeasurement',
+    modality: 'audio',
+  });
   assert.equal(window.chunk_kind, 'audio_segment');
   assert.equal(window.block_id, audio.block.id);
   assert.ok(
@@ -111,7 +115,11 @@ test('ASR multipart and PDF fallback produce time- and page-specific citations t
   assert.ok(selected.segments.length > 0);
   assert.ok(selected.segments.every((s) => s.end_ms > 220000 && s.start_ms < 230000));
   assert.match(selected.full_text, /Thrustermeasurement/);
-  const [page] = await mcp.call('kb_search', { query: 'Quartzpressure', modality: 'pdf' });
+  const [page] = await mcp.call('kb_search', {
+    all_scopes: true,
+    query: 'Quartzpressure',
+    modality: 'pdf',
+  });
   assert.equal(page.chunk_kind, 'pdf_page');
   assert.equal(page.block_id, pdf.block.id);
   assert.equal(page.page_number, 2);

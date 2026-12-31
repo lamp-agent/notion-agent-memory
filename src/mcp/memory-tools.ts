@@ -300,7 +300,10 @@ export function registerMemoryTools(
     'memory_bootstrap',
     {
       description:
-        'Load core and recent memories in 2000 tokens by default. Use include_global_core to layer user preferences over a project, sync_if_stale to refresh stale data, and context_query to check and consume applicable reminders.',
+        (explicit
+          ? 'Use the selected scope or client binding. With scope_required, ask the user. '
+          : '') +
+        'Load core and recent memories with a default 2000-byte content budget. Use include_global_core to layer user preferences over a project, sync_if_stale to refresh stale data, and context_query to check and consume applicable reminders.',
       inputSchema: bootstrapInput,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
     },
@@ -311,7 +314,7 @@ export function registerMemoryTools(
     {
       description:
         (explicit
-          ? 'Use this client’s binding or the exact selected scope. Ask the user if neither is available. Decision checks are enforced. With a date conflict, ask about the switch before acting. Search for source terms, including the original language where useful. '
+          ? 'Use this client’s binding or the exact selected scope. Ask the user if neither is available. For a dated decision pass the business time in as_of_iso. Check decision_checks even when hits is empty. Confirm disputed dates before acting. Search for source terms, including the original language where useful. '
           : '') +
         'Recall valid memories with citations. L0 gives headers, L1 (default) overviews with possible supporting_passages, L2 full detail, auto_budget mixed levels within max_tokens. Use pin_sources for reusable expand arguments. Request history to inspect lineage. Current context_query checks reminders. Reinforcement updates local counters by default.',
       inputSchema: recallInput,
@@ -323,6 +326,9 @@ export function registerMemoryTools(
     'memory_expand',
     {
       description:
+        (explicit
+          ? 'Keep all selectors within one project. Stop disputed changes until the decision is confirmed. '
+          : '') +
         'Read a page or chunks. Pass the complete expand object from recall. Keep expected_version when paging. For missing context around a pinned paragraph, use read_around alone. To combine clues from several current notes, use read_links alone. To trace a specific name across pages, use find_mentions alone. For one or more pinned block quotes, use verify_quotes alone with the original selectors. Check each quote_checks entry against its returned chunk. A stale selector fails the whole call. A match alone cannot establish a claim. include_visual_base64 can return vault images or video frames as native MCP image blocks.',
       inputSchema: expandInput,
       annotations: { readOnlyHint: true },

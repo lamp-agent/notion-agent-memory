@@ -94,7 +94,7 @@ test('an opted-in daemon turns a quick capture into a cited procedure without ma
       'scheduled run must publish a procedure with a link to the capture',
     );
     assert.equal(f.calls.creates, 2);
-    const preview = await app.call('memory_consolidate', { dry_run: true });
+    const preview = await app.call('memory_consolidate', { scope: '', dry_run: true });
     assert.deepEqual(preview.proposals, []);
   } finally {
     db.close();
@@ -194,7 +194,7 @@ test('one daemon serves authenticated MCP and capture, HMAC-only Notion events a
   );
   assert.equal(f.calls.creates, 1);
   assert.equal(
-    (await readOnly.call('kb_search', { query: 'Transfercurve' }))[0].page_id,
+    (await readOnly.call('kb_search', { all_scopes: true, query: 'Transfercurve' }))[0].page_id,
     receipt.page_id,
   );
 });
@@ -232,6 +232,7 @@ test('REST capture reaches semantic image retrieval through background jobs with
   );
   assert.equal(state.embeddings.embeddedChunks, state.embeddings.totalChunks);
   const [answer] = await daemon.call('kb_search', {
+    all_scopes: true,
     query: 'orthogonal surge',
     mode: 'semantic',
     rerank: false,
@@ -279,7 +280,9 @@ test('embedding MCP indexes only changed chunks after reopen and lexical lookup 
   assert.equal(embeddings.embeddingModel, 'test-vectors');
   assert.equal(embeddings.embeddedChunks, embeddings.totalChunks);
   assert.equal(embeddings.hybridSearchReady, true);
-  const exact = (await reopened.call('kb_search', { query: 'KX_7918A', mode: 'lexical' }))[0];
+  const exact = (
+    await reopened.call('kb_search', { all_scopes: true, query: 'KX_7918A', mode: 'lexical' })
+  )[0];
   assert.equal(exact.block_id, changed.id);
   assert.equal(
     f.calls.embeddings.length,
@@ -287,6 +290,7 @@ test('embedding MCP indexes only changed chunks after reopen and lexical lookup 
     'explicit lexical lookup avoids query embedding',
   );
   const [combined] = await reopened.call('kb_search', {
+    all_scopes: true,
     query: 'KX_7918A',
     mode: 'hybrid',
     rerank: false,
@@ -296,6 +300,7 @@ test('embedding MCP indexes only changed chunks after reopen and lexical lookup 
   assert.ok(combined.retrieval.semantic_rank > 0);
   f.faults.embeddings = true;
   const degraded = await reopened.call('kb_search', {
+    all_scopes: true,
     query: 'KX_7918A',
     mode: 'hybrid',
     rerank: false,
@@ -356,7 +361,7 @@ test('semantic retrieval from image OCR preserves exact citations and filters co
   assert.equal(f.calls.vision, 1);
   await mcp.call('kb_index_embeddings');
   const query = 'orthogonal surge';
-  assert.deepEqual(await mcp.call('kb_search', { query, mode: 'lexical' }), []);
+  assert.deepEqual(await mcp.call('kb_search', { all_scopes: true, query, mode: 'lexical' }), []);
   const hit = (
     await mcp.call('kb_search', { query, mode: 'hybrid', scope: 'project', rerank: true })
   )[0];
@@ -430,11 +435,17 @@ test('semantic retrieval from image OCR preserves exact citations and filters co
     'committed guarded create replays before comparing itself',
   );
   assert.equal(f.calls.creates, 2);
-  const scoped = await limited.call('kb_search', { query, mode: 'hybrid', rerank: true });
+  const scoped = await limited.call('kb_search', {
+    all_scopes: true,
+    query,
+    mode: 'hybrid',
+    rerank: true,
+  });
   assert.ok(scoped.length);
   assert.ok(scoped.every((row) => row.page_id !== confidential.id));
   assert.ok(f.calls.reranks.at(-1).documents.every((text) => !text.includes('Quiescentrotor')));
   const neighbors = await limited.call('kb_find_similar_or_conflicts', {
+    scope: 'project',
     text: 'Internal Quiescentrotor identifier.',
   });
   assert.ok(neighbors.every((candidate) => candidate.page_id !== confidential.id));
@@ -472,6 +483,7 @@ test('confirmed create returns its receipt through a refresh and queue failure a
   let hit;
   do {
     [hit] = await daemon.call('kb_search', {
+      all_scopes: true,
       query: 'RetrofittedThermocouple',
       mode: 'lexical',
       rerank: false,

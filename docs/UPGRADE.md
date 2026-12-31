@@ -1,5 +1,38 @@
 # Upgrade and rollback
 
+## 3.0 beta
+
+This branch changes what an omitted project means. Try it on a test client first. A beta build on a development branch is separate from [published releases](https://github.com/lamp-agent/notion-agent-memory/releases). Check the version of the executable your client actually runs.
+
+| Client or profile                  | An omitted scope on recall            | Validity checks                      | Returning to the previous behavior                                    |
+| ---------------------------------- | ------------------------------------- | ------------------------------------ | --------------------------------------------------------------------- |
+| 2.1 and 2.2                        | All eligible projects                 | Basic validity filters               | Keep the previous executable and profile                              |
+| 2.3                                | All eligible projects                 | Adds offline diagnostics             | Same                                                                  |
+| 2.4 and 2.5 preview                | All eligible projects                 | Per request with `decision_context`  | Omit the argument                                                     |
+| 2.6 preview                        | All eligible projects unless opted in | Automatic in explicit mode           | Remove the binding and set `legacy`                                   |
+| 3.0 beta                           | Use the binding or request a choice   | Automatic in explicit mode           | Run `scope unbind --legacy --apply` on the same profile, then restart |
+| 2.x client talking to a 3.0 server | Server policy applies                 | Old callers may see `scope_required` | Bind one profile or update the caller before switching                |
+
+1. Keep your old installation. Stop the processes sharing the cache before backing up or switching executables. Follow the [backup and rollback instructions](#from-21-to-22) below. No index rebuild is needed for these versions. Preserve the local write ledger, including pending operations.
+2. Use `scope preview --json` on a synced cache with the **same** `--env-file` and working directory as the client. Compare `--personal` and `--scope catalog`, substituting the actual name. Review names locally. The command excludes document bodies.
+3. Select [one profile](PROJECTS.md#save-a-choice) or pass the scope per request. Use an unbound client for a requested comparison. Treat `scope_required` as a request to select the project. Stop the affected action when `decision_checks` reports a conflict. A held-back decision can leave the hit list empty.
+4. Preview `connect` before applying it. Existing hooks containing `--auto-scope` continue to request inference. Regenerate a managed Claude Code hook to follow the saved profile. Use `connect claude-code --auto-scope` to preview the old inference behavior. Project briefs now require `--include-global-core` or `include_global_core: true` for global preferences.
+5. With writes disabled, confirm a known decision on both sides of its effective instant. Follow a freshly returned `expand` selector and check a different project. Reconnect one writer only after checking the source registry and receipts. The project setting controls reads. Keep specifying the correct write scope.
+6. To roll back the binary, stop the beta, restore the old profile and client arguments and reopen the **same current database** with the previous executable. Reacquire citations. Older versions can interpret missing scopes broadly. Remove new options and pass scopes explicitly. Never replace the current ledger with a pre-upgrade copy.
+
+### When a reply is lost
+
+If the service completed a write and the client lost the reply, use the same service, cache, operation UUID and full original request to recover its receipt. If the remote accepted a write but the service never got its reply, a pending operation may stay unresolved. Inspect the remote and your original ledger before taking any further action. A pending result prevents automatic replay. Do not change the operation ID, delete receipts or infer failure from an interrupted connection. A second cache has a separate ledger.
+
+### 3.0 中文迁移说明
+
+3.0 测试版改变了省略项目时的读取行为。请先在一个客户端验证。升级前停止共用缓存的进程，保留旧程序、私有配置和一致备份。2.1 至 2.6 的兼容缓存可以原地打开，搜索索引可重建，写入回执需单独保留。
+
+- 在客户端实际使用的目录和配置下运行 `scope preview --json`。按[项目选择指南](PROJECTS.md#中文)绑定项目或个人记忆。旧客户端连新版服务时也遵循服务端策略。遇到 `scope_required` 先选范围，遇到 `decision_checks` 先确认有争议的部分。
+- 旧启动钩子中的 `--auto-scope` 仍会按目录推断。重新预览并安装 Claude Code 钩子即可默认使用绑定。需要全局核心偏好时显式加入 `--include-global-core`。
+- 先关闭写入，验证生效日前后、其他项目和原文引用。切回旧模式可运行 `scope unbind --legacy --apply` 并重启。使用自定义配置时附加同一 `--env-file`。回退程序时恢复旧配置，用旧程序重新打开包含最新回执的同一数据库，再重新取得引用。
+- 客户端漏收回执时，用同一服务、缓存、操作标识和原请求核对。远端已写入但确认丢失时，操作可能继续待确认。核对原账本与远端状态，保留待确认项，禁止换标识重发。
+
 ## 2.6 preview
 
 Test [explicit project selection](PROJECTS.md) before changing any client default. Run `scope preview --json` from the directory used by a session hook. Test unselected, bound, personal and cross-project reads. Set `KB_PROJECT_POLICY=explicit` in one client first. To switch back, remove `KB_PROJECT_SCOPE`, set `KB_PROJECT_POLICY=legacy` and restart. Keep the existing data sources and write receipts. The [2.5 handoff benchmark](HANDOFF.md) is a source-only development tool.
@@ -48,4 +81,4 @@ The offline demo uses disposable data. The CLI name is `notion-agent-memory`. Na
 
 ## Test a candidate package
 
-In a built checkout, run `npm run check:package`. To exercise real version changes, supply a separately built earlier checkout with `npm run check:package -- /path/to/earlier-checkout`. This packs and installs the archive under a temporary directory, runs its CLI and offline demo, then reopens a synthetic cache across upgrade, rollback and a second upgrade. It checks dates, links, search results, pending operations and completed receipts created on both versions. No live Notion pages are required.
+In a built checkout, run `npm run check:package`. To exercise real version changes, supply one or more trusted, separately built checkouts with `npm run check:package -- /path/to/earlier-checkout /path/to/another-checkout`. The CI matrix pins 2.1.0, 2.2.0, 2.4.0 and the 2.6 preview by commit on Linux, macOS and Windows. This packs and installs the archive under a temporary directory, runs its CLI and offline demo, then reopens a synthetic cache across upgrade, rollback and a second upgrade. It checks dates, links, search results, pending operations and completed receipts created on both versions. Each version is installed from its own newly packed tarball. The stdio test disconnects the simulated remote, drops an accepted create reply and checks that reopening the same cache produces no duplicate creates. Each older version starts with a fresh pair of synthetic stores. This does not test live Notion, binary upgrades of a production service or concurrent writers.

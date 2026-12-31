@@ -398,7 +398,8 @@ export async function observeTranscripts(pages, queries, mode = 'linked') {
         }
       },
     },
-    { toolset: 'minimal' },
+    // Keep the published 2.x packet and byte budgets reproducible.
+    { toolset: 'minimal', projects: { mode: 'legacy' } },
   );
   const [client, transport] = InMemoryTransport.createLinkedPair();
   let seq = 0;

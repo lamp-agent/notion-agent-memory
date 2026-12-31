@@ -127,7 +127,10 @@ test('a real compact recall can lead to a previously unseen page by its new name
 });
 
 async function ask(t, memory) {
-  const server = createMcpServer({}, false, memory, { toolset: 'minimal' });
+  const server = createMcpServer({}, false, memory, {
+    toolset: 'minimal',
+    projects: { mode: 'legacy' },
+  });
   const [client, channel] = InMemoryTransport.createLinkedPair();
   await server.connect(channel);
   await client.start();

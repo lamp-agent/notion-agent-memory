@@ -4,7 +4,7 @@ export interface ProjectPolicy {
   binding?: string;
 }
 
-export const defaultProjectPolicy: ProjectPolicy['mode'] = 'legacy';
+export const defaultProjectPolicy: ProjectPolicy['mode'] = 'explicit';
 export const legacyProjects: ProjectPolicy = { mode: 'legacy' };
 export type ProjectRequest = { scope?: string; all_scopes?: boolean };
 type Reason =

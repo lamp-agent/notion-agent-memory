@@ -303,7 +303,7 @@ test('MCP accepts real recall pins and rejects mixed and invalid restore and tra
     {},
     false,
     { recall: (input) => engine.recall(input), expand: dispatch },
-    { toolset: 'minimal' },
+    { toolset: 'minimal', projects: { mode: 'legacy' } },
   );
   const [client, transport] = InMemoryTransport.createLinkedPair();
   await server.connect(transport);

@@ -9,7 +9,7 @@ export interface CliEnvOptions {
   cwd?: string;
   homeDir?: string;
   envFile?: string | undefined;
-  fallback?: 'missing-config' | 'missing-token' | 'cache' | 'retrieval' | 'none';
+  fallback?: 'missing-config' | 'missing-token' | 'server' | 'cache' | 'retrieval' | 'none';
 }
 
 export function cliHome(options: CliEnvOptions = {}) {
@@ -38,12 +38,20 @@ function sameSource(ambient: NodeJS.ProcessEnv, settings: NodeJS.ProcessEnv) {
 export function discoverEnvFile(options: CliEnvOptions = {}) {
   const local = resolve(options.cwd ?? process.cwd(), '.env');
   const user = defaultEnvFile(options);
-  if (options.fallback === 'retrieval') {
+  if (options.fallback === 'retrieval' || options.fallback === 'server') {
     const ambient = options.env ?? process.env;
     for (const path of [local, user]) {
       if (!existsSync(path)) continue;
       const settings = readEnvFile(path);
       if (!sameSource(ambient, settings)) continue;
+      if (options.fallback === 'server') {
+        if (
+          settings.NOTION_TOKEN?.trim() &&
+          (settings.NOTION_DATA_SOURCE_ID?.trim() || ambient.NOTION_DATA_SOURCE_ID?.trim())
+        )
+          return path;
+        continue;
+      }
       if (
         path === user ||
         settings.NOTION_DATA_SOURCE_ID?.trim() ||
@@ -81,10 +89,13 @@ export function loadCliEnv(options: CliEnvOptions = {}) {
     options.fallback === 'cache' ||
     (options.fallback === 'retrieval' &&
       (ambient.KB_PROJECT_SCOPE !== undefined || ambient.KB_PROJECT_POLICY !== undefined));
+  // Never attach a project's source to an ambient server token implicitly.
   const needsFile = offline
     ? !ambient.NOTION_DATA_SOURCE_ID?.trim()
     : !ambient.NOTION_TOKEN?.trim() ||
-      (options.fallback !== 'missing-token' && !ambient.NOTION_DATA_SOURCE_ID?.trim());
+      (options.fallback !== 'missing-token' &&
+        options.fallback !== 'server' &&
+        !ambient.NOTION_DATA_SOURCE_ID?.trim());
   const envFile =
     options.envFile !== undefined
       ? resolve(cwd, options.envFile)
@@ -97,7 +108,7 @@ export function loadCliEnv(options: CliEnvOptions = {}) {
     const settings = readEnvFile(envFile);
     if (
       options.envFile === undefined &&
-      options.fallback === 'retrieval' &&
+      (options.fallback === 'retrieval' || options.fallback === 'server') &&
       !sameSource(ambient, settings)
     )
       throw new Error('The selected project profile changed. Retry with an explicit --env-file.');
@@ -127,36 +138,44 @@ function dotenvValue(value: string) {
 }
 
 export async function writePrivateEnvFile(path: string, values: Record<string, string>) {
-  const assignments = new Map<string, string>();
-  for (const [name, value] of Object.entries(values)) {
-    if (!/^[A-Za-z_][\w]*$/.test(name)) throw new Error('Invalid environment variable name.');
-    assignments.set(name, dotenvValue(value));
-  }
   await mkdir(dirname(path), { recursive: true, mode: 0o700 });
   const { publishEnvFile } = await import('./private-env-file.js');
-  return publishEnvFile(path, (bytes) => {
-    const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
-    let result = text.startsWith('\uFEFF') ? '\uFEFF' : '';
-    // Consume complete logical assignments, including quoted multiline values. Text inside
-    // such a value may itself resemble a setting. Keep every unrelated byte as written.
-    const line =
-      /(?:[ \t]*(?:#[^\r\n]*)?|([ \t]*(?:export[ \t]+)?([A-Za-z_][\w]*)[ \t]*=[ \t]*)(?:'[^']*'|"[^"]*"|`[^`]*`|(?:[^ \t\r\n#"'`][^\r\n#]*?)?)([ \t]*(?:#[^\r\n]*)?))(\r\n|\r|\n|$)/y;
-    line.lastIndex = result.length;
-    const missing = new Map(assignments);
-    while (line.lastIndex < text.length) {
-      const match = line.exec(text);
-      if (!match || !match[0]) throw new Error('Unsupported assignment in the existing .env file.');
-      const name = match[2];
-      if (name && assignments.has(name)) {
-        result += match[1] + assignments.get(name)! + match[3] + match[4];
-        missing.delete(name);
-      } else result += match[0];
-    }
-    const newline = text.match(/\r\n|\r|\n/)?.[0] ?? '\n';
-    for (const [name, encoded] of missing) {
-      if (result && !/[\r\n]$/.test(result)) result += newline;
-      result += name + '=' + encoded + newline;
-    }
-    return Buffer.from(result);
-  });
+  return publishEnvFile(path, (bytes) => editEnv(bytes, values));
+}
+
+// A null assignment removes all definitions. Empty strings remain meaningful
+// values, in particular the personal project. Preserve unrelated settings.
+export function editEnv(bytes: Buffer, values: Record<string, string | null>) {
+  const assignments = new Map<string, string | null>();
+  for (const [name, value] of Object.entries(values)) {
+    if (!/^[A-Za-z_][\w]*$/.test(name)) throw new Error('Invalid environment variable name.');
+    assignments.set(name, value === null ? null : dotenvValue(value));
+  }
+  const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+  let result = text.startsWith('\uFEFF') ? '\uFEFF' : '';
+  // Consume complete logical assignments, including quoted multiline values. Text inside
+  // such a value may itself resemble a setting. Keep every unrelated byte as written.
+  const line =
+    /(?:[ \t]*(?:#[^\r\n]*)?|([ \t]*(?:export[ \t]+)?([A-Za-z_][\w]*)[ \t]*=[ \t]*)(?:'[^']*'|"[^"]*"|`[^`]*`|(?:[^ \t\r\n#"'`][^\r\n#]*?)?)([ \t]*(?:#[^\r\n]*)?))(\r\n|\r|\n|$)/y;
+  line.lastIndex = result.length;
+  const missing = new Map(assignments);
+  while (line.lastIndex < text.length) {
+    const match = line.exec(text);
+    if (!match || !match[0]) throw new Error('Unsupported assignment in the existing .env file.');
+    const name = match[2];
+    if (name && assignments.has(name)) {
+      const encoded = assignments.get(name);
+      if (encoded !== null && encoded !== undefined)
+        result += match[1]! + encoded + match[3] + match[4];
+      else if (match[3]?.trim()) result += match[3] + match[4];
+      missing.delete(name);
+    } else result += match[0];
+  }
+  const newline = text.match(/\r\n|\r|\n/)?.[0] ?? '\n';
+  for (const [name, encoded] of missing) {
+    if (encoded === null) continue;
+    if (result && !/[\r\n]$/.test(result)) result += newline;
+    result += name + '=' + encoded + newline;
+  }
+  return Buffer.from(result);
 }

@@ -46,6 +46,7 @@ async function launch(t, writable) {
         NOTION_DATA_SOURCE_ID: dataSource,
         KB_CACHE_PATH: join(dir, 'nested', 'kb.sqlite'),
         KB_ENABLE_WRITES: String(writable),
+        ...(writable ? { KB_PROJECT_POLICY: 'legacy' } : {}),
         KB_EXTRA_DATA_SOURCE_IDS: '',
         KB_WEBHOOK_PORT: '',
         KB_BACKGROUND_SYNC_INTERVAL_SECONDS: '',
@@ -139,10 +140,14 @@ test('modern stdio exposes fifteen tools in read-only mode and rejects remote wr
   const bootstrap = await rpc('tools/call', {
     _meta,
     name: 'memory_bootstrap',
-    arguments: { max_tokens: 32 },
+    arguments: { scope: '', max_tokens: 32 },
   });
   assert.ok(unpack(bootstrap).tokens_used <= 32);
-  const preview = await rpc('tools/call', { _meta, name: 'memory_consolidate', arguments: {} });
+  const preview = await rpc('tools/call', {
+    _meta,
+    name: 'memory_consolidate',
+    arguments: { scope: '' },
+  });
   assert.equal(unpack(preview).dry_run, true);
   const denied = await rpc('tools/call', {
     _meta,

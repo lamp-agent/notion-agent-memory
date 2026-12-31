@@ -1,5 +1,13 @@
 # Changelog
 
+## 3.0.0-beta.1 (in development)
+
+- **Breaking change**. Unbound memory reads now request a project. An explicit empty scope selects personal memory. Comparisons require a deliberate request, and project briefs include global core only on request. [Migration and rollback](docs/UPGRADE.md#30-beta)
+- Check validity and disputed dates even for older clients omitting decision options. Preserve existing source permissions and the write ledger.
+- [Save or clear a binding](docs/PROJECTS.md#save-a-choice) with `scope bind` and `scope unbind`. Review first and save with `--apply`. Newly generated Claude Code hooks follow the profile. Directory inference requires `--auto-scope`.
+- Follow obsolete names using indexed lookups in the visible supersession chain. Compare retrieval latency and coverage with `npm run bench:projects`.
+- Exercise installed packages across upgrade, offline reads, lost acknowledgements, rollback and reopening with new receipts.
+
 ## 2.6.0 (in development)
 
 - [Preview project selection](docs/PROJECTS.md) locally with `scope preview`. Opt in to binding and explicit selection across CLI, MCP, memory prompts, resources and HTTP reads. Unchanged 2.x profiles keep their existing defaults.

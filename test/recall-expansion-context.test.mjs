@@ -41,7 +41,7 @@ async function fixture(t, scope) {
     service,
     false,
     { recall: (input) => rank.recall(input), expand: (input) => expansion.expand(input) },
-    { toolset: 'minimal' },
+    { toolset: 'minimal', projects: { mode: 'legacy' } },
   );
   const [client, transport] = InMemoryTransport.createLinkedPair();
   await server.connect(transport);

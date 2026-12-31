@@ -111,7 +111,10 @@ test('short Markdown cannot conceal a warning or a size limit in the native para
 
 async function transport(t, engine, expand) {
   const memory = { recall: (input) => engine.recall(input), expand };
-  const server = createMcpServer({}, false, memory, { toolset: 'minimal' });
+  const server = createMcpServer({}, false, memory, {
+    toolset: 'minimal',
+    projects: { mode: 'legacy' },
+  });
   const [client, channel] = InMemoryTransport.createLinkedPair();
   await server.connect(channel);
   await client.start();

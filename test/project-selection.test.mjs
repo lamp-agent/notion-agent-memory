@@ -44,13 +44,11 @@ async function fixture(t) {
     env: {
       KB_CACHE_PATH: f.cache,
       NOTION_DATA_SOURCE_ID: f.sources[0],
-      KB_PROJECT_POLICY: explicit,
     },
   };
   return { f, a, b, personal, global, routine, hidden, options };
 }
-const launch = (f, options = {}) =>
-  f.launch({ models: false, writes: false, projectPolicy: explicit, ...options });
+const launch = (f, options = {}) => f.launch({ models: false, writes: false, ...options });
 async function rpc(app, method, args) {
   const res = await app.rpc(method, app.base ? args : { ...args, _meta: stdioMeta });
   assert.ok(!res.error, JSON.stringify(res.error));
@@ -90,6 +88,7 @@ function bytes(cache) {
   );
 }
 test('a project choice is explicit, exact and reversible, including personal memory', () => {
+  assert.deepEqual(readProjectPolicy({}), { mode: explicit });
   assert.deepEqual(readProjectPolicy({ KB_PROJECT_POLICY: 'legacy' }), { mode: 'legacy' });
   for (const scope of ['', 'global', 'alpha', ' Alpha ', '团队/组']) {
     const policy = readProjectPolicy({ KB_PROJECT_SCOPE: scope });
@@ -307,7 +306,7 @@ test('a personal binding in the environment survives project env discovery and n
     discoverEnvFile({ ...local, fallback: 'missing-token' }),
     join(options.homeDir, '.notion-agent-memory', '.env'),
   );
-  const configured = { ...options, cwd: dir };
+  const configured = { ...options, cwd: dir, env: { ...options.env, KB_PROJECT_POLICY: explicit } };
   needs(await runCommand('recall', [query, '--json'], configured).then(JSON.parse));
   needs(await runContext(['--format', 'json'], configured).then(JSON.parse));
   needs((await scopePreview(['preview', '--json'], configured).then(JSON.parse)).explicit);
@@ -543,4 +542,64 @@ test('consolidation previews select one scope without changing commit or retry i
   const receipt = { dry_run: false, operation_id: '280febbe-de11-40fd-9325-a114fe07d34b' };
   assert.equal(bound.consolidateMemories(receipt), receipt);
   assert.equal(unbound.consolidateMemories(receipt), receipt);
+});
+
+test('the default reader retains a single project on every supplemental MCP read', async (t) => {
+  const { f } = await fixture(t);
+  const paragraph = (p, text) =>
+    f.append(p, { type: 'paragraph', paragraph: { rich_text: rich(text) } });
+  const ids = [];
+  for (const scope of [project, alternate]) {
+    const p = f.page('Rollout', f.sources[0], scope);
+    const label = scope === project ? 'Emerald' : 'Forbidden';
+    ids.push(paragraph(p, 'Orchid migration uses ' + label + ' storage.').id);
+    paragraph(p, 'The release window for Orchid is Tuesday in ' + label + '.');
+    const extra = f.page('Operations', f.sources[0], scope);
+    paragraph(extra, label + ' handles the Orchid cutover.');
+  }
+  const app = await launch(f);
+  await app.call('kb_sync', { mode: 'full' });
+  const read = async (scope, index) => {
+    const result = await app.call('memory_recall', {
+      ...request,
+      query: 'Orchid migration',
+      scope,
+      follow_clues: true,
+    });
+    const pin = result.hits
+      .map((h) => h.expand)
+      .find((e) => e.chunk_ids?.includes('block:' + ids[index]));
+    assert.ok(pin, JSON.stringify(result));
+    assert.equal(pin.scope, scope);
+    assert.equal(pin.decision_context, true);
+    if (!index) assert.doesNotMatch(JSON.stringify(result), /Forbidden/);
+    return pin;
+  };
+  const source = await read(project, 0),
+    other = await read(alternate, 1);
+  const quote = (expand, index) => ({
+    expand,
+    quotes: [{ chunk_id: 'block:' + ids[index], quote: 'Orchid migration' }],
+  });
+  const requests = (expand) => [
+    { read_around: { expand } },
+    { find_mentions: { expand, find: 'Orchid' } },
+    { read_links: { sources: [expand], question: 'When is the Orchid migration?' } },
+    { verify_quotes: [quote(expand, 0)] },
+  ];
+  const expand = (args) => app.call('memory_expand', args);
+  for (const args of requests(source)) {
+    const result = await expand(args);
+    assert.ok(!result.scope_required && !result.decision_checks?.length, JSON.stringify(result));
+    assert.doesNotMatch(JSON.stringify(result), /Forbidden/);
+    assert.match(JSON.stringify(result), /Orchid|matched|passages/);
+  }
+  const { scope: _, ...unscoped } = source;
+  for (const args of requests(unscoped)) needs(await expand(args));
+  needs(await expand({ verify_quotes: [quote(source, 0), quote(other, 1)] }), 'mixed_scopes');
+  await app.stop();
+  const bound = await launch(f, { binding: alternate });
+  for (const args of requests(source))
+    needs(await bound.call('memory_expand', args), 'binding_conflict');
+  await bound.stop();
 });

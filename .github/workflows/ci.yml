@@ -17,7 +17,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
+    timeout-minutes: 18
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -40,4 +40,34 @@ jobs:
         working-directory: .tools/previous
       - run: npm run build
         working-directory: .tools/previous
-      - run: npm run check:package -- .tools/previous
+      - name: Check out the v2.2.0 upgrade fixture
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 63df01a2d33815ff5f91a0b824217059b156b75b
+          path: .tools/previous22
+          persist-credentials: false
+      - run: npm ci --ignore-scripts
+        working-directory: .tools/previous22
+      - run: npm run build
+        working-directory: .tools/previous22
+      - name: Check out the v2.4.0 upgrade fixture
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: f4b35e910ceb731b6b4ef900702d756167466f16
+          path: .tools/previous24
+          persist-credentials: false
+      - run: npm ci --ignore-scripts
+        working-directory: .tools/previous24
+      - run: npm run build
+        working-directory: .tools/previous24
+      - name: Check out the v2.6.0 preview upgrade fixture
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 3d6c46fb0f9aabe6da3e806b6632b57498771417
+          path: .tools/previous26
+          persist-credentials: false
+      - run: npm ci --ignore-scripts
+        working-directory: .tools/previous26
+      - run: npm run build
+        working-directory: .tools/previous26
+      - run: npm run check:package -- .tools/previous .tools/previous22 .tools/previous24 .tools/previous26

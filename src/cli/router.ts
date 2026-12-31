@@ -14,6 +14,7 @@ Get started
 
 Work with memory
   scope preview            Compare 2.x and explicit project selection offline
+  scope bind | unbind      Preview a profile change. Use --apply to save it
   context                  Compile a scoped context brief from the local cache
   recall <query>           Search indexed memory with scores and citations
   remember <text>          Save a durable memory to Notion
@@ -29,7 +30,7 @@ Examples
   notion-agent-memory demo
   notion-agent-memory init --root <notion-page-url> --seed-profile
   notion-agent-memory connect claude-code --project --apply
-  notion-agent-memory context --auto-scope --format markdown
+  notion-agent-memory scope bind --personal\n  notion-agent-memory context --scope catalog --format markdown
   notion-agent-memory recall "database decision" --auto-scope
 
 Use <command> --help for options, or --version for the installed version.`;
@@ -45,11 +46,14 @@ const options = {
 
 To create a new custom env file: notion-agent-memory init -- --env-file <new-path>`,
   connect: `<client> [--apply | --dry-run] [--project] [--env-file <path>]
-  [--toolset memory|full|minimal] [--with-hooks | --no-hooks] [--with-rules]
+  [--toolset memory|full|minimal] [--with-hooks | --no-hooks] [--auto-scope] [--with-rules]
+  Claude Code hooks use the profile binding. Add --auto-scope for repository inference.
 
 Clients: claude-code, codex, cursor, windsurf, claude-desktop, antigravity, openclaw, generic, all`,
-  scope:
-    'preview [--scope <name> | --auto-scope | --personal | --all-scopes] [--no-global | --include-global-core] [--decisions] [--as-of <time>] [--env-file <path>] [--json]',
+  scope: `preview [--scope <name> | --auto-scope | --personal | --all-scopes] [--no-global | --include-global-core] [--decisions] [--as-of <time>] [--env-file <path>] [--json]
+  notion-agent-memory scope bind (--scope <name> | --personal | --auto-scope) [--env-file <path>] [--apply] [--json]
+  notion-agent-memory scope unbind [--legacy] [--env-file <path>] [--apply] [--json]
+  Bind and unbind preview changes to the existing user profile unless --env-file selects a different profile.`,
   context: `[--decisions] [--as-of <time>] [--scope <name> | --auto-scope | --personal] [--cwd <dir>] [--query <text>]
   [--context-query <text>] [--max-tokens <n>] [--no-global | --include-global-core] [--sync-if-stale]
   [--format markdown|json|claude-hook|xml] [--env-file <path>]`,
@@ -107,7 +111,7 @@ export async function main(argv: string[]) {
         },
       });
       const { loadCliEnv } = await import('./env.js');
-      const { env } = loadCliEnv({ envFile: values['env-file'], fallback: 'missing-token' });
+      const { env } = loadCliEnv({ envFile: values['env-file'], fallback: 'server' });
       if (values.transport !== undefined) {
         if (values.transport !== 'stdio' && values.transport !== 'http')
           throw new Error('--transport must be stdio or http');
@@ -136,6 +140,8 @@ export async function main(argv: string[]) {
     case 'connect':
       return console.log(await (await import('./connect.js')).runConnect(args));
     case 'scope':
+      if (args[0] === 'bind' || args[0] === 'unbind')
+        return console.log(await (await import('./scope-profile.js')).scopeProfile(args));
       return console.log(await (await import('./scope-preview.js')).scopePreview(args));
     case 'context':
       return console.log(await (await import('./context.js')).runContext(args));

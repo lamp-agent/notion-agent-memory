@@ -113,7 +113,7 @@ async function connect(t, views = hits) {
         return { content: [{ type: 'text', text: JSON.stringify(body) }] };
       },
     },
-    { toolset: 'minimal' },
+    { toolset: 'minimal', projects: { mode: 'legacy' } },
   );
   const [client, channel] = InMemoryTransport.createLinkedPair();
   await server.connect(channel);

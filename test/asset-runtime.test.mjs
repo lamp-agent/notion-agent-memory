@@ -194,7 +194,7 @@ test('stdio ingest publishes one signed object, attaches a native CDN image at t
       { type: 'paragraph', text: 'afteranchor' },
     ],
   });
-  const [anchor] = await cli.call('kb_search', { query: 'beforeanchor' });
+  const [anchor] = await cli.call('kb_search', { all_scopes: true, query: 'beforeanchor' });
   const args = {
     page_id,
     operation_id: randomUUID(),
@@ -207,7 +207,11 @@ test('stdio ingest publishes one signed object, attaches a native CDN image at t
   assert.equal(receipt.attached, true);
   assert.equal(receipt.sha256, sha);
   assert.deepEqual(await cli.call('kb_ingest_media', args), receipt);
-  const [hit] = await cli.call('kb_search', { query: args.caption, modality: 'image' });
+  const [hit] = await cli.call('kb_search', {
+    all_scopes: true,
+    query: args.caption,
+    modality: 'image',
+  });
   assert.equal(hit.block_id, receipt.block_id);
   const view = await cli.call('kb_get_page', { page_id });
   assert.deepEqual(

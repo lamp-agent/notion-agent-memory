@@ -176,7 +176,12 @@ test('service and MCP reject mixed modes, invalid budgets, unpinned and out-of-g
   const { page_id } = page.source;
   const title = await pin(['page:' + page_id]);
   const dispatch = t.mock.fn((input) => reader.expand(input));
-  const server = createMcpServer({}, false, { expand: dispatch }, { toolset: 'minimal' });
+  const server = createMcpServer(
+    {},
+    false,
+    { expand: dispatch },
+    { toolset: 'minimal', projects: { mode: 'legacy' } },
+  );
   const [client, transport] = InMemoryTransport.createLinkedPair();
   await server.connect(transport);
   await client.start();

@@ -41,7 +41,7 @@ test('connect and context select the configured home env when the project has bl
   assert.ok(args.includes('--env-file'));
   assert.equal(args[args.indexOf('--env-file') + 1], f.user);
 
-  const context = JSON.parse(await runContext(['--format', 'json'], f));
+  const context = JSON.parse(await runContext(['--personal', '--format', 'json'], f));
   assert.deepEqual(context.global_core, []);
   assert.equal(existsSync(f.cache), true);
   assert.equal(existsSync(projectCache), false);
@@ -62,4 +62,41 @@ test('project discovery checks both credentials for a server profile and only th
 
   await writeFile(f.local, 'NOTION_TOKEN=fixture-project\nNOTION_DATA_SOURCE_ID=' + sourceId);
   assert.equal(discoverEnvFile(f), f.local);
+});
+
+test('serve discovers a matching profile without pairing one source with another project’s token or binding', async (t) => {
+  const f = await files(t);
+  const env = { NOTION_DATA_SOURCE_ID: sourceId.toUpperCase().replaceAll('-', '') };
+  await writeFile(f.user, (await readFile(f.user, 'utf8')) + '\nKB_PROJECT_SCOPE=alpha');
+  await writeFile(
+    f.local,
+    'NOTION_TOKEN=fixture-wrong\nNOTION_DATA_SOURCE_ID=1163b132-c090-4a41-8cac-b61b1efbeb52\nKB_PROJECT_SCOPE=beta',
+  );
+  for (const fallback of ['retrieval', 'server']) {
+    const profile = loadCliEnv({ ...f, env, fallback });
+    assert.equal(profile.envFile, f.user);
+    assert.equal(profile.env.KB_PROJECT_SCOPE, 'alpha');
+    assert.equal(profile.env.NOTION_TOKEN, 'fixture-user');
+    assert.equal(profile.env.NOTION_DATA_SOURCE_ID, env.NOTION_DATA_SOURCE_ID);
+    const none = loadCliEnv({
+      ...f,
+      env: { NOTION_DATA_SOURCE_ID: 'b1b09521-3a93-40b6-bb80-00abe42003ce' },
+      fallback,
+    });
+    assert.equal(none.envFile, undefined);
+    assert.equal(none.env.NOTION_TOKEN, undefined);
+    assert.equal(none.env.KB_PROJECT_SCOPE, undefined);
+  }
+  await writeFile(f.local, 'NOTION_TOKEN=fixture-split\nKB_PROJECT_SCOPE=');
+  const selected = loadCliEnv({ ...f, env, fallback: 'server' });
+  assert.equal(selected.envFile, f.local);
+  assert.equal(selected.env.NOTION_TOKEN, 'fixture-split');
+  assert.equal(selected.env.KB_PROJECT_SCOPE, '');
+  const complete = loadCliEnv({
+    ...f,
+    env: { ...env, NOTION_TOKEN: 'fixture-ambient' },
+    fallback: 'server',
+  });
+  assert.equal(complete.envFile, undefined);
+  assert.equal(complete.env.KB_PROJECT_SCOPE, undefined);
 });

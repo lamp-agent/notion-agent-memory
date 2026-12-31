@@ -100,7 +100,7 @@ test('disclosure bounds the real wire result, expands full evidence, and returns
       caption: rich('Turbopump diagram'),
     },
   });
-  const app = await f.launch({ http: true, models: false, vision: true });
+  const app = await f.launch({ http: true, models: false, vision: true, binding: scope });
   await app.call('kb_sync');
   const args = { scope, query: 'Oscillator inspection log', reinforce: false };
   const defaultHit = (await app.call('memory_recall', args)).hits.find(

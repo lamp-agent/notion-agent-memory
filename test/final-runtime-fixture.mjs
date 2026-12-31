@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
+import { isolatedEnv } from '../scripts/handoff/isolation.mjs';
 import { fixtureEnv } from './subprocess-env.mjs';
 import { png, wav } from './perception-runtime-fixture.mjs';
 
@@ -232,6 +233,10 @@ export async function finalFixture(t, { properties = {}, source, memoryChat, vid
         for (const [name, value] of Object.entries(body.properties))
           p.properties[name] = property(name, value);
         for (const b of body.children ?? []) append(p, b);
+        if (faults.dropCreateReply) {
+          faults.dropCreateReply = false;
+          return res.destroy();
+        }
         return reply(200, p);
       }
       if (kind === 'pages' && pages.has(id)) {
@@ -311,9 +316,11 @@ export async function finalFixture(t, { properties = {}, source, memoryChat, vid
     staleSeconds,
     projectPolicy,
     binding,
+    packageEntry,
+    offline = false,
   } = {}) {
     const env = {
-      ...fixtureEnv(),
+      ...(packageEntry ? isolatedEnv(dir) : fixtureEnv()),
       NOTION_TOKEN: 'fixture-notion',
       NOTION_DATA_SOURCE_ID: sources[0],
       KB_CACHE_PATH: freshCache ? join(dir, randomUUID() + '.sqlite') : cache,
@@ -371,10 +378,18 @@ export async function finalFixture(t, { properties = {}, source, memoryChat, vid
       [
         '--experimental-test-module-mocks',
         '--import',
-        new URL('./perception-runtime-preload.mjs', import.meta.url).href,
-        fileURLToPath(new URL('../dist/index.js', import.meta.url)),
+        new URL(
+          offline ? '../scripts/handoff/offline.mjs' : './perception-runtime-preload.mjs',
+          import.meta.url,
+        ).href,
+        packageEntry ?? fileURLToPath(new URL('../dist/index.js', import.meta.url)),
       ],
-      { env, windowsHide: true, stdio: [http ? 'ignore' : 'pipe', 'pipe', 'pipe'] },
+      {
+        env,
+        ...(packageEntry ? { cwd: dir } : {}),
+        windowsHide: true,
+        stdio: [http ? 'ignore' : 'pipe', 'pipe', 'pipe'],
+      },
     );
     const closed = once(child, 'close');
     const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();

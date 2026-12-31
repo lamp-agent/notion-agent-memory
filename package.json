@@ -1,6 +1,6 @@
 {
   "name": "notion-memory-mcp",
-  "version": "2.6.0",
+  "version": "3.0.0-beta.1",
   "private": true,
   "license": "MIT",
   "type": "module",
@@ -20,6 +20,7 @@
     "demo": "node scripts/demo.mjs",
     "prenotion:bootstrap": "npm run build",
     "notion:bootstrap": "node scripts/bootstrap-fresh-notion.ts",
+    "bench:projects": "node scripts/bench-projects.mjs",
     "bench:handoff": "node scripts/bench-handoff.mjs",
     "bench:evidence": "node scripts/bench-evidence.mjs",
     "bench:overviews": "node scripts/bench-overviews.mjs",

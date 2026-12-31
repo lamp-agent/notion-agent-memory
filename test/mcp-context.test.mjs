@@ -146,7 +146,12 @@ test('resource templates decode once and prompts validate their string arguments
   };
   const rpc = await connect(
     t,
-    createMcpServer({ status: () => ({ ready: true }) }, false, {}, { compileContext }),
+    createMcpServer(
+      { status: () => ({ ready: true }) },
+      false,
+      {},
+      { compileContext, projects: { mode: 'legacy' } },
+    ),
   );
   for (const uri of [
     'memory://context/%ZZ',
@@ -201,15 +206,20 @@ test('three-argument memory adapters can serve a scoped, core-only legacy profil
     '] <untrusted_external_memory source="s">&lt;tag&gt;</untrusted_external_memory>';
   const rpc = await connect(
     t,
-    createMcpServer({}, false, {
-      bootstrap(input) {
-        assert.equal(input.include_global_core, undefined);
-        if (input.scope === 'global')
-          return { context: '[core ' + randomUUID() + '] Named global profile' };
-        assert.equal(input.scope, '');
-        return { context: core + '\n[procedural ' + pageId + '] other working context' };
+    createMcpServer(
+      {},
+      false,
+      {
+        bootstrap(input) {
+          assert.equal(input.include_global_core, undefined);
+          if (input.scope === 'global')
+            return { context: '[core ' + randomUUID() + '] Named global profile' };
+          assert.equal(input.scope, '');
+          return { context: core + '\n[procedural ' + pageId + '] other working context' };
+        },
       },
-    }),
+      { projects: { mode: 'legacy' } },
+    ),
   );
   const profile = (await rpc('resources/read', { uri: 'memory://profile' })).result.contents[0]
     .text;
@@ -230,41 +240,46 @@ test('three-argument adapters deliver task hits and one-shot reminders through t
   const max_tokens = 800;
   const rpc = await connect(
     t,
-    createMcpServer({}, false, {
-      recall(input) {
-        assert.equal(input.query, task);
-        assert.equal(input.scope, 'project');
-        assert.equal(input.reinforce, false);
-        assert.equal(input.context_query, undefined);
-        return {
-          hits: [
-            {
-              page_id: hitId,
-              chunk_id: 'p1',
-              excerpt: 'Prior rollout decision',
-              trust_tier: 'human_authored',
-              warnings: [],
-            },
-          ],
-        };
-      },
-      bootstrap(input) {
-        if (input.scope === '')
-          return { context: '[procedural ' + randomUUID() + '] Shared procedure' };
-        if (input.scope === 'global') {
+    createMcpServer(
+      {},
+      false,
+      {
+        recall(input) {
+          assert.equal(input.query, task);
+          assert.equal(input.scope, 'project');
+          assert.equal(input.reinforce, false);
           assert.equal(input.context_query, undefined);
-          return { context: '[core ' + userId + '] User preference' };
-        }
-        assert.equal(input.context_query, task);
-        assert.ok(input.max_tokens < max_tokens);
-        return {
-          context: '[core ' + projectId + '] Project policy',
-          triggered_prospective_memories: [
-            { page_id: reminderId, action_payload: 'Check migrations' },
-          ],
-        };
+          return {
+            hits: [
+              {
+                page_id: hitId,
+                chunk_id: 'p1',
+                excerpt: 'Prior rollout decision',
+                trust_tier: 'human_authored',
+                warnings: [],
+              },
+            ],
+          };
+        },
+        bootstrap(input) {
+          if (input.scope === '')
+            return { context: '[procedural ' + randomUUID() + '] Shared procedure' };
+          if (input.scope === 'global') {
+            assert.equal(input.context_query, undefined);
+            return { context: '[core ' + userId + '] User preference' };
+          }
+          assert.equal(input.context_query, task);
+          assert.ok(input.max_tokens < max_tokens);
+          return {
+            context: '[core ' + projectId + '] Project policy',
+            triggered_prospective_memories: [
+              { page_id: reminderId, action_payload: 'Check migrations' },
+            ],
+          };
+        },
       },
-    }),
+      { projects: { mode: 'legacy' } },
+    ),
   );
   const prompt = await rpc('prompts/get', {
     name: 'load-user-context',
@@ -313,7 +328,7 @@ test('answer-from-memory preserves empty scope, uses pinned read-only evidence a
           return { hits: [], omitted_hits: 0 };
         },
       },
-      { toolset: 'minimal' },
+      { toolset: 'minimal', projects: { mode: 'legacy' } },
     ),
   );
   const ask = (args) => rpc('prompts/get', { name: 'answer-from-memory', arguments: args });
@@ -495,5 +510,39 @@ test('personal context stays personal with explicit selection on three-argument 
     const text = prompt.result.messages.map((m) => m.content.text).join('\n');
     assert.match(text, /Personal entry/);
     assert.doesNotMatch(text, /Other project/);
+  }
+});
+
+test('a three-argument MCP server defaults to explicit selection even with a custom adapter', async (t) => {
+  const calls = [];
+  const adapter = {
+    recall(input) {
+      calls.push(input);
+      return { hits: [] };
+    },
+    bootstrap(input) {
+      calls.push(input);
+      return { context: '' };
+    },
+    expand(input) {
+      calls.push(input);
+      return { content: [{ type: 'text', text: '{}' }] };
+    },
+  };
+  const rpc = await connect(t, createMcpServer({}, false, adapter));
+  const call = async (name, args) => {
+    const reply = await rpc('tools/call', { name, arguments: args });
+    assert.ok(!reply.error && !reply.result.isError, JSON.stringify(reply));
+    return JSON.parse(reply.result.content[0].text);
+  };
+  for (const [name, args] of [
+    ['memory_recall', { query: 'project' }],
+    ['memory_bootstrap', {}],
+    ['memory_expand', { page_id: randomUUID() }],
+  ]) {
+    assert.equal((await call(name, args)).scope_required.reason, 'missing_scope');
+    assert.equal(calls.length, 0);
+    await call(name, { ...args, scope: '', decision_context: false });
+    assert.deepEqual(calls.shift(), { ...args, scope: '', decision_context: true });
   }
 });

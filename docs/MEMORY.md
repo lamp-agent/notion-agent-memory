@@ -1,24 +1,24 @@
 # Agent memory
 
-Sync the intended data sources with `kb_sync`. Ordinary Notion pages then participate in recall. Use a scope such as a project name when unrelated work shares one registry. Filtering by scope narrows a search within that registry. The daemon bearer credential grants access across its registered sources.
+Sync the intended data sources with `kb_sync`. Ordinary Notion pages then participate in recall. 3.0 reads require a [project selection or binding](PROJECTS.md). With neither, the response contains `scope_required` and no memory body. Ask the user which project applies. Use `scope: ""` for personal memory and `all_scopes: true` on unbound recall only for an explicit comparison. Filtering by scope narrows a search within that registry. The daemon bearer credential grants access across its registered sources.
 
 ## Start a session and recall evidence
 
-| Tool                 | Inputs and behavior                                                                                                                                                      |
-| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `memory_bootstrap`   | Optional `scope` and `max_tokens` (1–32,768, default 2,000). Builds a local brief with pinned core memories first, followed by salient episodic or procedural summaries. |
-| `memory_recall`      | Required `query`. Narrow with `scope`, `tiers`, `modality` and `limit` (1–100, default 10). Use `as_of_iso` and `include_history` to explore earlier beliefs.            |
-| `memory_remember`    | Write an observation with `text` and optional metadata, media, or reconciliation settings.                                                                               |
-| `memory_supersede`   | Supply a new observation and the `old_page_id` it replaces.                                                                                                              |
-| `memory_consolidate` | Preview lessons derived from episodic evidence. A commit needs write access and an `operation_id`.                                                                       |
-| `memory_expand`      | Read full text for a page or selected chunk IDs. Optionally return native MCP image content from the asset vault.                                                        |
-| `memory_arm_trigger` | Register a scoped reminder with a visible Notion control page. Requires write access.                                                                                    |
+| Tool                 | Inputs and behavior                                                                                                                                                                        |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `memory_bootstrap`   | Selected or bound `scope` and optional `max_tokens` (1–32,768, default 2,000). Builds a local brief with pinned core memories first, followed by salient episodic or procedural summaries. |
+| `memory_recall`      | Supply `query` and a selection. Narrow with `tiers`, `modality` and `limit` (1–100, default 10). Use `as_of_iso` and `include_history` to explore earlier beliefs.                         |
+| `memory_remember`    | Write an observation with `text` and optional metadata, media, or reconciliation settings.                                                                                                 |
+| `memory_supersede`   | Supply a new observation and the `old_page_id` it replaces.                                                                                                                                |
+| `memory_consolidate` | Preview lessons derived from episodic evidence. A commit needs write access and an `operation_id`.                                                                                         |
+| `memory_expand`      | Read full text for a page or selected chunk IDs. Optionally return native MCP image content from the asset vault.                                                                          |
+| `memory_arm_trigger` | Register a scoped reminder with a visible Notion control page. Requires write access.                                                                                                      |
 
 `memory_bootstrap` budgets the UTF-8 bytes of its `context` plus the serialized alert list when it contains reminders. Its outer JSON metadata is outside this budget. Check `omitted_core` to see how many pinned memories did not fit. Bootstrap leaves recall counters unchanged.
 
-With a project scope, pass `include_global_core: true` to include core memories from both the empty scope and the literal `global` scope. The default keeps the existing scope selection. Project episodes and procedures get priority over fallback procedures from the empty scope. Pass `sync_if_stale: false` to read the cache immediately or `true` to request a refresh, using the configured staleness interval when available.
+With a project scope, pass `include_global_core: true` to include core memories from both the empty scope and the literal `global` scope. The default keeps the existing scope selection. Only legacy mode can add fallback procedures from the empty scope. Pass `sync_if_stale: false` to read the cache immediately or `true` to request a refresh, using the configured staleness interval when available.
 
-Harnesses that support MCP resources can read `memory://context/{scope}` with the scope encoded as one URI path segment. For example, `memory://context/engine%2Frelease` loads the `engine/release` project. These resources layer the global profile by default. The context compiler also exports Markdown, XML, and Claude Code `SessionStart` JSON formatters. The brief's byte budget includes Markdown headings, page anchors, warnings, and reminder actions. The XML and hook JSON wrappers add transport overhead.
+Harnesses that support MCP resources can read `memory://context/{scope}` with the scope encoded as one URI path segment. For example, `memory://context/engine%2Frelease` loads the `engine/release` project. Explicit resources use the selected scope. For a layered brief use `memory_bootstrap` with `include_global_core: true`. The context compiler also exports Markdown, XML, and Claude Code `SessionStart` JSON formatters. The brief's byte budget includes Markdown headings, page anchors, warnings, and reminder actions. The XML and hook JSON wrappers add transport overhead.
 
 For MCP calls to `memory_remember`, `memory_supersede`, or `memory_arm_trigger`, the server generates an omitted operation UUID and includes it in the receipt. To retry after a lost response, supply your own `operation_id` on the first call and reuse it with the same arguments. The HTTP endpoint `POST /api/v1/memory/remember` requires the caller's UUID.
 
@@ -26,7 +26,7 @@ Recall keeps the identifiers needed to expand a hit and reopen its source. If a 
 
 ### Check an effective decision
 
-In 2.4, set `decision_context` to `true` for a task that depends on an effective decision. Select the project and business time. For example, check a planned switch before generating a deployment configuration.
+3.0 enables these checks for explicit reads, including when a caller passes `decision_context: false`. On 2.4 or in legacy mode, request them with `decision_context: true`. Select the project and business time. For example, check a planned switch before generating a deployment configuration.
 
 ```json
 {
@@ -75,7 +75,7 @@ A verbatim question in the archive can outrank its answer. If a single question 
 
 ### Answer from memory
 
-In an MCP client, invoke the `answer-from-memory` prompt with `question` and optional `scope`, `asked_at` and `as_of_iso`. By default the server uses `pin_sources: "compact"` to recall up to ten hits within 8 KiB with reinforcement off. It returns evidence and instructions for the client agent to check sources and write the answer. Omitting the scope searches all projects. An explicit empty string selects the empty scope. Check the source scope on each expansion before interpreting two records as a conflict. The displayed scope is limited to 256 code points.
+In an MCP client, invoke the `answer-from-memory` prompt with `question`, the selected `scope` or a profile binding, and optional `asked_at` and `as_of_iso`. By default the server uses `pin_sources: "compact"` to recall up to ten hits within 8 KiB with reinforcement off. It returns evidence and instructions for the client agent to check sources and write the answer. In legacy mode only, omitting the scope searches all projects. For a requested comparison on an unbound client, pass `all_scopes: "true"` to the prompt. An explicit empty string selects the empty scope. Check the source scope on each expansion before interpreting two records as a conflict. The displayed scope is limited to 256 code points.
 
 For “Which trains did I book yesterday?”, pass the time of the original question as `asked_at`, for example `2026-04-03T09:15:00+08:00`. The prompt reserves space for that JSON member within the 8 KiB evidence allowance. The question text, instructions and message wrappers are separate. Omitting this timestamp leaves the question time unspecified.
 

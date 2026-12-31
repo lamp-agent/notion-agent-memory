@@ -556,7 +556,19 @@ export class RetrievalStore {
       // With only a scheduled name as a clue, a gap can hide both sides.
       // Identify candidate pairs only. Never add future matches to ranking,
       // pins or quotes. The visibility-checked pair must itself be disputed.
-      if (linked) {
+      // The scope/tier index can disprove the existence of any future
+      // page with four point/range seeks. Only a negative result is final.
+      // Positive and unscoped requests still use the full visibility check.
+      if (
+        linked &&
+        (memory.scope === undefined ||
+          this.stmt(
+            `SELECT 1 FROM sources INDEXED BY memory_scope_tier
+               WHERE status='active' AND scope=?
+                 AND memory_tier IN ('core','semantic','procedural','episodic') AND valid_from>?
+               LIMIT 1`,
+          ).get(memory.scope, memory.as_of_iso))
+      ) {
         const scheduled = this.lexicalRows(
           {
             ...input,
@@ -742,19 +754,23 @@ export class RetrievalStore {
   memoryLineage(seeds: readonly string[], filter: MemoryFilter) {
     if (!seeds.length) return [];
     const where = memoryWhere({ ...filter, include_history: true });
+    // Anchor each step at the discovered page. Use both edge indexes and
+    // recheck membership on each endpoint. Scanning all visible pages for
+    // every edge makes a single obsolete name expensive on a large index.
     const rows = this.stmt(
       `WITH RECURSIVE
-      visible(id,scope) AS (SELECT s.page_id,s.scope FROM sources s JOIN active_data_sources d USING(data_source_id)
+      visible(id,scope) AS NOT MATERIALIZED (SELECT s.page_id,s.scope FROM sources s CROSS JOIN active_data_sources d USING(data_source_id)
         WHERE s.status='active'${where.sql}),
-      chain(id) AS (
-        SELECT id FROM visible WHERE id IN (SELECT value FROM json_each(?))
-        UNION SELECT member.id FROM chain JOIN visible origin ON origin.id=chain.id JOIN knowledge_edges e
+      chain(id,scope) AS (
+        SELECT v.id,v.scope FROM json_each(?) ids CROSS JOIN visible v ON v.id=ids.value
+        UNION SELECT member.id,member.scope FROM chain CROSS JOIN knowledge_edges e
           ON e.edge_type='supersedes' AND (e.from_page_id=chain.id OR e.to_page_id=chain.id)
-          JOIN visible member ON member.id=CASE WHEN e.from_page_id=chain.id THEN e.to_page_id ELSE e.from_page_id END
-            AND member.scope=origin.scope
+          CROSS JOIN visible member ON member.id=CASE WHEN e.from_page_id=chain.id THEN e.to_page_id ELSE e.from_page_id END
+            AND member.scope=chain.scope
         LIMIT 513)
-      SELECT DISTINCT e.from_page_id,e.to_page_id FROM knowledge_edges e
-        JOIN chain a ON a.id=e.from_page_id JOIN visible origin ON origin.id=a.id JOIN visible b ON b.id=e.to_page_id AND b.scope=origin.scope
+      SELECT DISTINCT e.from_page_id,e.to_page_id FROM chain a
+        CROSS JOIN knowledge_edges e INDEXED BY edges_from ON e.from_page_id=a.id
+        CROSS JOIN visible b ON b.id=e.to_page_id AND b.scope=a.scope
         WHERE e.edge_type='supersedes' ORDER BY e.from_page_id,e.to_page_id LIMIT 257`,
     ).all(...where.params, JSON.stringify(seeds));
     return rows.map((row) => ({

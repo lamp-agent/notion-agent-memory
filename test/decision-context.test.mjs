@@ -23,9 +23,9 @@ const request = {
 const recall = (app, options = {}) => app.call('memory_recall', { ...request, ...options });
 const sync = (app) => app.call('kb_sync', { mode: 'full' });
 
-async function scenario(t, freshCache = false) {
+async function scenario(t, freshCache = false, projectPolicy) {
   const f = await provision(t);
-  const app = await f.launch({ models: false, freshCache });
+  const app = await f.launch({ models: false, freshCache, projectPolicy });
   const { old, next } = await replace(app, scope, future, 'PostgreSQL');
   const other = await replace(app, 'billing', future, 'SQLite');
   const separate = await app.call('memory_remember', {
@@ -69,7 +69,11 @@ function paused(result, previous) {
 
 test('a partial reschedule pauses only the disputed choice, including a gap or overlap on a new index', async (t) => {
   for (const first of ['prior', 'successor']) {
-    const { app, f, old, next, other, edit, separate, options } = await scenario(t);
+    const { app, f, old, next, other, edit, separate, options } = await scenario(
+      t,
+      false,
+      'legacy',
+    );
     const initial = await recall(app);
     const chosen = initial.hits.find((h) => h.page_id === old);
     assert.equal(chosen.decision.scope, scope);
@@ -109,6 +113,7 @@ test('a partial reschedule pauses only the disputed choice, including a gap or o
     const reader = await f.launch({ models: false, writes: false, freshCache: true });
     await sync(reader);
     const cold = await recall(reader);
+    assert.deepEqual(await recall(reader, { decision_context: false }), cold);
     if (first === 'prior') assert.ok(!JSON.stringify(cold).includes(old.replaceAll('-', '')));
     // A scheduled successor's name can be the only clue. Its future text
     // cannot be quoted as current evidence.
@@ -163,7 +168,7 @@ test('a partial reschedule pauses only the disputed choice, including a gap or o
   }
 });
 test('a postponement survives restart, rejects stale pins and labels historical wording separately', async (t) => {
-  const { app, f, old, next, edit } = await scenario(t);
+  const { app, f, old, next, edit } = await scenario(t, false, 'legacy');
   const prior = await recall(app, { as_of_iso: '2025-01-01T00:00:00Z' });
   const current = prior.hits.find((h) => h.page_id === old);
   assert.equal(current.decision.edited_after_as_of, true);

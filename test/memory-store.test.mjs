@@ -341,3 +341,75 @@ test('confirmed capture defaults work at receipt time and on delayed sync while 
     assert.equal(store.memory.get(id(n)).epistemic_status, n < 3 ? 'episode' : 'fact');
   }
 });
+
+test('lineage walks both ways but never jumps an invisible, future or foreign project member', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'kb-lineage-'));
+  const file = join(dir, 'index.sqlite');
+  const store = new SqliteStore(file);
+  t.after(() => {
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  store.bind(id(50), [id(51)]);
+  for (const n of [1, 2, 3, 4, 5, 6, 7, 8, 9])
+    store.upsertPage(
+      page(
+        n,
+        n === 4 || n === 5
+          ? { scope: 'foreign' }
+          : n === 6 || n === 7
+            ? { data_source_id: id(51) }
+            : {},
+      ),
+    );
+  store.memory.supersede(id(1), id(2), two);
+  store.memory.supersede(id(2), id(3), three);
+  store.memory.supersede(id(4), id(5), two);
+  store.memory.supersede(id(6), id(7), two);
+  store.memory.patch(id(2), { memory_tier: 'procedural' });
+  store.memory.link(id(3), id(8), 'contradicts');
+  const trace = (seeds, filter = {}) =>
+    store.retrieval.memoryLineage(seeds.map(id), { as_of_iso: three, ...filter }).map((e) => {
+      assert.equal(e.edge_type, 'supersedes');
+      return [Number(e.from_page_id.slice(-12)), Number(e.to_page_id.slice(-12))];
+    });
+  const visible = [
+    [2, 1],
+    [3, 2],
+  ];
+  assert.deepEqual(trace([]), []);
+  for (const seeds of [[3], [1], [2], [3, 1, 3, 2]]) assert.deepEqual(trace(seeds), visible);
+  assert.deepEqual(trace([1], { as_of_iso: one }), []);
+  assert.deepEqual(trace([3], { as_of_iso: two }), []);
+  assert.deepEqual(trace([1], { as_of_iso: two }), [[2, 1]]);
+  assert.deepEqual(trace([1, 3], { tiers: ['semantic'] }), []);
+  assert.deepEqual(trace([1, 3], { withheld: [id(2)] }), []);
+  assert.deepEqual(trace([1], { page_ids: [id(1), id(2)] }), [[2, 1]]);
+  assert.deepEqual(trace([1, 4, 6], { scope: 'lab' }), [...visible, [7, 6]]);
+  assert.deepEqual(trace([1, 4, 6]), [...visible, [5, 4], [7, 6]]);
+  store.selectSources(id(50));
+  assert.deepEqual(trace([6, 7]), []);
+  // Imported graphs can contain loops and cross-project links. Seed both
+  // projects so filtering only the starting IDs would not be sufficient.
+  const db = new DatabaseSync(file);
+  try {
+    const add = db.prepare(
+      "INSERT INTO knowledge_edges(edge_id,from_page_id,to_page_id,edge_type) VALUES(?,?,?,'supersedes')",
+    );
+    for (const [a, b] of [
+      [1, 3],
+      [4, 8],
+      [3, 9],
+    ])
+      add.run(id(100 + b), id(a), id(b));
+  } finally {
+    db.close();
+  }
+  assert.deepEqual(trace([8]), []);
+  assert.deepEqual(trace([8, 4]), [[5, 4]]);
+  assert.deepEqual(trace([1]), [[1, 3], ...visible, [3, 9]]);
+  assert.deepEqual(trace([1], { withheld: [id(3)] }), [[2, 1]]);
+  store.markArchived(id(3));
+  assert.deepEqual(trace([1]), [[2, 1]]);
+  assert.deepEqual(trace([9]), []);
+});

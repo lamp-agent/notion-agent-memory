@@ -4,10 +4,11 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { checkHandoff } from './check-handoff.mjs';
 import { pathToFileURL } from 'node:url';
 
-// Exercise the actual tarball outside the checkout. The optional argument is
-// a built older checkout. Only synthetic data ever enters this scratch cache.
+// Exercise the actual tarball outside the checkout. Pass built older checkouts
+// to exercise their installed tarballs too. Only synthetic data ever enters this scratch cache.
 const dir = mkdtempSync(join(tmpdir(), 'nam-install-'));
 const json = (file) => JSON.parse(readFileSync(file, 'utf8'));
 const meta = json('package.json');
@@ -19,7 +20,6 @@ const completed = randomUUID(),
   pending = randomUUID(),
   added = randomUUID();
 const cutoff = '2027-03-01T00:00:00.000Z';
-const db = join(dir, 'isolated.sqlite');
 
 function run(root, flag) {
   return execFileSync(process.execPath, [join(root, 'dist', 'index.js'), flag], {
@@ -59,7 +59,7 @@ function page(id) {
     media_assets: [],
   };
 }
-async function open(root, step) {
+async function open(root, step, db) {
   const { SqliteStore } = await import(
     pathToFileURL(join(root, 'dist', 'storage', 'sqlite-store.js')).href
   );
@@ -110,25 +110,23 @@ async function open(root, step) {
   console.log(step, json(join(root, 'package.json')).version);
 }
 
-try {
-  assert.ok(npm, 'Use npm run check:package after building');
-  assert.equal(json('package-lock.json').packages[''].version, meta.version);
-  assert.equal(json('package-lock.json').version, meta.version);
-  assert.equal(json('server.json').version, meta.version);
+const joinTemp = () => mkdtempSync(join(dir, 'version-'));
+function install(checkout, destination) {
   const [packed] = JSON.parse(
     execFileSync(
       process.execPath,
-      [npm, 'pack', '--json', '--pack-destination', dir, '--ignore-scripts'],
-      { encoding: 'utf8', timeout: 60000 },
+      [npm, 'pack', '--json', '--pack-destination', destination, '--ignore-scripts'],
+      { cwd: checkout, encoding: 'utf8', timeout: 60000 },
     ),
   );
-  assert.equal(packed.version, meta.version);
+  assert.equal(packed.name, meta.name);
+  assert.equal(packed.version, json(join(checkout, 'package.json')).version);
   for (const f of packed.files)
     assert.ok(
       !/(^|\/)(?:\.env(?!\.example$)|.*\.sqlite(?:-.*)?$|node_modules\/|\.git\/)/i.test(f.path),
       f.path,
     );
-  writeFileSync(join(dir, 'package.json'), JSON.stringify({ private: true }));
+  writeFileSync(join(destination, 'package.json'), JSON.stringify({ private: true }));
   execFileSync(
     process.execPath,
     [
@@ -140,9 +138,19 @@ try {
       '--ignore-scripts',
       './' + packed.filename,
     ],
-    { cwd: dir, timeout: 120000, stdio: 'inherit' },
+    { cwd: destination, timeout: 120000, stdio: 'inherit' },
   );
-  const root = join(dir, 'node_modules', meta.name);
+  const root = join(destination, 'node_modules', meta.name);
+  assert.equal(run(root, '--version'), packed.version);
+  return { root, packed };
+}
+
+try {
+  assert.ok(npm, 'Use npm run check:package after building');
+  assert.equal(json('package-lock.json').packages[''].version, meta.version);
+  assert.equal(json('package-lock.json').version, meta.version);
+  assert.equal(json('server.json').version, meta.version);
+  const { root, packed } = install(process.cwd(), joinTemp());
   for (const file of [
     'LICENSE',
     'server.json',
@@ -153,14 +161,23 @@ try {
   ])
     assert.ok(existsSync(join(root, file)), file);
   assert.equal(json(join(root, 'server.json')).version, meta.version);
-  assert.equal(run(root, '--version'), meta.version);
   assert.match(run(root, 'demo'), /PostgreSQL/);
-  const previous = process.argv[2] ? resolve(process.argv[2]) : root;
-  if (process.argv[2]) assert.notEqual(run(previous, '--version'), meta.version);
-  await open(previous, 'seed');
-  await open(root, 'upgrade');
-  await open(previous, 'rollback');
-  await open(root, 'reopen');
+  const previousBuilds = process.argv.slice(2);
+  for (const checkout of previousBuilds.length ? previousBuilds : [undefined]) {
+    const scratch = joinTemp();
+    try {
+      const db = join(scratch, 'isolated.sqlite');
+      const previous = checkout ? install(resolve(checkout), scratch).root : root;
+      if (checkout) assert.notEqual(json(join(previous, 'package.json')).version, meta.version);
+      await open(previous, 'seed', db);
+      await open(root, 'upgrade', db);
+      await open(previous, 'rollback', db);
+      await open(root, 'reopen', db);
+      await checkHandoff(previous, root);
+    } finally {
+      rmSync(scratch, { recursive: true, force: true, maxRetries: 4 });
+    }
+  }
   console.log(packed.filename, packed.integrity);
 } finally {
   rmSync(dir, { recursive: true, force: true, maxRetries: 4 });

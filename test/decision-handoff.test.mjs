@@ -93,7 +93,8 @@ test('paired human date edits agree across caches while offline doctor flags par
     assert.ok(!report.includes('PRIVATE-CATALOG'));
     return json ? JSON.parse(report).cache.decision_history : report;
   };
-  let app = await f.launch({ models: false });
+  // In compatibility mode either half of an unconfirmed edit retains the old boundary.
+  let app = await f.launch({ models: false, projectPolicy: 'legacy' });
   const decision = await replace(app, 'catalog', '2030-03-01T00:00:00Z', 'PostgreSQL');
   const { old, next } = decision;
   const writes = f.calls.writes.length;
@@ -142,7 +143,7 @@ test('paired human date edits agree across caches while offline doctor flags par
         // incremental scan will skip the already observed page.
         midway = await f.launch({ models: false, writes: false, freshCache: true });
         await midway.call('kb_sync', { mode: 'full' });
-        app = await f.launch({ models: false, writes: false });
+        app = await f.launch({ models: false, writes: false, projectPolicy: 'legacy' });
       }
       assert.deepEqual(await diagnose(), {
         checked: 1,

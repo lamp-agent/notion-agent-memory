@@ -41,7 +41,12 @@ test('stdio memory profile warms a scoped resource, layers both global aliases, 
   const project = seed(f, scope, 'core', 'Release train', 'Run canaries before deployment.');
   const recent = seed(f, scope, 'procedural', 'Release verification', 'Compare the canary logs.');
   const outside = seed(f, 'another-team', 'core', 'Private project', 'Other project only.');
-  const app = await f.launch({ models: false, toolset: 'memory', staleSeconds: 3600 });
+  const app = await f.launch({
+    models: false,
+    projectPolicy: 'legacy',
+    toolset: 'memory',
+    staleSeconds: 3600,
+  });
   const listed = await rpc(app, 'tools/list');
   assert.deepEqual(
     listed.tools.map(({ name }) => name).sort(),

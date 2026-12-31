@@ -51,7 +51,12 @@ function linkedReply(read_links, outcome) {
 async function connect(t, onRecall, onExpand) {
   const recall = t.mock.fn(onRecall);
   const expand = t.mock.fn(onExpand);
-  const server = createMcpServer({}, false, { recall, expand }, { toolset: 'minimal' });
+  const server = createMcpServer(
+    {},
+    false,
+    { recall, expand },
+    { toolset: 'minimal', projects: { mode: 'legacy' } },
+  );
   const [client, channel] = InMemoryTransport.createLinkedPair();
   await server.connect(channel);
   await client.start();

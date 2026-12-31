@@ -7,7 +7,7 @@
 需要 **Node.js 24.22.1+**。在本地克隆并运行内置演示：
 
 ```sh
-git clone https://github.com/lamp-agent/notion-agent-memory.git
+git clone --branch v3/project-default https://github.com/lamp-agent/notion-agent-memory.git
 cd notion-agent-memory
 npm ci
 npm run demo
@@ -55,12 +55,16 @@ notion-agent-memory connect all
 notion-agent-memory doctor
 ```
 
-## 4. 在任意仓库立刻验证
+## 4. 验证读取范围
+
+3.0 需要选择项目或个人记忆。下面用 `catalog` 演示。改成你的项目名，或用 `scope bind --personal --apply` 选择个人记忆。保存后重启客户端。需要回退时按[项目选择指南](PROJECTS.md#中文)解除绑定。
 
 ```sh
-notion-agent-memory context --auto-scope
+notion-agent-memory scope preview --json
+notion-agent-memory scope bind --scope catalog --apply
+notion-agent-memory context --include-global-core
 notion-agent-memory remember "回答尽量简洁，先给结论再给细节" --tier core --scope global
-notion-agent-memory recall "数据库" --auto-scope
+notion-agent-memory recall "数据库" --json
 ```
 
 需要多客户端或多设备共用同一份记忆，可切换 `KB_TRANSPORT=http` 运行带 Bearer 鉴权的共享守护进程。更多细节见 [中文主页](../README.zh-CN.md) · [Harness 接入指南（英文）](HARNESS.md) · [Notion 配置与 HTTP 服务（英文）](NOTION.md)。

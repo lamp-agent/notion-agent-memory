@@ -33,7 +33,7 @@
 
 执行依赖项目决定的任务时，可用 `--decisions --scope catalog --as-of 2028-01-01` [核对当时适用的决定](docs/MEMORY.md#check-an-effective-decision)。改期只完成一半时，先确认争议日期，其他独立规则仍可使用。
 
-运行 `notion-agent-memory scope preview --json`，在本地[预览项目选择](docs/PROJECTS.md#中文)。2.6 需显式开启新行为。
+**3.0 测试分支**　默认只检索指定或绑定的项目，未选时返回 `scope_required`。个人记忆用 `--personal`。升级前运行 `notion-agent-memory scope preview --json` [核对项目范围](docs/PROJECTS.md#中文)。[查看兼容矩阵与回退说明](docs/UPGRADE.md#30-beta)。
 
 [安装发布版、从 2.1 升级或回退](docs/UPGRADE.md#从-21-升级到-22)
 
@@ -42,7 +42,7 @@
 使用 **Node.js 24.22.1+** 运行离线演示。演示在同一进程中用示例页面构建临时 SQLite 索引，退出时自动清理，无需 Notion 账号或模型密钥。
 
 ```sh
-git clone https://github.com/lamp-agent/notion-agent-memory.git
+git clone --branch v3/project-default https://github.com/lamp-agent/notion-agent-memory.git
 cd notion-agent-memory
 npm ci
 npm run demo
@@ -110,7 +110,17 @@ notion-agent-memory init --root "https://www.notion.so/你的记忆根页面链�
 
 要[调整切换时间](docs/NOTION.md#reschedule-an-existing-decision)，请在 Notion 里把旧页的 `Valid Until` 和新页的 `Valid From` 改成同一时刻。只同步到一页时，已有的索引会保留上次确认的切换时间。
 
-### 第三步：一条命令接入你的 AI 工具
+### 第三步　选择读取范围，连接客户端
+
+在同一个用户配置上先预览，再按需保存。下面用 `catalog` 演示。个人记忆用 `--personal` 替换 `--scope catalog`。如果你经常切换项目，可以保持未绑定，每次读取时指定项目。旧的目录推断钩子会继续生效，重新运行 `connect` 可以更新它。
+
+```sh
+notion-agent-memory scope bind --scope catalog
+notion-agent-memory scope bind --scope catalog --apply
+notion-agent-memory context --include-global-core
+```
+
+绑定只限制读取，写入时仍要明确指定目标。
 
 不加 `--apply` 时默认只做安全预览；加上 `--apply` 后自动备份原文件并无损合并（绝不破坏你原有的其他 MCP 配置和规则）：
 
@@ -134,7 +144,7 @@ notion-agent-memory doctor
 
 | 本地 AI 工具                   | 一键接入命令                                             | 自动配置内容                                                                                        |
 | :----------------------------- | :------------------------------------------------------- | :-------------------------------------------------------------------------------------------------- |
-| **Claude Code**                | `notion-agent-memory connect claude-code --apply`        | MCP 服务（精简记忆工具集）+ **`SessionStart` Hook** 自动注入全局画像与项目上下文                    |
+| **Claude Code**                | `notion-agent-memory connect claude-code --apply`        | MCP 服务（精简记忆工具集）+ **`SessionStart` Hook** 加载绑定的项目，未选择时提示确认                |
 | **OpenAI Codex**               | `notion-agent-memory connect codex --with-rules --apply` | 无损合并 `~/.codex/config.toml`（保留已有配置与注释）+ `AGENTS.md` 记忆协议                         |
 | **Cursor**                     | `notion-agent-memory connect cursor --project --apply`   | `.cursor/mcp.json` + `.cursor/rules/notion-memory.mdc`（`alwaysApply: true`）                       |
 | **Windsurf**                   | `notion-agent-memory connect windsurf --apply`           | Cascade MCP 配置与规则                                                                              |
@@ -143,7 +153,7 @@ notion-agent-memory doctor
 | **OpenClaw**                   | `notion-agent-memory connect openclaw --apply`           | `openclaw.json` MCP 或共享认证 HTTP 服务                                                            |
 | **任意 CLI / 脚本 / 其他工具** | `notion-agent-memory context --auto-scope`               | 亚 50ms 编译输出 `markdown` / `json` / `claude-hook` / `xml` 上下文包                               |
 
-> **自动识别项目作用域**：在仓库根目录放一个 `.notion-memory.json`（写 `{"scope":"你的项目名"}`），或者直接让 `--auto-scope` 自动读取 Git 仓库名。旧模式默认叠加全局核心偏好。使用显式项目模式时，加 `--include-global-core` 才会叠加。
+> **自动识别项目作用域**：在仓库根目录放一个 `.notion-memory.json`（写 `{"scope":"你的项目名"}`），或者直接让 `--auto-scope` 自动读取 Git 仓库名。使用目录推断前先验证 `scope preview --auto-scope`。需要全局核心偏好时，加 `--include-global-core` 才会叠加。
 
 ---
 
@@ -184,13 +194,13 @@ notion-agent-memory doctor
 - **Resources**：`memory://profile` · `memory://context` · `memory://context/{scope}` · `memory://status`
 - **Prompts**：`load-user-context` · `answer-from-memory` · `save-session-memory`
 
-调用 MCP 提示词 [`answer-from-memory`](docs/MEMORY.md#answer-from-memory) 时传入问题 `question`，可用 `scope` 限定项目，用 `as_of_iso` 按历史时点筛选有效记录。遇到“昨天”或“上周”这类相对时间，可用带时区的 `asked_at` 指明提问时间。页面明确填写了 `Occurred At` 时，提示词会附上原始起始日期 `source_occurred_at`。同一页面后续改写的内容无法还原成当时的原文。提示词使用紧凑格式返回证据，引导智能体逐项核对原文。有效来源仍有分歧时，双方都要引用。证据不全时，只回答有依据的部分，并说明还有哪些信息无法确认。
+调用 MCP 提示词 [`answer-from-memory`](docs/MEMORY.md#answer-from-memory) 时传入问题 `question`，用 `scope` 指定项目或沿用客户端绑定，用 `as_of_iso` 按历史时点筛选有效记录。遇到“昨天”或“上周”这类相对时间，可用带时区的 `asked_at` 指明提问时间。页面明确填写了 `Occurred At` 时，提示词会附上原始起始日期 `source_occurred_at`。同一页面后续改写的内容无法还原成当时的原文。提示词使用紧凑格式返回证据，引导智能体逐项核对原文。有效来源仍有分歧时，双方都要引用。证据不全时，只回答有依据的部分，并说明还有哪些信息无法确认。
 
 客户端不支持提示词时，直接调用 `memory_recall`，将问题放入 `query`，设置 `pin_sources: "compact"` 和 `reinforce: false`。将所选段落的 `.expand` 原样传给 `memory_expand` 即可核对原文，无需解析 ID。
 
 查会议记录或多人对话时，可在 `answer-from-memory` 提示词里传 `pin_sources: "grouped"`，或运行 `notion-agent-memory recall "下雨后把壁画搬到哪儿了？" --grouped --max-tokens 8192 --json`。[同页合并引用](docs/MEMORY.md#group-passages-by-page)可以给上下文留出更多空间。需要追查代号或昵称时，再加 `--follow-clues`，或在 MCP 提示词中传 `follow_clues: "true"`。例如，一条发言敲定开场用 Q72，上一条才解释 Q72 是玻璃琴。即使提问只说“开场用什么乐器”，也有机会同时找到这两句话。要核对多处原话，可将各组完整的 `.expand` 和对应段落的 ID、原文放入 [`verify_quotes`](docs/MEMORY.md#verify-multiple-quotes)，一次调用 `memory_expand` 即可逐条核验。
 
-想让智能体自动补读一次，可以向 MCP 提示词 `answer-from-memory` 传入 `{"question":"青松项目的验收改到哪天？","follow_clues":"auto"}`。它会先按页召回，再从首段出发，尝试补全被截断的文字、查看相邻回复，还会尝试追踪同组段落里新出现的代号或明确改用的名称。例如问题只问展板怎么领取，回复里说“这批展板的代号是银杏”，就能用“银杏”去查另一页的领取记录。若还有空间，系统会在另一页已命中的段落附近查找补充说明。即使首轮只显示了带原文定位的摘要，也可以用它找到旁边的回复。可用 [`npm run bench:auto`](docs/RECALL.md#measure-automatic-reading) 在本地比较补读前后的证据覆盖和传输量。两页共用 3,072 字节的补读上限，分别保留出处。第四条消息说明本次读到了什么或为何跳过。同名记录可能属于不同事项，仍需[核对每条引文](docs/MEMORY.md#ask-for-one-automatic-read)。此选项只适用于当前记忆。
+想让智能体自动补读一次，可以向 MCP 提示词 `answer-from-memory` 传入 `{"question":"青松项目的验收改到哪天？","scope":"青松","follow_clues":"auto"}`。它会先按页召回，再从首段出发，尝试补全被截断的文字、查看相邻回复，还会尝试追踪同组段落里新出现的代号或明确改用的名称。例如问题只问展板怎么领取，回复里说“这批展板的代号是银杏”，就能用“银杏”去查另一页的领取记录。若还有空间，系统会在另一页已命中的段落附近查找补充说明。即使首轮只显示了带原文定位的摘要，也可以用它找到旁边的回复。可用 [`npm run bench:auto`](docs/RECALL.md#measure-automatic-reading) 在本地比较补读前后的证据覆盖和传输量。两页共用 3,072 字节的补读上限，分别保留出处。第四条消息说明本次读到了什么或为何跳过。同名记录可能属于不同事项，仍需[核对每条引文](docs/MEMORY.md#ask-for-one-automatic-read)。此选项只适用于当前记忆。
 
 如果线索分散在几页笔记里，可以把上面的参数改为 `"follow_clues":"linked"`，尝试[多页补读](docs/MEMORY.md#follow-leads-across-several-pages)。例如一页写着要领横幅，旁边的回复里才提到寄存处的名称，系统可以用这个名称去找另一页的取件说明。补读仍限一次、3,072 字节。对话中会优先保留首个命中附近的回复。同页段落可通过 `same_page_as` 指向前面一条完整记录，索引从 0 开始。只共用页面信息，请用每段自己的 `expand` 核实原文。如果长段摘要里没有答案，剩余空间还可以容纳一处带原文起止位置的连续片段。请用它自己的引用展开核对上下文。
 

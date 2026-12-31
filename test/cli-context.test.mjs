@@ -115,6 +115,7 @@ test('context CLI emits four formats from SQLite without any fetch, including ta
         '--cwd',
         nested,
         '--auto-scope',
+        ...(args.includes('--no-global') ? [] : ['--include-global-core']),
         '--query',
         'PostgreSQL',
         '--context-query',
@@ -346,7 +347,7 @@ test('empty and unconfigured SessionStart hooks return one-line setup hints', as
   store.bind(w.ids[0]);
   store.close();
   const empty = JSON.parse(
-    await runContext(args, {
+    await runContext([...args, '--personal'], {
       ...options,
       env: { NOTION_DATA_SOURCE_ID: w.ids[0], KB_CACHE_PATH: w.file },
     }),

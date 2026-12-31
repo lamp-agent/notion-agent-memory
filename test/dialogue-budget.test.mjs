@@ -97,7 +97,7 @@ async function prompt(t, hits) {
         return response(read_links, output);
       },
     },
-    { toolset: 'minimal' },
+    { toolset: 'minimal', projects: { mode: 'legacy' } },
   );
   const [client, channel] = InMemoryTransport.createLinkedPair();
   await server.connect(channel);

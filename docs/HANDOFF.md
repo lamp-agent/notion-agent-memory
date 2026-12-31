@@ -27,6 +27,8 @@ The `catalog` project plans to move from MySQL to PostgreSQL in March 2030. The 
 
 The protocol check uses a fixed query and filters. It verifies the returned text, versioned expansion, project, validity conflict and presence or absence of a retained boundary. It cannot tell whether a model would choose to search.
 
+The default 3.0 run leaves the client unbound. Named tasks supply a scope. An unnamed task must produce `scope_required` without disclosing another project's text. The 2.6 preview needs `--policy explicit` for this behavior.
+
 ### Compare project policies
 
 ```sh
@@ -72,6 +74,18 @@ Record individual failures as well as successes. Compare each client and index m
 
 显式指定 `--client codex` 或 `--client claude` 才会调用已安装客户端和配置的模型服务，可能消耗额度。每次选择一个 `--case` 和一种 `--mode`。`--brief` 只提供改期前的项目说明，`--baseline` 运行指定可信源码目录的旧版程序。实际交付由客户端生成 JSON，控制器将其中的配置保存成文件，重新读取后比对原文与客户端看到的片段。`passed` 表示这次交付的判定，`unrelated_project` 单独记录是否返回了其他项目的证据。
 
-用 `--policy explicit` 验证新模式。限额试验只在任务已有项目时绑定该项目。没有给定项目时保持未绑定，协议必须只返回选择提示。用 `--policy legacy` 验证旧模式。省略这个参数会沿用被测版本的默认策略，不添加绑定。
+3.0 默认要求选择项目，普通试验不绑定。用 `--policy explicit` 验证带绑定的新模式。限额试验只在任务已有项目时绑定该项目。没有给定项目时保持未绑定，协议必须只返回选择提示。用 `--policy legacy` 验证旧模式。省略这个参数会沿用被测版本的默认策略，不添加绑定。
 
 请把协议回归、真实客户端、真实 Notion 分开记录。公开开发样例不参与独立验收计分。
+
+## Compare local retrieval cost
+
+Build this checkout and a separate trusted baseline checkout at [538df39](https://github.com/lamp-agent/notion-agent-memory/commit/538df3974aca258d0fcd77ca139e112b71990bba) with the pinned Node release. Run on the same idle machine.
+
+```sh
+npm run bench:projects -- --baseline ../baseline --rounds 5
+```
+
+The baseline writes 896 synthetic pages, including 128 replacements in eight scopes, into one disposable SQLite database. Both readers use that database. After a warmup, each round uses a reproducible permutation of 320 requests and alternates the order of the two readers. Each reader gets the same project, business time, limit of ten, 8,192-byte response budget, compact pins and no reinforcement. The candidate applies its project selection and checks validity. This measures local ranking and packing without a model, embedding service, network or MCP startup.
+
+Report the combined p95 ratio against a 1.15 budget **and** the individual groups. Obsolete-name lookups can dominate the combined p95. Include the ordinary and broad query costs, response bytes, empty results and target coverage. Broad questions have no single target. A latency improvement cannot compensate for lost coverage. These costs are specific to this synthetic workload.

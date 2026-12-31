@@ -321,6 +321,7 @@ export async function runInit(args: string[], options: InitOptions = {}): Promis
           decisionSchemaText(decision_schema),
           'Starter pages created: ' + seeded.length,
           synced ? 'Local cache synced.' : 'Initial sync skipped.',
+          'Select a project with --scope <name> or personal memory with --personal. Use scope bind to save the choice for a client profile.',
           'Connect Claude Code with notion-agent-memory connect claude-code --apply --env-file "' +
             envFile +
             '".',
