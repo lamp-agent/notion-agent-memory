@@ -136,6 +136,7 @@ function install(checkout, destination) {
       '--no-audit',
       '--no-fund',
       '--prefer-offline',
+      '--package-lock=true',
       '--ignore-scripts',
       './' + packed.filename,
     ],
@@ -143,6 +144,20 @@ function install(checkout, destination) {
   );
   const root = join(destination, 'node_modules', meta.name);
   assert.equal(run(root, '--version'), packed.version);
+  // Exercise a clean offline reinstall using only the local tarball and
+  // the registry cache warmed above. Run all upgrades from this install.
+  const lock = json(join(destination, 'package-lock.json'));
+  const entry = lock.packages['node_modules/' + meta.name];
+  assert.equal(entry.integrity, packed.integrity);
+  assert.equal(entry.resolved, 'file:' + packed.filename);
+  execFileSync(
+    process.execPath,
+    [npm, 'ci', '--offline', '--no-audit', '--no-fund', '--ignore-scripts'],
+    { cwd: destination, timeout: 120000, stdio: 'inherit' },
+  );
+  assert.deepEqual(json(join(destination, 'package-lock.json')), lock);
+  assert.equal(run(root, '--version'), packed.version);
+  console.log('Offline reinstall verified for', packed.version);
   return { root, packed };
 }
 
