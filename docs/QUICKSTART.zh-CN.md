@@ -1,70 +1,72 @@
-# 中文快速上手：60 秒给你的本地 AI 装上 Notion 长期记忆
+# Notion Agent Memory 3.0 开发版快速上手
 
-每次新开 Claude Code、Codex 或 Cursor 会话，AI 都会忘掉你的个人偏好、架构决策和踩过的坑。用 **Notion Agent Memory**，你在 Notion 里随时看、随时改，本地 AI 工具启动时毫秒级自动加载你的完整上下文。
+这份指南适用于 `v3/evidence-budget` 开发分支。[稳定版安装与升级](UPGRADE.md)和[项目范围迁移说明](PROJECTS.md#中文)分别介绍已发布版本和新旧读取差异。
 
-## 1. 10 秒离线体验（无需 Notion 账号或 API 密钥）
+## 1. 离线体验
 
-需要 **Node.js 24.22.1+**。在本地克隆并运行内置演示：
+准备 Node.js 24.22.1 或更高版本。下面的演示只用合成页面和临时 SQLite 索引，无需 Notion 账号或模型密钥。
 
 ```sh
-git clone --branch v3/project-default https://github.com/lamp-agent/notion-agent-memory.git
+git clone --branch v3/evidence-budget https://github.com/lamp-agent/notion-agent-memory.git
 cd notion-agent-memory
-npm ci
+npm ci --ignore-scripts
 npm run demo
 ```
 
-演示会在半秒内跑通完整闭环：
+在输出中查找 `MySQL`。演示项目在 2024 年切换到 PostgreSQL。你可以核对切换前后的结果、原文链接和外部材料的警告。
 
-- **启动自动拼装上下文**：全局用户核心画像 + `catalog` 项目核心约束 + 到期提醒（3.8 ms，严格控制在 Token 预算内）。
-- **时间旅行与决策替代**：同样搜索 `MySQL`，查今天自动指向替代后的 **PostgreSQL**，查 `2023-01-01` 则精准返回当年使用 **MySQL** 的原文和 Notion 块链接。
-- **提示词注入防火墙**：外部剪藏里的恶意指令被自动转义包裹在 `<untrusted_external_memory>` 标签内并附带安全告警。
-
-## 2. 60 秒接入你自己的 Notion
-
-先构建并把命令行链接到全局（如果不想全局 link，把下面 `notion-agent-memory` 换成 `node -- dist/index.js`）：
+要使用命令行工具，可在同一目录运行下面两条命令。只想本地使用时，跳过 `npm link`，在源码目录把下文的 `notion-agent-memory` 换成 `node -- dist/index.js`。
 
 ```sh
 npm run build
 npm link
 ```
 
-在 [Notion Integrations](https://www.notion.so/profile/integrations) 创建内部集成，并在目标 Notion 根页面右上角通过 `Share → Connections` 授权，然后运行向导：
+## 2. 选择接入方式
+
+在 [Notion Integrations](https://www.notion.so/profile/integrations) 创建内部集成，给它授权访问目标数据库或根页。首次配置时，交互式终端可以隐藏令牌输入。已有配置的用户先阅读[升级和回退](UPGRADE.md#30-中文迁移说明)。试用不同数据源时用 `--env-file` 和 `--cache-path` 指定独立的配置文件和 SQLite 路径，后续命令使用相同的 `--env-file`。
+
+### 只读接入已有数据库
+
+把占位符替换成实际数据库链接。询问是否创建个人模板时选择否。若数据库有多个数据源，改用 `--data-source <id>` 选择一个。命令会写入本机配置文件并同步本地索引。
 
 ```sh
-notion-agent-memory init --root "https://www.notion.so/你的根页面链接..." --seed-profile
+notion-agent-memory init --database "<数据库链接>" --writes false
 ```
 
-向导会自动创建 **Memories**、**Media & Sources**、**Entities & Triggers** 三张关联表，生成 3 篇可直接编辑的个人核心画像模板页，把加密配置写入 `~/.notion-agent-memory/.env`，并建好本地 SQLite 索引。
+### 在新根页创建记忆库
 
-## 3. 一键接入本地 AI Harness
+只在你希望创建内容的根页运行以下命令。它会创建或复用 **Memories**、**Media & Sources**、**Entities & Triggers** 三个数据库。`--seed-profile` 会创建三篇用于记录偏好的模板。
 
 ```sh
-# Claude Code（MCP + SessionStart 自动注入 Hook）
-notion-agent-memory connect claude-code --apply
-
-# OpenAI Codex CLI / Desktop（安全合并 config.toml + AGENTS.md 规则）
-notion-agent-memory connect codex --with-rules --apply
-
-# Cursor（.cursor/mcp.json + .cursor/rules/notion-memory.mdc）
-notion-agent-memory connect cursor --project --apply
-
-# 也支持 windsurf / antigravity / claude-desktop / openclaw / generic
-notion-agent-memory connect all
-
-# 一键体检
-notion-agent-memory doctor
+notion-agent-memory init --root "<根页面链接>" --seed-profile
 ```
 
-## 4. 验证读取范围
+默认配置文件 `~/.notion-agent-memory/.env` 以明文保存集成令牌。请限制文件访问权限，避免提交到仓库或发给他人。初始化时，后续服务的写入开关取自 `--writes`、现有配置或默认值 `true`。`--writes false` 不会取消本次初始化请求的建库或模板写入。
 
-3.0 需要选择项目或个人记忆。下面用 `catalog` 演示。改成你的项目名，或用 `scope bind --personal --apply` 选择个人记忆。保存后重启客户端。需要回退时按[项目选择指南](PROJECTS.md#中文)解除绑定。
+## 3. 核对项目范围
+
+先运行 `notion-agent-memory scope preview --json` 查看当前客户端能检索的范围。输出可能含项目名，请在本地查看。下面以 `catalog` 为例，替换为真实项目名。使用个人记忆时，把 `--scope catalog` 换成 `--personal`。
 
 ```sh
-notion-agent-memory scope preview --json
+notion-agent-memory scope bind --scope catalog
 notion-agent-memory scope bind --scope catalog --apply
-notion-agent-memory context --include-global-core
-notion-agent-memory remember "回答尽量简洁，先给结论再给细节" --tier core --scope global
+notion-agent-memory context
 notion-agent-memory recall "数据库" --json
 ```
 
-需要多客户端或多设备共用同一份记忆，可切换 `KB_TRANSPORT=http` 运行带 Bearer 鉴权的共享守护进程。更多细节见 [中文主页](../README.zh-CN.md) · [Harness 接入指南（英文）](HARNESS.md) · [Notion 配置与 HTTP 服务（英文）](NOTION.md)。
+使用多个项目的客户端可以保持未绑定状态，每次读取明确传入 `--scope <项目名>` 或 `--personal`。未选择时，3.0 默认返回 `scope_required`。需要恢复未绑定状态时运行 `scope unbind --apply`。切换配置后重启客户端。
+
+## 4. 接入一个客户端
+
+按需选择一条命令预览。检查目标路径和变更内容，确认后在同一条命令末尾加 `--apply` 并重启客户端。Cursor 的项目配置要在目标项目目录中运行。
+
+```sh
+notion-agent-memory connect claude-code
+notion-agent-memory connect codex --with-rules
+notion-agent-memory connect cursor --project
+```
+
+先让客户端回答一个你知道答案的项目问题。检查引用指向的原页，再用另一个项目独有的词验证范围。需要全局核心偏好时，明确使用 `context --include-global-core`。绑定只约束检索范围，写入仍要明确目标和授权。
+
+[中文主页](../README.zh-CN.md) · [其他客户端和钩子](HARNESS.md) · [Notion 配置与 HTTP 服务](NOTION.md)

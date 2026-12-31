@@ -70,6 +70,17 @@ npm run bench:handoff -- --client codex --case confirmed --mode independent
 
 Record individual failures as well as successes. Compare each client and index mode separately. These public examples are development cases. A release evaluation requires independent tasks, fixed settings, measured costs and a separate check of the actual delivery.
 
+## Verify a separate live Notion test database
+
+**Pending.** The benchmark above never connects to a real workspace. A model run on its simulator only tests the client against that simulator. Record live sync, protocol behavior and each client's final delivery separately.
+
+1. Use a separately authorized empty test root and an integration restricted to that root. Use isolated client homes without inherited production settings. Give the writer and each independent reader a distinct profile and cache path. Confirm the integration, primary data source and registered sources privately. Stop if real data is visible.
+2. In the isolated writer, use `init --root <test-root> --env-file <writer-file> --cache-path <writer-db>` to create the [three test databases](NOTION.md#start-fresh-under-a-root-page). Decline starter pages. Create a synthetic `catalog` database decision with `memory_remember` and replace it with `memory_supersede` at a future UTC instant. Use distinct saved operation IDs. Put a different answer in `billing`. Close the writer and retain its current database and receipts. Use read-only clients for the remaining steps.
+3. Give a read-only reader the closed writer's original cache, using the same data sources and writes disabled. Initialize a second read-only profile against the same test source with its own empty cache. Sync both indexes before editing. Choose a new, earlier switch time and a business date between the two switch times. As a person in Notion, [change only the previous page's end date](NOTION.md#reschedule-an-existing-decision). Sync and check for a conflict. The reader must ask which date applies. Keep an unrelated decision available.
+4. Change the replacement's start to the same instant. Sync each profile with `sync --mode full`. Start a third reader against the same test source with an empty cache and run a full sync there as well. Use `doctor --offline --decisions --scope catalog` and `recall "Database" --scope catalog --as-of <timestamp> --decisions --json` with each reader's own `--env-file`. Compare one millisecond before the new boundary, at the boundary and at the business date.
+5. Check the old and new pages, effective intervals and quoted text against Notion. Expand a current citation, edit its source, resync and confirm that reusing the old selector fails. Reacquire the citation. Test unselected, personal, bound and other-project requests separately. Run the delivery task in fresh client sessions without telling them to retrieve.
+6. Record the package digest, client and model versions, index mode, sync completion, conflict state, citations verified, duplicate writes, failures, latency and any human interventions. Keep real identifiers, tokens, logs and page content private. Preserve unresolved writes using the [original receipt procedure](UPGRADE.md#when-a-reply-is-lost).
+
 ## 中文
 
 在源码目录构建后运行 `npm run bench:handoff`，会用本机临时模拟库验证两个会话之间的交接。第一轮会话建立决定，模拟编辑者修改日期，第二轮分别沿用原索引和从头同步。默认只检查协议，不会启动模型，也不访问你的 Notion。
@@ -79,6 +90,10 @@ Record individual failures as well as successes. Compare each client and index m
 3.0 默认要求选择项目，普通试验不绑定。`--case personal` 选择个人范围，`--case unselected` 不提供范围，两者分开验证。用 `--policy explicit` 验证带绑定的新模式。限额试验只在任务已有项目时绑定该项目。没有给定项目时保持未绑定，协议必须只返回选择提示。用 `--policy legacy` 验证旧模式。省略这个参数会沿用被测版本的默认策略，不添加绑定。
 
 请把协议回归、真实客户端、真实 Notion 分开记录。公开开发样例不参与独立验收计分。
+
+### 真实数据源待验
+
+本地模拟库可以验证客户端的实际工具调用。真实 Notion 另用获准的空白测试库，分开设置集成、配置文件和缓存。若看到日常记忆，请立即停止。新旧记录的切换时间要由人在 Notion 中分两步修改。只改一页时应提示核对，全部确认后用原索引和全新索引分别比较切换前一毫秒、切换时刻和业务日期。回到原页核实引文，再修改来源并同步，旧引用应失效。按客户端和索引方式记录结果。保留原回执，遇到不确定写入时不要换编号重试。详见[完整核对步骤](#verify-a-separate-live-notion-test-database)。
 
 ## Compare local retrieval cost
 

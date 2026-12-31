@@ -33,7 +33,7 @@
 
 执行依赖项目决定的任务时，可用 `--decisions --scope catalog --as-of 2028-01-01` [核对当时适用的决定](docs/MEMORY.md#check-an-effective-decision)。改期只完成一半时，先确认争议日期，其他独立规则仍可使用。
 
-**3.0 测试分支**　默认只检索指定或绑定的项目，未选时返回 `scope_required`。个人记忆用 `--personal`。升级前运行 `notion-agent-memory scope preview --json` [核对项目范围](docs/PROJECTS.md#中文)。[查看兼容矩阵与回退说明](docs/UPGRADE.md#30-beta)。
+**3.0 开发分支**　[最新稳定版](https://github.com/lamp-agent/notion-agent-memory/releases/latest)仍沿用 2.x 的读取默认值。3.0 默认只检索指定或绑定的项目，未选时返回 `scope_required`。个人记忆用 `--personal`。升级前运行 `notion-agent-memory scope preview --json` [核对项目范围](docs/PROJECTS.md#中文)。[查看兼容矩阵与回退说明](docs/UPGRADE.md#30-beta)。
 
 [安装发布版、从 2.1 升级或回退](docs/UPGRADE.md#从-21-升级到-22)
 
@@ -42,9 +42,9 @@
 使用 **Node.js 24.22.1+** 运行离线演示。演示在同一进程中用示例页面构建临时 SQLite 索引，退出时自动清理，无需 Notion 账号或模型密钥。
 
 ```sh
-git clone --branch v3/project-default https://github.com/lamp-agent/notion-agent-memory.git
+git clone --branch v3/evidence-budget https://github.com/lamp-agent/notion-agent-memory.git
 cd notion-agent-memory
-npm ci
+npm ci --ignore-scripts
 npm run demo
 ```
 
@@ -99,12 +99,10 @@ _(如果不想全局 link，把下面命令中的 `notion-agent-memory` 替换�
 notion-agent-memory init --root "https://www.notion.so/你的记忆根页面链接..." --seed-profile
 ```
 
-`init` 会全自动搞定一切繁琐步骤：
+这条命令会在目标根页下创建或复用 **Memories**、**Media & Sources**、**Entities & Triggers** 三个数据库。`--seed-profile` 还会创建三篇可编辑的偏好模板，分别用于工程习惯、工具配置和沟通方式。
 
-- 自动解析 Notion 页面或数据库链接，无需手动查 Data Source ID。
-- 自动在根页面下创建（或幂等复用）三张清爽关联表：**Memories**、**Media & Sources**、**Entities & Triggers**。
-- 可选自动生成 3 篇开箱即用的个人核心画像模板（工程偏好、本地环境工具链、沟通协作习惯），你只需在 Notion 里改几行字，AI 第一分钟就能懂你。
-- 以私有权限将配置写入 `~/.notion-agent-memory/.env`（默认开启精简工具集 `KB_TOOLSET=memory` 与 5 分钟智能懒同步），并自动完成首次建索引。
+- 默认配置文件 `~/.notion-agent-memory/.env` 以明文保存集成令牌。请限制文件的访问权限，避免提交到仓库或发给他人。新配置默认使用 `KB_TOOLSET=memory`，同步新鲜度阈值为 300 秒。
+- 只读接入已有数据库时，使用 `init --database "<数据库链接>" --writes false`，询问是否创建模板时选否。若列出多个数据源，用 `--data-source <id>` 选择一个。命令会保存本地配置并同步索引。`--writes false` 约束配置完成后的服务，执行初始化时显式指定的 `--root` 和 `--seed-profile` 仍会操作 Notion。
 
 新建的 **Memories** 表会在 Notion 中保存有效期和替代关系。已有表可用 `notion-agent-memory doctor` [检查决策历史所需的字段](docs/NOTION.md#decision-history-across-indexes)。检查不会修改表格或补写旧记录。同步后可运行 `notion-agent-memory doctor --offline --decisions --scope catalog` [逐条检查指定项目](docs/NOTION.md#review-one-projects-decisions-offline)。默认隐藏页面标识，在私有终端加 `--show-pages` 可查看原页链接。
 
@@ -122,7 +120,7 @@ notion-agent-memory context --include-global-core
 
 绑定只限制读取，写入时仍要明确指定目标。
 
-不加 `--apply` 时默认只做安全预览；加上 `--apply` 后自动备份原文件并无损合并（绝不破坏你原有的其他 MCP 配置和规则）：
+先去掉 `--apply` 预览将要修改的文件。核对后只执行适用于当前客户端的命令，再重启该客户端。
 
 ```sh
 # Claude Code — 自动写入 MCP + SessionStart 启动注入 Hook
@@ -142,22 +140,26 @@ notion-agent-memory doctor
 
 ## 支持的主流 AI Harness 一览
 
-| 本地 AI 工具                   | 一键接入命令                                             | 自动配置内容                                                                                        |
-| :----------------------------- | :------------------------------------------------------- | :-------------------------------------------------------------------------------------------------- |
-| **Claude Code**                | `notion-agent-memory connect claude-code --apply`        | MCP 服务（精简记忆工具集）+ **`SessionStart` Hook** 加载绑定的项目，未选择时提示确认                |
-| **OpenAI Codex**               | `notion-agent-memory connect codex --with-rules --apply` | 无损合并 `~/.codex/config.toml`（保留已有配置与注释）+ `AGENTS.md` 记忆协议                         |
-| **Cursor**                     | `notion-agent-memory connect cursor --project --apply`   | `.cursor/mcp.json` + `.cursor/rules/notion-memory.mdc`（`alwaysApply: true`）                       |
-| **Windsurf**                   | `notion-agent-memory connect windsurf --apply`           | Cascade MCP 配置与规则                                                                              |
-| **Antigravity**                | `notion-agent-memory connect antigravity --apply`        | `~/.gemini/config/mcp_config.json` + 内置通用技能 [`SKILL.md`](skills/notion-agent-memory/SKILL.md) |
-| **Claude Desktop**             | `notion-agent-memory connect claude-desktop --apply`     | 对应系统目录的 `claude_desktop_config.json`                                                         |
-| **OpenClaw**                   | `notion-agent-memory connect openclaw --apply`           | `openclaw.json` MCP 或共享认证 HTTP 服务                                                            |
-| **任意 CLI / 脚本 / 其他工具** | `notion-agent-memory context --auto-scope`               | 亚 50ms 编译输出 `markdown` / `json` / `claude-hook` / `xml` 上下文包                               |
+| 本地 AI 工具                   | 一键接入命令                                             | 自动配置内容                                                                         |
+| :----------------------------- | :------------------------------------------------------- | :----------------------------------------------------------------------------------- |
+| **Claude Code**                | `notion-agent-memory connect claude-code --apply`        | MCP 服务（精简记忆工具集）+ **`SessionStart` Hook** 加载绑定的项目，未选择时提示确认 |
+| **OpenAI Codex**               | `notion-agent-memory connect codex --with-rules --apply` | 无损合并 `~/.codex/config.toml`（保留已有配置与注释）+ `AGENTS.md` 记忆协议          |
+| **Cursor**                     | `notion-agent-memory connect cursor --project --apply`   | `.cursor/mcp.json` + `.cursor/rules/notion-memory.mdc`（`alwaysApply: true`）        |
+| **Windsurf**                   | `notion-agent-memory connect windsurf --apply`           | Cascade MCP 配置                                                                     |
+| **Antigravity**                | `notion-agent-memory connect antigravity --apply`        | `~/.gemini/config/mcp_config.json`                                                   |
+| **Claude Desktop**             | `notion-agent-memory connect claude-desktop --apply`     | 对应系统目录的 `claude_desktop_config.json`                                          |
+| **OpenClaw**                   | `notion-agent-memory connect openclaw --apply`           | `openclaw.json` 中的本地 MCP 服务                                                    |
+| **任意 CLI / 脚本 / 其他工具** | `notion-agent-memory context --auto-scope`               | 输出 `markdown` / `json` / `claude-hook` / `xml` 上下文包                            |
 
-> **自动识别项目作用域**：在仓库根目录放一个 `.notion-memory.json`（写 `{"scope":"你的项目名"}`），或者直接让 `--auto-scope` 自动读取 Git 仓库名。使用目录推断前先验证 `scope preview --auto-scope`。需要全局核心偏好时，加 `--include-global-core` 才会叠加。
+可另行查看[配套技能](skills/notion-agent-memory/SKILL.md)。
+
+> **自动识别项目作用域**　在仓库根目录放一个 `.notion-memory.json`（写 `{"scope":"你的项目名"}`），或者直接让 `--auto-scope` 自动读取 Git 仓库名。使用目录推断前先验证 `scope preview --auto-scope`。需要全局核心偏好时，加 `--include-global-core` 才会叠加。
 
 ---
 
 ## 日常终端高效指令
+
+以下按目录推断项目的示例适用于未绑定的客户端。已有固定绑定时，省略 `--auto-scope` 即可使用它。`remember` 会写入 Notion，需要先开启写入权限。
 
 ```sh
 # 预览当前仓库注入给 AI 的完整上下文简报
@@ -183,11 +185,13 @@ notion-agent-memory doctor
 
 ## 面向 AI 上下文设计的 MCP 架构
 
-很多记忆 MCP 一股脑塞进二三十个工具定义，白白吃掉大量上下文 Token 还会让模型选错工具。本项目提供 **三档工具集预设 + 原生 MCP Resources / Prompts**：
+通过 `--toolset` 选择向客户端提供的工具。
 
-- **`--toolset memory`** _（强烈推荐给编程 Harness）_：仅暴露 **8 个核心记忆工具**（`kb_status`、`kb_sync`、`memory_bootstrap`、`memory_recall`、`memory_expand`、`memory_remember`、`memory_supersede`、`memory_arm_trigger`）。日常写工具省略 `operation_id` 时由服务端自动生成 UUID，显式传入时保持严格幂等重试，彻底消除模型填错 UUID 导致的报错。
-- **`--toolset minimal`**：仅暴露 **5 个只读与同步工具**。
-- **`--toolset full`**：开放全部 **23 个知识库与多模态工具**（块级富文本编辑、关系邻域查询、本地/S3 媒体防过期镜像、OCR/语音转写检索、向量建库、查重冲突检测、情景记忆提炼等）。
+- **`minimal`** 提供 5 个读取和同步工具。它们是 `kb_status`、`kb_sync`、`memory_bootstrap`、`memory_recall` 和 `memory_expand`。
+- **`memory`** 适合日常使用。开启写入后，额外提供 `memory_remember`、`memory_supersede` 和 `memory_arm_trigger`。
+- **`full`** 增加块编辑、关系查询、媒体处理、向量索引和记忆整理等工具。可用操作取决于写入开关和已配置的服务。
+
+三个日常 MCP 写入工具能为省略 `operation_id` 的请求生成 UUID。需要应对回复中断时，首次调用前就应保存 UUID 和完整请求。请在原服务上沿用相同参数与 UUID 核验，避免生成新编号后重复写入。[查看写入说明](docs/MEMORY.md#remember-or-replace-a-belief)
 
 **原生 MCP 资源与提示词**
 
@@ -198,13 +202,13 @@ notion-agent-memory doctor
 
 客户端不支持提示词时，直接调用 `memory_recall`，将问题放入 `query`，设置 `pin_sources: "compact"` 和 `reinforce: false`。将所选段落的 `.expand` 原样传给 `memory_expand` 即可核对原文，无需解析 ID。
 
-查会议记录或多人对话时，可在 `answer-from-memory` 提示词里传 `pin_sources: "grouped"`，或运行 `notion-agent-memory recall "下雨后把壁画搬到哪儿了？" --grouped --max-tokens 8192 --json`。[同页合并引用](docs/MEMORY.md#group-passages-by-page)可以给上下文留出更多空间。需要追查代号或昵称时，再加 `--follow-clues`，或在 MCP 提示词中传 `follow_clues: "true"`。例如，一条发言敲定开场用 Q72，上一条才解释 Q72 是玻璃琴。即使提问只说“开场用什么乐器”，也有机会同时找到这两句话。要核对多处原话，可将各组完整的 `.expand` 和对应段落的 ID、原文放入 [`verify_quotes`](docs/MEMORY.md#verify-multiple-quotes)，一次调用 `memory_expand` 即可逐条核验。
+查会议记录或多人对话时，可在 `answer-from-memory` 提示词里传 `pin_sources: "grouped"`，或运行 `notion-agent-memory recall "下雨后把壁画搬到哪儿了？" --scope catalog --grouped --max-tokens 8192 --json`。[同页合并引用](docs/MEMORY.md#group-passages-by-page)可以给上下文留出更多空间。需要追查代号或昵称时，再加 `--follow-clues`，或在 MCP 提示词中传 `follow_clues: "true"`。例如，一条发言敲定开场用 Q72，上一条才解释 Q72 是玻璃琴。即使提问只说“开场用什么乐器”，也有机会同时找到这两句话。要核对多处原话，可将各组完整的 `.expand` 和对应段落的 ID、原文放入 [`verify_quotes`](docs/MEMORY.md#verify-multiple-quotes)，一次调用 `memory_expand` 即可逐条核验。
 
 想让智能体自动补读一次，可以向 MCP 提示词 `answer-from-memory` 传入 `{"question":"青松项目的验收改到哪天？","scope":"青松","follow_clues":"auto"}`。它会先按页召回，再从首段出发，尝试补全被截断的文字、查看相邻回复，还会尝试追踪同组段落里新出现的代号或明确改用的名称。例如问题只问展板怎么领取，回复里说“这批展板的代号是银杏”，就能用“银杏”去查另一页的领取记录。若还有空间，系统会在另一页已命中的段落附近查找补充说明。即使首轮只显示了带原文定位的摘要，也可以用它找到旁边的回复。可用 [`npm run bench:auto`](docs/RECALL.md#measure-automatic-reading) 在本地比较补读前后的证据覆盖和传输量。两页共用 3,072 字节的补读上限，分别保留出处。第四条消息说明本次读到了什么或为何跳过。同名记录可能属于不同事项，仍需[核对每条引文](docs/MEMORY.md#ask-for-one-automatic-read)。此选项只适用于当前记忆。
 
-如果线索分散在几页笔记里，可以把上面的参数改为 `"follow_clues":"linked"`，尝试[多页补读](docs/MEMORY.md#follow-leads-across-several-pages)。例如一页写着要领横幅，旁边的回复里才提到寄存处的名称，系统可以用这个名称去找另一页的取件说明。补读仍限一次、3,072 字节。对话中会优先保留首个命中附近的回复。同页段落可通过 `same_page_as` 指向前面一条完整记录，索引从 0 开始。只共用页面信息，请用每段自己的 `expand` 核实原文。如果长段摘要里没有答案，剩余空间还可以容纳一处带原文起止位置的连续片段。请用它自己的引用展开核对上下文。
+如果线索分散在几页笔记里，可以把上面的参数改为 `"follow_clues":"linked"`，尝试[多页补读](docs/MEMORY.md#follow-leads-across-several-pages)。例如一页写着要领横幅，旁边的回复里才提到寄存处的名称，系统可以用这个名称去找另一页的取件说明。补读限一次，默认 3,072 字节。长文可在 `"follow_clues":"linked"` 旁加 `"linked_bytes":"8192"`。更长的原文可能挤掉短段落，也会增加传给模型的内容。对话中会优先保留首个命中附近的回复。同页段落可通过 `same_page_as` 指向前面一条完整记录，索引从 0 开始。只共用页面信息，请用每段自己的 `expand` 核实原文。如果长段摘要里没有答案，剩余空间还可以容纳一处带原文起止位置的连续片段。请用它自己的引用展开核对上下文。
 
-如果会议记录或聊天原文被截断，可以在 MCP 提示词 `answer-from-memory` 中试用 `{"question":"小乔推荐坐哪班船？","follow_clues":"dialogue"}`。这个实验选项可能用多页里的完整发言替换间接匹配的段落。对 `supplement.evidence.turns` 中的每条摘录，用 `chunk_id` 找到首轮对应的单段 `expand`，再[核对原文和上下文](docs/MEMORY.md#follow-leads-across-several-pages)。可以[在本地逐题对比两种模式](docs/TRANSCRIPTS.md)，检查多找到了哪些原话，又丢掉了哪些线索。
+如果会议记录或聊天原文被截断，可以在 MCP 提示词 `answer-from-memory` 中试用 `{"question":"小乔推荐坐哪班船？","scope":"catalog","follow_clues":"dialogue"}`。这个实验选项可能用多页里的完整发言替换间接匹配的段落。对 `supplement.evidence.turns` 中的每条摘录，用 `chunk_id` 找到首轮对应的单段 `expand`，再[核对原文和上下文](docs/MEMORY.md#follow-leads-across-several-pages)。可以[在本地逐题对比两种模式](docs/TRANSCRIPTS.md)，检查多找到了哪些原话，又丢掉了哪些线索。
 
 在上述提示词中加上 `"dialogue_overviews":"true"`，可以保留原有对话模式返回的证据，再用剩余空间补全被截断的发言。请分别读取 `passages`、`excerpt` 和 `turns`，同一次补读可能同时包含这三类内容。
 

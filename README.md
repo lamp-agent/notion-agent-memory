@@ -31,7 +31,7 @@ Correct a decision on your phone. After the next sync, your agent can find it lo
 
 ---
 
-**3.0 beta branch.** Reads use an exact project or binding. An unbound read without a selection returns `scope_required`. Use `--personal` for personal memory. Before upgrading, [preview both policies](docs/PROJECTS.md) with `notion-agent-memory scope preview --json` and check the [compatibility matrix](docs/UPGRADE.md#30-beta).
+**3.0 development branch.** The [latest stable release](https://github.com/lamp-agent/notion-agent-memory/releases/latest) has different defaults. Reads use an exact project or binding. An unbound read without a selection returns `scope_required`. Use `--personal` for personal memory. Before upgrading, [preview both policies](docs/PROJECTS.md) with `notion-agent-memory scope preview --json` and check the [compatibility matrix](docs/UPGRADE.md#30-beta).
 
 [Install a release or upgrade from 2.1](docs/UPGRADE.md)
 
@@ -42,9 +42,9 @@ For a dated task, [check which decision applies](docs/MEMORY.md#check-an-effecti
 Requires **Node.js 24.22.1+**. The offline demo runs in one process with sample pages and a temporary SQLite index. It removes the index on exit.
 
 ```sh
-git clone --branch v3/project-default https://github.com/lamp-agent/notion-agent-memory.git
+git clone --branch v3/evidence-budget https://github.com/lamp-agent/notion-agent-memory.git
 cd notion-agent-memory
-npm ci
+npm ci --ignore-scripts
 npm run demo
 ```
 
@@ -99,12 +99,11 @@ Create an [internal Notion integration](https://www.notion.so/profile/integratio
 notion-agent-memory init --root "https://www.notion.so/Your-Brain-Page-..." --seed-profile
 ```
 
-What `init` handles automatically for you:
+The root-page command creates or reuses Notion databases. The `--seed-profile` flag also creates editable pages.
 
-- Parses normal Notion page or database URLs (you never have to manually hunt for Notion 2025-09-03 `data_source_id`s).
-- Provisions (or reuses) a clean 3-database layout: **Memories**, **Media & Sources**, and **Entities & Triggers**.
-- Optionally seeds 3 editable starter Core Profile pages (`Engineering Preferences`, `Workstation & Tooling`, `Communication Style`) so your AI understands you on minute one.
-- Saves a private `0600` config to `~/.notion-agent-memory/.env` with `KB_TOOLSET=memory` and `KB_AUTO_SYNC_STALE_SECONDS=300`, then warms the local SQLite index.
+- The three databases are **Memories**, **Media & Sources**, and **Entities & Triggers**. The three starter pages cover engineering preferences, tools and communication.
+- The default profile is `~/.notion-agent-memory/.env`. It stores the integration token in plain text. Keep the file private. A new profile uses `KB_TOOLSET=memory` and a 300-second sync freshness interval by default.
+- For an existing database, use `init --database "<database URL>" --writes false` and decline starter pages. When several data sources are listed, use `--data-source <id>` to choose one. The command saves the local profile and syncs the cache. The writes setting applies to the configured service. It does not suppress setup actions requested with `--root` or `--seed-profile`.
 
 New **Memories** tables keep effective dates and replacement links in Notion. On an existing table, run `notion-agent-memory doctor` to [check the decision history columns](docs/NOTION.md#decision-history-across-indexes) before relying on a separate index. After syncing, [review individual decisions](docs/NOTION.md#review-one-projects-decisions-offline) with `notion-agent-memory doctor --offline --decisions --scope catalog`.
 
@@ -122,7 +121,7 @@ notion-agent-memory context --include-global-core
 
 Bindings narrow retrieval. Always specify the intended write destination.
 
-Preview safely first, then add `--apply` (existing configs are backed up and deep-merged — your other MCP servers and settings are never overwritten):
+Preview the integration for your client without `--apply`. Review the destination files, then run the corresponding command below and restart that client.
 
 ```sh
 # Claude Code — wires MCP server + automatic SessionStart context hook
@@ -142,22 +141,26 @@ notion-agent-memory doctor
 
 ## Supported Local AI Harnesses
 
-| AI Harness                  | One-Command Connect                                      | What Gets Wired                                                                                                           |
-| :-------------------------- | :------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------ |
-| **Claude Code**             | `notion-agent-memory connect claude-code --apply`        | MCP server (`--toolset memory`) + **`SessionStart` hook** using the bound project or requesting a selection               |
-| **OpenAI Codex**            | `notion-agent-memory connect codex --with-rules --apply` | Safe TOML merge into `~/.codex/config.toml` (preserves existing tables/comments) + `AGENTS.md` memory rules               |
-| **Cursor**                  | `notion-agent-memory connect cursor --project --apply`   | `.cursor/mcp.json` + `.cursor/rules/notion-memory.mdc` (`alwaysApply: true`)                                              |
-| **Windsurf**                | `notion-agent-memory connect windsurf --apply`           | Cascade MCP config + rules                                                                                                |
-| **Antigravity**             | `notion-agent-memory connect antigravity --apply`        | `~/.gemini/config/mcp_config.json` + bundled [`skills/notion-agent-memory/SKILL.md`](skills/notion-agent-memory/SKILL.md) |
-| **Claude Desktop**          | `notion-agent-memory connect claude-desktop --apply`     | OS-specific `claude_desktop_config.json`                                                                                  |
-| **OpenClaw**                | `notion-agent-memory connect openclaw --apply`           | `openclaw.json` MCP server or shared authenticated HTTP daemon                                                            |
-| **Any CLI / Hook / Script** | `notion-agent-memory context --auto-scope`               | Sub-50 ms compiled brief in `markdown`, `json`, `claude-hook`, or `xml`                                                   |
+| AI Harness                  | One-Command Connect                                      | What Gets Wired                                                                                             |
+| :-------------------------- | :------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------- |
+| **Claude Code**             | `notion-agent-memory connect claude-code --apply`        | MCP server (`--toolset memory`) + **`SessionStart` hook** using the bound project or requesting a selection |
+| **OpenAI Codex**            | `notion-agent-memory connect codex --with-rules --apply` | Safe TOML merge into `~/.codex/config.toml` (preserves existing tables/comments) + `AGENTS.md` memory rules |
+| **Cursor**                  | `notion-agent-memory connect cursor --project --apply`   | `.cursor/mcp.json` + `.cursor/rules/notion-memory.mdc` (`alwaysApply: true`)                                |
+| **Windsurf**                | `notion-agent-memory connect windsurf --apply`           | Cascade MCP config                                                                                          |
+| **Antigravity**             | `notion-agent-memory connect antigravity --apply`        | `~/.gemini/config/mcp_config.json`                                                                          |
+| **Claude Desktop**          | `notion-agent-memory connect claude-desktop --apply`     | OS-specific `claude_desktop_config.json`                                                                    |
+| **OpenClaw**                | `notion-agent-memory connect openclaw --apply`           | Local MCP server in `openclaw.json`                                                                         |
+| **Any CLI / Hook / Script** | `notion-agent-memory context --auto-scope`               | Context brief in `markdown`, `json`, `claude-hook`, or `xml`                                                |
 
-> **Auto-Scope Detection:** Place `{ "scope": "my-project" }` in `.notion-memory.json` at any repo root (or let `--auto-scope` infer it from Git origin / folder name). Check the inferred name with `scope preview --auto-scope`. Request global core preferences with `--include-global-core`.
+See the [companion skill](skills/notion-agent-memory/SKILL.md) for additional guidance.
+
+> **Auto-scope detection** Place `{ "scope": "my-project" }` in `.notion-memory.json` at any repo root (or let `--auto-scope` infer it from Git origin / folder name). Check the inferred name with `scope preview --auto-scope`. Request global core preferences with `--include-global-core`.
 
 ---
 
 ## Daily CLI Power Tools
+
+The directory-based examples assume an unbound client. If you have saved a binding, omit `--auto-scope` to use it. The `remember` commands write to Notion and require writes to be enabled.
 
 ```sh
 # Preview the exact context brief injected into your harness for this repo
@@ -183,11 +186,13 @@ notion-agent-memory doctor
 
 ## Focused MCP Surface (Built for LLM Context Efficiency)
 
-Many memory MCP servers dump 20+ bloated schemas into every turn. `notion-agent-memory` ships **three toolset presets** plus native **MCP Resources & Prompts**:
+Choose the tools your client sees with `--toolset`.
 
-- **`--toolset memory`** _(recommended for coding harnesses)_ — **8 focused tools** (`kb_status`, `kb_sync`, `memory_bootstrap`, `memory_recall`, `memory_expand`, `memory_remember`, `memory_supersede`, `memory_arm_trigger`). Everyday write tools auto-generate `operation_id` when omitted by the LLM, while still honoring explicit UUIDs for idempotent retries.
-- **`--toolset minimal`** — **5 strictly read-only & sync tools**.
-- **`--toolset full`** — All **23 tools**, including full native block AST editing (`kb_update_page`, `kb_append_blocks`), graph traversal (`kb_get_neighbors`), multimodal vault/OCR/ASR (`kb_mirror_assets`, `kb_analyze_assets`, `kb_get_timeline_or_transcript`), vector indexing, dedup/conflict checks, and episodic consolidation (`memory_consolidate`).
+- **`minimal`** provides five read and sync tools, `kb_status`, `kb_sync`, `memory_bootstrap`, `memory_recall` and `memory_expand`.
+- **`memory`** is designed for everyday tasks. With writes enabled it also exposes `memory_remember`, `memory_supersede` and `memory_arm_trigger`.
+- **`full`** adds block editing, graph traversal, media processing, vector indexing and episodic consolidation. Available operations depend on the write setting and configured services.
+
+The three everyday MCP write tools can generate a UUID when `operation_id` is omitted. For recovery after a lost response, save your own UUID and full request before the first call. Reuse both on the same service. [See the write guidance](docs/MEMORY.md#remember-or-replace-a-belief).
 
 **Native MCP resources and prompts**
 
@@ -198,11 +203,11 @@ Use the [`answer-from-memory` prompt](docs/MEMORY.md#answer-from-memory) with a 
 
 To compare the same personal notebook with and without the new decision checks, see [personal-scope benchmarks](docs/RECALL.md#measure-the-personal-scope).
 
-For conversations and meeting notes, try [grouped citations](docs/MEMORY.md#group-passages-by-page). Set `pin_sources: "grouped"` on the prompt, or run `notion-agent-memory recall "Where did we move the mural?" --grouped --max-tokens 8192 --json`. The group shares a version check and can include more surrounding text. Use [verify_quotes](docs/MEMORY.md#verify-multiple-quotes) in `memory_expand` to check exact phrases from one or more groups in a single call.
+For conversations and meeting notes, try [grouped citations](docs/MEMORY.md#group-passages-by-page). Set `pin_sources: "grouped"` on the prompt, or run `notion-agent-memory recall "Where did we move the mural?" --scope catalog --grouped --max-tokens 8192 --json`. The group shares a version check and can include more surrounding text. Use [verify_quotes](docs/MEMORY.md#verify-multiple-quotes) in `memory_expand` to check exact phrases from one or more groups in a single call.
 
 For a current question, [ask for one automatic read](docs/MEMORY.md#ask-for-one-automatic-read) with `{"question":"When is the Cobalt inspection?","scope":"catalog","follow_clues":"auto"}` on the `answer-from-memory` prompt. The prompt can restore a clipped passage, read nearby replies and trace a name within one additional 3,072-byte result. A name introduced in a grouped reply can lead to another page even if the question never mentions it. If space remains, the same read can include replies from a second page. Even a short overview can locate a reply when it carries the matching block ID. You can [measure the extra evidence and bytes](docs/RECALL.md#measure-automatic-reading) on local benchmark data. Each page keeps its own citations. Verify each cited claim before answering.
 
-If the answer depends on several notes, [try multi-page reading](docs/MEMORY.md#follow-leads-across-several-pages) with `follow_clues: "linked"` on the same prompt. The server can follow a term introduced in a reply to a new page. It ranks individual passages under the same result limit. In conversations it favors replies near the first hit. A repeated page can use a zero-based `same_page_as` reference for metadata. Check each passage with its own `expand` selector. A clipped overview can also yield one partial `excerpt` from its source using the remaining bytes. Use its own selector to verify the quote in context.
+If the answer depends on several notes, [try multi-page reading](docs/MEMORY.md#follow-leads-across-several-pages) with `follow_clues: "linked"` on the same prompt. The server can follow a term introduced in a reply to a new page. The single additional read defaults to 3,072 bytes. For long notes, add `"linked_bytes":"8192"` alongside `"follow_clues":"linked"`. A larger result can replace shorter passages and increase model input. In conversations it favors replies near the first hit. A repeated page can use a zero-based `same_page_as` reference for metadata. Check each passage with its own `expand` selector. A clipped overview can also yield one partial `excerpt` from its source using the remaining bytes. Use its own selector to verify the quote in context.
 
 For transcripts, try `"follow_clues":"dialogue"` in `answer-from-memory`. This experimental option can replace an indirect match with complete lines from clipped conversations. Each window in `supplement.evidence.turns` reuses a single-block selector from the first response. [Verify it in context](docs/MEMORY.md#follow-leads-across-several-pages) and [compare both modes locally](docs/TRANSCRIPTS.md) before relying on the trade-off.
 
