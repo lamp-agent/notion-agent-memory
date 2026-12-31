@@ -21,6 +21,73 @@ function ranker(store, overrides = {}) {
   return { rank, state };
 }
 
+test('deferred lexical candidates preserve full recall, neighboring quotes and identifier scoring', async (t) => {
+  const w = workspace(t);
+  const page = w.page('Shipping log');
+  for (const text of [
+    'Before launch',
+    'Ready for delivery. Track OPS-762.',
+    'After launch',
+    'Ready for delivery. Track OPS-762.',
+  ])
+    w.block(page, 'paragraph', { rich_text: rich(text) });
+  const { store, service } = w.start();
+  await service.sync();
+  const now = () => syntheticTime;
+  const hybrid = new HybridSearch(store, { embeddingModel: null, rerankModel: null }, now);
+  const normal = new MemoryRanking(store, hybrid, { now });
+  const control = new MemoryRanking(
+    store,
+    { search: ({ deferPassages: _, ...input }) => hybrid.search(input) },
+    { now },
+  );
+  const input = {
+    query: 'ready for delivery',
+    memory: { as_of_iso: new Date(now()).toISOString() },
+  };
+  const [full] = await hybrid.search(input);
+  const [partial] = await hybrid.search({ ...input, deferPassages: true });
+  assert.match(full.excerpt, /delivery/);
+  assert.ok(full.context_before);
+  assert.equal(partial.excerpt, '');
+  assert.equal(partial.context_before, null);
+  assert.equal(partial.context_after, null);
+  const identifier = { ...input, query: 'OPS-762' };
+  assert.deepEqual(
+    await hybrid.search({ ...identifier, deferPassages: true }),
+    await hybrid.search(identifier),
+  );
+  for (const query of [input.query, identifier.query]) {
+    for (const detail_level of ['l1', 'l2', 'auto_budget']) {
+      const options = { query, detail_level, decision_context: true, reinforce: false };
+      const result = await normal.recall(options);
+      assert.ok(result.hits.length);
+      assert.match(result.hits[0].excerpt, /delivery/);
+      assert.deepEqual(result, await control.recall(options));
+    }
+  }
+});
+
+test('deferred lexical candidates re-read text for the reranker and drop revoked pages', async (t) => {
+  const w = workspace(t);
+  const page = w.page('Warehouse');
+  w.block(page, 'paragraph', { rich_text: rich('Dispatch the blue parcel.') });
+  const { store, service } = w.start();
+  await service.sync();
+  let observed;
+  const { rank } = ranker(store, {
+    rerankModel: 'fixture',
+    async rerank(query, documents) {
+      observed = documents;
+      store.memory.patch(page.id, { epistemic_status: 'archived' });
+      return [{ index: 0, score: 1 }];
+    },
+  });
+  const result = await rank.recall({ query: 'blue parcel', reinforce: false });
+  assert.match(observed[0], /Dispatch the blue parcel/);
+  assert.deepEqual(result.hits, []);
+});
+
 test('memory recall resolves old terminology to the current belief; historical and boundary queries retain the visible chain', async (t) => {
   const w = workspace(t, { extras: 1 });
   const mysql = w.page('MySQL catalog', w.ids[0]),

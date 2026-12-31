@@ -201,7 +201,7 @@ export class MemoryRanking {
       memoryNow: () => new Date(this.now()).toISOString(),
       ...(input.modality ? { modality: input.modality } : {}),
     };
-    const matches = await this.hybrid.search(search);
+    const matches = await this.hybrid.search({ ...search, deferPassages: true });
     return (now: number, fire?: ConsumeAlerts) => {
       const finalTime = input.as_of_iso === undefined ? now : at;
       const verified = { ...memory, as_of_iso: new Date(finalTime).toISOString() };

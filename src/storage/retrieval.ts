@@ -81,6 +81,8 @@ function dateBound(value: string, upper: boolean) {
 export type RetrievalInput = SearchInput & {
   memory?: MemoryFilter;
   memoryNow?: () => string;
+  /** First pass of memory ranking only. All disclosed hits are rehydrated in a fresh snapshot. */
+  deferPassages?: true;
   clueTier?: TrustTier;
 };
 
@@ -148,9 +150,11 @@ function adjacent(before: boolean) {
     AND n.position${direction}b.position ORDER BY n.position ${order},n.block_id LIMIT 1
   ) END`;
 }
-const fields = `u.page_id,u.block_id,b.block_type,m.modality,s.data_source_id,s.title,s.tags_json,s.kind,s.scope,s.content_hash,s.last_edited_time,
+const attributes = `u.page_id,u.block_id,b.block_type,m.modality,s.data_source_id,s.title,s.tags_json,s.kind,s.scope,s.content_hash,s.last_edited_time,
     u.chunk_id,u.chunk_index,u.chunk_kind,u.content_hash AS chunk_content_hash,u.asset_id,${isExternalMediaChunk} AS external_media,
-    u.heading_path,u.start_ms,u.end_ms,u.speaker,u.page_number,u.content_text AS excerpt,
+    u.heading_path,u.start_ms,u.end_ms,u.speaker,u.page_number`;
+const deferred = `${attributes},'' AS excerpt,NULL AS context_before,NULL AS context_after`;
+const fields = `${attributes},u.content_text AS excerpt,
     ${adjacent(true)} AS context_before,${adjacent(false)} AS context_after`;
 const metadata = `${active} LEFT JOIN blocks b ON b.block_id=u.block_id LEFT JOIN media_assets m ON m.block_id=u.block_id`;
 type Row = Record<string, SQLOutputValue>;
@@ -484,12 +488,6 @@ export class RetrievalStore {
     const closedAt = projection && 'closedAt' in projection ? projection.closedAt : undefined;
     const scheduled =
       projection && 'scheduledAfter' in projection ? projection.scheduledAfter : undefined;
-    const columns =
-      closedAt || scheduled
-        ? 'u.page_id'
-        : projection && 'idsOnly' in projection
-          ? 'u.chunk_id'
-          : fields;
     const filter = filters(input);
     const expression = input.memory
       ? recallQuery(input.query).expression
@@ -497,6 +495,16 @@ export class RetrievalStore {
     if (!expression) return [];
     const query = input.query.trim();
     const identifier = literalIdentifier(query);
+    // Only literal identifiers use passage text in the initial fusion score.
+    // Reranking and final disclosure read their own current, visible text.
+    const columns =
+      closedAt || scheduled
+        ? 'u.page_id'
+        : projection && 'idsOnly' in projection
+          ? 'u.chunk_id'
+          : input.memory && input.deferPassages && !identifier
+            ? deferred
+            : fields;
     const weight = identifier
       ? `*(1+kb_has_identifier(?,u.content_text||char(10)||u.heading_path||char(10)||
       CASE WHEN u.block_id IS NULL THEN s.tags_json ELSE '' END))`
