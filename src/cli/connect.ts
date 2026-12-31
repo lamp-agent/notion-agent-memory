@@ -13,6 +13,7 @@ import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
+import { readProjectPolicy } from '../project-policy.js';
 import { hasCodexServer, mergeCodexServer } from './connect-toml.js';
 import { hasOpenClawServer, mergeOpenClawServer } from './connect-openclaw.js';
 import { cliHome, defaultEnvFile, discoverEnvFile, readEnvFile, sameSource } from './env.js';
@@ -311,14 +312,22 @@ export async function runConnect(argv: string[], options: ConnectOptions = {}) {
     const ambient = options.env ?? process.env;
     const conflicts = (key: string) =>
       ambient[key] !== undefined && profile[key] !== undefined && profile[key] !== ambient[key];
+    // Empty placeholders are ignored during discovery but an explicit
+    // --env-file would replace the running client's value with a blank.
+    const clearsSetting = (key: string) =>
+      !!ambient[key]?.trim() && profile[key] !== undefined && !profile[key]?.trim();
     if (
       !sameSource(ambient, profile) ||
+      ['NOTION_DATA_SOURCE_ID', 'NOTION_TOKEN', 'KB_CACHE_PATH'].some(clearsSetting) ||
       conflicts('KB_PROJECT_SCOPE') ||
       conflicts('KB_PROJECT_POLICY')
     )
       throw new Error(
         'The discovered profile conflicts with the selected source or project. Choose an explicit --env-file.',
       );
+    // A policy and its binding can come from different files. Check the
+    // combined settings the generated command would see.
+    readProjectPolicy({ ...ambient, ...profile });
   }
   const node = resolve(cwd, options.execPath ?? process.execPath);
   const entry = resolve(

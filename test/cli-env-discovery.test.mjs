@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
+import { loadConfig } from '../dist/config.js';
 import { runConnect } from '../dist/cli/connect.js';
 import { runContext } from '../dist/cli/context.js';
 import { discoverEnvFile, loadCliEnv } from '../dist/cli/env.js';
@@ -128,4 +129,55 @@ test('connect pins the same matching source for both a session hook and its MCP 
   await check(f.user);
   await apply('--env-file', f.local);
   await check(f.local);
+});
+
+test('a generated profile cannot turn blank placeholders into a source or cache override', async (t) => {
+  const f = await files(t);
+  const env = { NOTION_DATA_SOURCE_ID: sourceId, KB_CACHE_PATH: f.cache };
+  const opts = { ...f, env };
+  const connect = () => runConnect(['claude-code', '--project', '--apply'], opts);
+  const split = 'KB_PROJECT_SCOPE=beta\nNOTION_TOKEN=fixture';
+  const file = join(f.cwd, '.mcp.json');
+  for (const line of ['NOTION_DATA_SOURCE_ID=', 'NOTION_DATA_SOURCE_ID="  "', 'KB_CACHE_PATH=']) {
+    await writeFile(f.local, line + '\n' + split);
+    const direct = loadConfig(loadCliEnv({ ...opts, fallback: 'server' }).env);
+    assert.equal(direct.dataSourceId, sourceId);
+    assert.equal(direct.cachePath, f.cache);
+    assert.equal(direct.projects.binding, 'beta');
+    await assert.rejects(connect(), /explicit --env-file/);
+    assert.equal(existsSync(file), false);
+  }
+  await writeFile(f.local, split);
+  await connect();
+  const { args } = JSON.parse(await readFile(file, 'utf8')).mcpServers['notion-agent-memory'];
+  const envFile = args[args.indexOf('--env-file') + 1];
+  assert.equal(envFile, f.local);
+  for (const fallback of ['server', 'retrieval']) {
+    const loaded = loadConfig(loadCliEnv({ ...opts, envFile, fallback }).env);
+    assert.equal(loaded.dataSourceId, sourceId);
+    assert.equal(loaded.cachePath, f.cache);
+    assert.equal(loaded.projects.binding, 'beta');
+  }
+});
+
+test('automatic connect checks the merged client policy before saving either file', async (t) => {
+  const f = await files(t);
+  const common = { NOTION_DATA_SOURCE_ID: sourceId, NOTION_TOKEN: 'fixture' };
+  for (const [ambient, local] of [
+    [{ KB_PROJECT_SCOPE: 'alpha' }, 'KB_PROJECT_POLICY=legacy'],
+    [{ KB_PROJECT_POLICY: 'legacy' }, 'KB_PROJECT_SCOPE=""'],
+  ]) {
+    await writeFile(
+      f.local,
+      'NOTION_DATA_SOURCE_ID=' + sourceId + '\nNOTION_TOKEN=fixture\n' + local,
+    );
+    const opts = { ...f, env: { ...common, ...ambient } };
+    assert.doesNotThrow(() => loadConfig(loadCliEnv({ ...opts, fallback: 'server' }).env));
+    await assert.rejects(
+      runConnect(['claude-code', '--project', '--apply'], opts),
+      /Clear KB_PROJECT_SCOPE/,
+    );
+    assert.equal(existsSync(join(f.cwd, '.mcp.json')), false);
+    assert.equal(existsSync(join(f.cwd, '.claude', 'settings.json')), false);
+  }
 });
