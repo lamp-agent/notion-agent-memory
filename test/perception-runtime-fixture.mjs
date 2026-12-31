@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { fixtureEnv } from './subprocess-env.mjs';
+import { stopFixture } from './stop-fixture.mjs';
 
 export const png = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=',
@@ -316,15 +317,7 @@ export async function perceptionFixture(t, modalities) {
     });
     async function stop() {
       if (!running.delete(stop)) return;
-      if (worker) child.kill();
-      else child.stdin.end();
-      const timer = setTimeout(() => child.kill(), 3000);
-      try {
-        const [code] = await closed;
-        if (!worker) assert.equal(code, 0, stderr);
-      } finally {
-        clearTimeout(timer);
-      }
+      await stopFixture(child, closed, () => stderr, worker);
     }
     running.add(stop);
     async function call(name, args = {}) {

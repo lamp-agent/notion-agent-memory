@@ -11,6 +11,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { isolatedEnv } from '../scripts/handoff/isolation.mjs';
 import { fixtureEnv } from './subprocess-env.mjs';
+import { stopFixture } from './stop-fixture.mjs';
 import { png, wav } from './perception-runtime-fixture.mjs';
 
 export const rich = (s) => [{ type: 'text', text: { content: s }, plain_text: s }];
@@ -398,15 +399,7 @@ export async function finalFixture(t, { properties = {}, source, memoryChat, vid
     child.stderr.on('data', (s) => (stderr = (stderr + s).slice(-3500)));
     async function stop() {
       if (!children.delete(stop)) return;
-      if (http) child.kill();
-      else child.stdin.end();
-      const timeout = setTimeout(() => child.kill(), 3000);
-      try {
-        const [code] = await closed;
-        if (!http) assert.equal(code, 0, stderr);
-      } finally {
-        clearTimeout(timeout);
-      }
+      await stopFixture(child, closed, () => stderr, http);
     }
     children.add(stop);
     if (http) {

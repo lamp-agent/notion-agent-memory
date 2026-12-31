@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { fixtureEnv } from './subprocess-env.mjs';
+import { stopFixture } from './stop-fixture.mjs';
 import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
@@ -89,17 +90,7 @@ async function fixture(t, caseName) {
       stderr: () => stderr,
       async stop() {
         if (!children.delete(cli)) return;
-        if (processHandle.exitCode === null && processHandle.signalCode === null) {
-          if (worker) processHandle.kill();
-          else processHandle.stdin.end();
-        }
-        const timer = setTimeout(() => processHandle.kill(), 3000);
-        try {
-          const [code] = await closed;
-          if (!worker) assert.equal(code, 0, stderr);
-        } finally {
-          clearTimeout(timer);
-        }
+        await stopFixture(processHandle, closed, () => stderr, worker);
       },
       async call(name, args = {}) {
         const request = {

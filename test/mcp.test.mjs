@@ -9,6 +9,7 @@ import { createInterface } from 'node:readline';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { fixtureEnv } from './subprocess-env.mjs';
+import { stopFixture } from './stop-fixture.mjs';
 
 const dataSource = '22c888d3-3a70-44af-ad33-004b5f6c2d8c';
 const readTools = [
@@ -62,13 +63,9 @@ async function launch(t, writable) {
   });
   const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
   t.after(async () => {
-    child.stdin.end();
-    const timer = setTimeout(() => child.kill(), 3000);
     try {
-      const [code] = await closed;
-      assert.equal(code, 0, stderr);
+      await stopFixture(child, closed, () => stderr);
     } finally {
-      clearTimeout(timer);
       await rm(dir, { recursive: true, force: true });
     }
   });
