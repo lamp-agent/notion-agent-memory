@@ -10,6 +10,7 @@ export const pinnedBlocks = z.strictObject({
     .refine((ids) => ids.length === new Set(ids).size, 'Use distinct chunk IDs'),
   expected_version: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
   scope: z.string().exactOptional(),
+  decision_context: z.boolean().exactOptional(),
   as_of_iso: z.iso.datetime({ offset: true }).exactOptional(),
   include_history: z.boolean().exactOptional(),
   tiers: z.array(z.enum(MEMORY_TIERS)).min(1).exactOptional(),

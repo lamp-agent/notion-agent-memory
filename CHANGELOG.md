@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.4.0
+
+- Add opt-in [decision checks](docs/MEMORY.md#check-an-effective-decision) to recall, expansion, session context and the two reading prompts. Check disputed dates even across restarts and independently rebuilt indexes.
+- Keep a disputed replacement out of task evidence while continuing to return independent decisions. Distinguish an effective date from an edited page's wording. Pass the returned selector to recheck the source before quoting it.
+- Treat sub-millisecond dates that would change under rounding as ambiguous during offline review.
+
 ## 2.3.0
 
 - Inspect a single project's [replacement dates and relationships](docs/NOTION.md#review-one-projects-decisions-offline) with `doctor --offline --decisions --scope catalog`. The existing summary remains available without the new flags.

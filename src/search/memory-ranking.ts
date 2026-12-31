@@ -1,3 +1,4 @@
+import { checkText, type DecisionCheck, type DecisionContext } from '../storage/decision-window.js';
 import type { SourcePins } from '../service/evidence.js';
 import { groupEvidence } from '../service/grouped-evidence.js';
 import { appendClues } from '../service/clue-disclosure.js';
@@ -18,6 +19,7 @@ import type { ConsumeAlerts } from '../service/prospective-memory.js';
 import { isUntrustedPassage, untrustedEnvelope } from '../security/memory-trust.js';
 
 export interface RecallInput<Pins extends SourcePins = boolean> {
+  decision_context?: boolean;
   query: string;
   context_query?: string;
   detail_level?: DetailLevel;
@@ -50,13 +52,15 @@ function standardReply(reply: Reply): reply is StandardReply {
 }
 
 export interface BootstrapInput {
+  decision_context?: boolean;
+  as_of_iso?: string;
   context_query?: string;
   scope?: string;
   max_tokens?: number;
   include_global_core?: boolean;
 }
 
-type BriefBootstrapInput = BootstrapInput & { as_of_iso?: string; core_only?: boolean };
+type BriefBootstrapInput = BootstrapInput & { core_only?: boolean };
 export type BootstrapEntry = BootstrapRow & { summary: string };
 
 type DecayingTier = Exclude<MemoryTier, 'core'>;
@@ -117,6 +121,7 @@ function clip(text: string, bytes: number) {
 
 type Access = { page_id: string; scope: string; count: number; at: string };
 export type MemoryHit = SearchHit & {
+  decision?: DecisionContext;
   memory: Omit<MemoryRecord, keyof SearchHit>;
   memory_score: number;
   page_match?: { chunk_id: string; lexical_score: number };
@@ -155,7 +160,11 @@ export class MemoryRanking {
     const grouped = input.pin_sources === 'grouped';
     if (grouped && input.detail_level !== 'auto_budget')
       throw new MemoryInputError('pin_sources grouped requires detail_level auto_budget');
-    const format = grouped ? { ...input, pin_sources: 'compact' as const } : input;
+    const format = grouped
+      ? { ...input, pin_sources: 'compact' as const }
+      : input.decision_context && !input.pin_sources
+        ? { ...input, pin_sources: true }
+        : input;
     if (
       (input.follow_clues !== undefined && typeof input.follow_clues !== 'boolean') ||
       (input.follow_clues &&
@@ -194,6 +203,7 @@ export class MemoryRanking {
     return (now: number, fire?: ConsumeAlerts) => {
       const finalTime = input.as_of_iso === undefined ? now : at;
       const verified = { ...memory, as_of_iso: new Date(finalTime).toISOString() };
+      const prior = input.decision_context ? new Set<string>() : undefined;
       const ranked = this.assemble(
         matches,
         { ...search, memory: verified },
@@ -209,14 +219,28 @@ export class MemoryRanking {
           input.follow_clues === true &&
           !input.context_query &&
           !input.include_compact_scores,
+        prior,
       );
+      let checks: DecisionCheck[] | undefined;
+      if (prior) {
+        const window = this.store.disclosure.decisionWindow;
+        for (const hit of ranked.hits) prior.add(hit.page_id);
+        const withheld = window.review(verified, verified.as_of_iso, [...prior]);
+        checks = [...new Set(withheld.values())];
+        ranked.hits = ranked.hits.filter((h) => !withheld.has(h.page_id));
+        ranked.lineage = ranked.lineage.filter(
+          (e) => !withheld.has(e.from_page_id) && !withheld.has(e.to_page_id),
+        );
+        for (const hit of ranked.hits)
+          hit.decision = window.describe(hit.page_id, verified.as_of_iso);
+      }
       const grouping = grouped
         ? {
             editions: new Map<string, string>(),
             focused: input.follow_clues ? new Map<string, string>() : undefined,
           }
         : undefined;
-      const result = packRecall(ranked, this.store.disclosure, format, fire, grouping);
+      const result = packRecall(ranked, this.store.disclosure, format, fire, grouping, checks);
       const delivered = new Set(result.hits.map((h) => h.page_id));
       // A derived lookup must not affect future activation or fire another alert.
       if (input.follow_clues && !standardReply(result) && !result.omitted_hits)
@@ -261,6 +285,7 @@ export class MemoryRanking {
     includeSupport: boolean,
     compactBudget: boolean,
     transcriptSelection: boolean,
+    inspect?: Set<string>,
   ) {
     const { retrieval } = this.store;
     const pages = new Map(
@@ -400,7 +425,7 @@ export class MemoryRanking {
         0,
       );
       const discount = 0.8;
-      const scores = retrieval.replacementScores(search, memory, live / discount);
+      const scores = retrieval.replacementScores(search, memory, live / discount, inspect);
       if (scores.size) {
         replacements = true;
         const records = new Map(
@@ -563,7 +588,7 @@ export class MemoryRanking {
     // without a project can only disclose the two global scope aliases.
     const globalBrief = entries !== undefined && (!input.scope || input.scope === 'global');
     const layerCore = !!(input.scope && input.include_global_core);
-    const flexible = layerCore || entries !== undefined;
+    const flexible = layerCore || entries !== undefined || !!input.decision_context;
     return this.store.retrieval.withSnapshot(
       () => {
         const at = input.as_of_iso === undefined ? this.now() : Date.parse(input.as_of_iso);
@@ -593,6 +618,22 @@ export class MemoryRanking {
           includedCore = 0,
           totalCore = 0;
         const add = (m: BootstrapRow, share: number, coreCount = 0) => {
+          if (input.decision_context) {
+            const decisions = this.store.disclosure.decisionWindow;
+            const check = decisions
+              .review({ scope: m.scope }, as_of_iso, [m.page_id])
+              .get(m.page_id);
+            if (check) {
+              warnings.add(checkText(check));
+              return false;
+            }
+            if (decisions.describe(m.page_id, as_of_iso).edited_after_as_of)
+              warnings.add(
+                'The current wording of ' +
+                  m.page_id +
+                  ' cannot establish what it said at the requested time.',
+              );
+          }
           const separator = lines.length ? 1 : 0;
           const left = textBudget - used - separator;
           const globalProcedure =
@@ -674,7 +715,7 @@ export class MemoryRanking {
           const recentFilter = globalProcedure
             ? { as_of_iso, scope: '', tiers: ['procedural'] as const }
             : { ...filter, includeGlobalScopes: globalBrief };
-          const skipOversized = layerCore || globalBrief;
+          const skipOversized = layerCore || globalBrief || !!input.decision_context;
           const others = skipOversized
             ? this.store.memory.bootstrapRecentRows(recentFilter, this.halfLives)
             : this.store.memory.bootstrapRecent(

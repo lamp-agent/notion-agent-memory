@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
@@ -26,6 +27,8 @@ export async function runContext(argv: string[], options: ContextOptions = {}): 
     args: argv,
     options: {
       scope: { type: 'string' },
+      decisions: { type: 'boolean' },
+      'as-of': { type: 'string' },
       'auto-scope': { type: 'boolean' },
       cwd: { type: 'string' },
       query: { type: 'string' },
@@ -37,6 +40,12 @@ export async function runContext(argv: string[], options: ContextOptions = {}): 
       'env-file': { type: 'string' },
     },
   });
+  const at = values['as-of'];
+  if (
+    at !== undefined &&
+    !z.union([z.iso.date(), z.iso.datetime({ offset: true })]).safeParse(at).success
+  )
+    throw new Error('--as-of needs an ISO date or timestamp with a time zone.');
   const format = values.format;
   if (!['markdown', 'json', 'xml', 'claude-hook'].includes(format))
     throw new Error('--format must be markdown, json, xml or claude-hook.');
@@ -65,6 +74,8 @@ export async function runContext(argv: string[], options: ContextOptions = {}): 
     shouldSync,
     options,
     input: {
+      ...(values.decisions ? { decision_context: true } : {}),
+      ...(at ? { as_of_iso: at } : {}),
       ...(scope !== undefined ? { scope } : {}),
       ...(values.query ? { query: values.query } : {}),
       ...(values['context-query'] ? { context_query: values['context-query'] } : {}),

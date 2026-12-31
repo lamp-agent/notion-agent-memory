@@ -106,6 +106,15 @@ export function appendClues(
       (!pages.has(h.page_id) || seeds.some((s) => s.page_id === h.page_id)),
   );
   if (!matches.length) return;
+  const at = search.memory?.as_of_iso;
+  const withheld =
+    input.decision_context && at
+      ? store.disclosure.decisionWindow.review(
+          search.memory ?? {},
+          at,
+          matches.map((m) => m.hit.page_id),
+        )
+      : undefined;
   const rows = store.disclosure.rows(matches.map((m) => m.hit.chunk_id));
   const occurrences = new Map<string, string | undefined>();
   const expand = expansionFor(store.disclosure, input, undefined, occurrences);
@@ -113,7 +122,7 @@ export function appendClues(
   let bestAdmitted = 0;
   for (const { hit, via, requires, score } of matches) {
     // A highly scored but unusable passage must never set the threshold.
-    if (score < bestAdmitted / 3) continue;
+    if (score < bestAdmitted / 3 || withheld?.has(hit.page_id)) continue;
     if (requires && !shown.has(requires)) continue;
     const page = pages.get(hit.page_id);
     if (
@@ -141,6 +150,9 @@ export function appendClues(
       excerpt: tier === 'external_untrusted' ? protectedText.text : text,
       expand: pin,
       matched_via: via,
+      ...(input.decision_context && at && !page
+        ? { decision: store.disclosure.decisionWindow.describe(hit.page_id, at) }
+        : {}),
       ...(date ? { source_occurred_at: date } : {}),
     };
     const cost =

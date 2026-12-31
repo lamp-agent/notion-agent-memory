@@ -10,7 +10,9 @@ import { type MemoryFields, NOTION_ID_PATTERN } from '../domain/types.js';
 // Join inside the allowed source and project. Even a changed raw relation is
 // evidence about the old page, never authority to look up the new destination.
 export const decisionPair = `
- SELECT old.page_id AS prior_id, old.valid_from AS beginning, old.valid_until AS cutoff,
+ SELECT old.scope AS project, old.trust_tier AS prior_trust,
+        old.memory_tier AS prior_tier, next.memory_tier AS next_tier,
+        old.page_id AS prior_id, old.valid_from AS beginning, old.valid_until AS cutoff,
         old.superseded_by_page_id AS linked, old.raw_properties_json AS prior_properties,
         next.page_id AS next_id, next.valid_from AS starts, next.valid_until AS ends,
         next.raw_properties_json AS next_properties,
@@ -76,7 +78,9 @@ function inspect(raw: unknown, side: 'prior' | 'successor', issues: Issue[]): Me
       if (
         (column.type === 'date' &&
           !empty &&
-          (value?.end != null || !sourceOccurrence(value?.start, result[field]))) ||
+          (value?.end != null ||
+            /[.]\d{3}\d*[1-9]\d*(?:Z|[+-])/i.test(String(value?.start)) ||
+            !sourceOccurrence(value?.start, result[field]))) ||
         (column.type === 'relation' && property.has_more === true) ||
         (result[field] == null && !empty)
       ) {

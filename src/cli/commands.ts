@@ -16,6 +16,7 @@ import { MemoryRanking, loadMemoryRankingConfig } from '../search/memory-ranking
 import type { EvidenceSelection } from '../service/evidence.js';
 import { KnowledgeService } from '../service/knowledge-service.js';
 import { MemoryLifecycle, type RememberInput } from '../service/memory-lifecycle.js';
+import { checkText } from '../storage/decision-window.js';
 import { SqliteStore } from '../storage/sqlite-store.js';
 import { nodeEngine, supportsNodeVersion } from '../version.js';
 import { auditDecisions, auditText } from './decision-audit.js';
@@ -427,6 +428,7 @@ export async function runCommand(
     options: {
       ...scoped,
       'as-of': stringFlag,
+      decisions: boolFlag,
       detail: stringFlag,
       limit: stringFlag,
       'max-tokens': stringFlag,
@@ -468,6 +470,7 @@ export async function runCommand(
       return await ranking.recall({
         query,
         include_history: !!values.history,
+        ...(values.decisions ? { decision_context: true } : {}),
         include_compact_scores: !values.json,
         ...(scope === undefined ? {} : { scope }),
         ...(at ? { as_of_iso: at } : {}),
@@ -482,25 +485,47 @@ export async function runCommand(
     }
   });
   if (values.json) return JSON.stringify(result);
+  const checks = result.decision_checks?.map(checkText).join('\n') ?? '';
   if (!result.hits.length)
-    return result.omitted_hits ? 'No hits fit the token budget.' : 'No matching memories.';
-  return result.hits
-    .map((hit, index) => {
-      const score = hit.memory_score === undefined ? '' : ' · score ' + hit.memory_score.toFixed(3);
-      const grouped = 'grouped_passages' in hit ? hit.grouped_passages : undefined;
-      return [
-        `${index + 1}. ${'title' in hit ? hit.title : hit.page_id}${score} · ${hit.matched_via ?? 'retrieval'}`,
-        hit.excerpt,
-        citationUrl(hit),
-        ...(grouped ?? hit.supporting_passages ?? []).flatMap((p, i) => [
-          ...((clues || grouped) && p.matched_via ? [p.matched_via] : []),
-          p.excerpt,
-          'page_id' in p ? citationUrl(p) : citationUrl(hit, i + 1),
-          ...(p.warnings ?? []),
-        ]),
-        ...('additional_citations' in hit ? hit.additional_citations.map((c) => c.url) : []),
-        ...(hit.warnings ?? []),
-      ].join('\n');
-    })
-    .join('\n\n');
+    return (
+      checks || (result.omitted_hits ? 'No hits fit the token budget.' : 'No matching memories.')
+    );
+  return (
+    (checks ? checks + '\n\n' : '') +
+    result.hits
+      .map((hit, index) => {
+        const score =
+          hit.memory_score === undefined ? '' : ' · score ' + hit.memory_score.toFixed(3);
+        const grouped = 'grouped_passages' in hit ? hit.grouped_passages : undefined;
+        return [
+          `${index + 1}. ${'title' in hit ? hit.title : hit.page_id}${score} · ${hit.matched_via ?? 'retrieval'}`,
+          ...(hit.decision
+            ? [
+                'Scope ' +
+                  JSON.stringify(hit.decision.scope) +
+                  ' · valid [' +
+                  hit.decision.valid_from +
+                  ', ' +
+                  (hit.decision.valid_until ?? 'open') +
+                  ') · synced ' +
+                  hit.decision.synced_at,
+              ]
+            : []),
+          ...(hit.decision?.edited_after_as_of
+            ? ['Current wording cannot prove historical wording.']
+            : []),
+          hit.excerpt,
+          citationUrl(hit),
+          ...(grouped ?? hit.supporting_passages ?? []).flatMap((p, i) => [
+            ...((clues || grouped) && p.matched_via ? [p.matched_via] : []),
+            p.excerpt,
+            'page_id' in p ? citationUrl(p) : citationUrl(hit, i + 1),
+            ...(p.warnings ?? []),
+          ]),
+          ...('additional_citations' in hit ? hit.additional_citations.map((c) => c.url) : []),
+          ...(hit.warnings ?? []),
+        ].join('\n');
+      })
+      .join('\n\n')
+  );
 }

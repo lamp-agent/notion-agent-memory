@@ -12,6 +12,7 @@ export function citation(page: string, block?: string | null) {
 export type SourcePins = boolean | 'compact' | 'grouped';
 
 export interface EvidenceFilter {
+  decision_context?: boolean;
   scope?: string;
   as_of_iso?: string;
   include_history?: boolean;
@@ -27,7 +28,7 @@ export interface EvidenceSelection extends EvidenceFilter {
  * may change between calls. A version never replaces a fresh visibility check. */
 export function sourceVersion(selection: EvidenceSelection, editions: readonly string[]) {
   const hash = canonicalHash([
-    'memory-expansion-v1',
+    selection.decision_context ? 'memory-expansion-decisions-v1' : 'memory-expansion-v1',
     selection.page_id ?? null,
     selection.chunk_ids ?? null,
     selection.scope ?? null,
@@ -48,6 +49,7 @@ export function expansionFor(
   occurrences?: Map<string, string | undefined>,
 ) {
   const filters: EvidenceFilter = {
+    ...(input.decision_context ? { decision_context: true } : {}),
     ...(input.scope === undefined ? {} : { scope: input.scope }),
     ...(input.as_of_iso === undefined
       ? {}

@@ -146,6 +146,7 @@ test('mismatched dates, ambiguous properties, hidden successors and malformed sn
       ['Valid Until', { type: 'date', date: { start: '2027-01-01T24:00:00Z' } }, 'ambiguous'],
       ['Valid Until', { type: 'rich_text', rich_text: [] }, 'ambiguous'],
       ['Valid Until', { type: 'date', date: [] }, 'ambiguous'],
+      ['Valid Until', { type: 'date', date: { start: '2027-01-01T00:00:00.0009Z' } }, 'ambiguous'],
       ['Valid From', undefined, 'missing_column'],
       ['Valid From', { type: 'date', date: { start: '2034-01-01' } }, 'inverted'],
       ['Superseded By', { type: 'relation', relation: [{ id: other.next }] }, 'changed'],

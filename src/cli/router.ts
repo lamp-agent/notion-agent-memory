@@ -47,7 +47,7 @@ To create a new custom env file: notion-agent-memory init -- --env-file <new-pat
   [--toolset memory|full|minimal] [--with-hooks | --no-hooks] [--with-rules]
 
 Clients: claude-code, codex, cursor, windsurf, claude-desktop, antigravity, openclaw, generic, all`,
-  context: `[--scope <name> | --auto-scope] [--cwd <dir>] [--query <text>]
+  context: `[--decisions] [--as-of <time>] [--scope <name> | --auto-scope] [--cwd <dir>] [--query <text>]
   [--context-query <text>] [--max-tokens <n>] [--no-global] [--sync-if-stale]
   [--format markdown|json|claude-hook|xml] [--env-file <path>]`,
   doctor: '[--env-file <path>] [--offline [--decisions --scope <name> [--show-pages]]] [--json]',
@@ -56,7 +56,7 @@ Clients: claude-code, codex, cursor, windsurf, claude-desktop, antigravity, open
   remember: `<text> [--title <title>] [--scope <name> | --auto-scope]
   [--tier core|semantic|procedural|episodic] [--status fact|preference|hypothesis|episode]
   [--importance <0..1>] [--operation-id <uuid>] [--env-file <path>] [--json]`,
-  recall: `<query> [--scope <name> | --auto-scope] [--as-of <iso>]
+  recall: `<query> [--decisions] [--scope <name> | --auto-scope] [--as-of <iso>]
   [--detail l0|l1|l2|auto_budget] [--limit <n>] [--max-tokens <n>] [--history]
   [--compact | --grouped] [--follow-clues] [--env-file <path>] [--json]
 

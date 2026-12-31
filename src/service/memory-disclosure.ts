@@ -1,3 +1,4 @@
+import type { DecisionCheck, DecisionContext } from '../storage/decision-window.js';
 import { planRecovery, eligibleParagraph, prioritizeMissing } from './compact-recovery.js';
 import { leaderFullBytes, longParagraph, recommendation } from './long-paragraph.js';
 import { personalLookup, personalStatement } from '../search/passage-selection.js';
@@ -151,6 +152,10 @@ function display(
   const row = rows.get(hit.chunk_id);
   if (!row || (level === 'l2' && !full)) return null;
   const warnings = new Set<string>();
+  if (hit.decision?.edited_after_as_of)
+    warnings.add('The current edition cannot prove its wording at the requested time.');
+  if (hit.decision?.historical_only)
+    warnings.add('Historical evidence only. This validity interval has ended.');
   const tier = row.external_media || full?.external ? 'external_untrusted' : row.trust_tier;
   function protect(value: string, url: string, external: boolean) {
     if (!external) return value;
@@ -163,6 +168,7 @@ function display(
     level === 'l0' ? row.l0_abstract : level === 'l1' ? row.l1_overview : full!.body,
   );
   const head = {
+    ...(hit.decision ? { decision: hit.decision } : {}),
     page_id: hit.page_id,
     chunk_id: hit.chunk_id,
     detail_level: level,
@@ -231,6 +237,7 @@ type Passage = NonNullable<ReturnType<typeof display>> & { supporting_passages?:
 export type CompactPassage = Pick<SupportingView, 'page_id' | 'trust_tier' | 'excerpt'> & {
   detail_level: Level;
   source_occurred_at?: string;
+  decision?: DecisionContext;
   expand: Extract<Expansion, { expected_version: string }>;
   block_id?: string;
   warnings?: string[];
@@ -369,6 +376,7 @@ export function packRecall(
   },
   consume?: ConsumeAlerts,
   grouping?: Grouping,
+  checks?: DecisionCheck[],
 ) {
   const compact = input.pin_sources === 'compact';
   const hitBytes = (hit: Passage) => bytes(compact ? compactHit(hit) : hit);
@@ -401,6 +409,12 @@ export function packRecall(
   }
   const result = {
     hits: [] as Passage[],
+    ...(checks?.length
+      ? {
+          decision_checks: checks.slice(0, 4),
+          decision_checks_omitted: Math.max(0, checks.length - 4),
+        }
+      : {}),
     lineage: [] as Lineage[],
     lineage_truncated: ranked.lineage_truncated,
     triggered_prospective_memories: [] as TriggeredAlert[],
@@ -408,6 +422,13 @@ export function packRecall(
     tokens_used: 0,
     token_accounting: 'utf8_bytes_upper_bound' as const,
   };
+  // Keep a warning even if no excerpt fits. Drop complete notices only.
+  if (budget && result.decision_checks) {
+    while (result.decision_checks.length > 1 && wireSize(bytes(result) - 1) > budget) {
+      result.decision_checks.pop();
+      result.decision_checks_omitted!++;
+    }
+  }
   const minimum = wireSize(bytes(result) - 1);
   if (budget !== undefined && minimum > budget)
     throw new MemoryInputError(

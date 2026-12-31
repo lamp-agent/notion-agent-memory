@@ -1,5 +1,11 @@
 # Upgrade and rollback
 
+## 2.4
+
+Follow the installation steps below with `notion-memory-mcp-2.4.0.tgz`. Enable [decision checks](MEMORY.md#check-an-effective-decision) per request. Omit `decision_context` and `--decisions` to return to the earlier output. Obtain new citations after switching versions. No cache migration is needed from 2.3.
+
+安装 `notion-memory-mcp-2.4.0.tgz` 后，可在单次召回、会话摘要或原文展开时传入 `decision_context: true`。命令行使用 `--decisions`。先看 `decision_checks` 和 `warnings`，只暂停依赖争议决定的部分。撤回选项即可恢复旧输出。回退版本后重新获取引用，保留原缓存与回执。
+
 ## 2.3
 
 Use the [same upgrade and rollback steps](#from-21-to-22) with `notion-memory-mcp-2.3.0.tgz`. No new database migration is required from 2.2. After syncing, [inspect one project](NOTION.md#review-one-projects-decisions-offline) with writes disabled.

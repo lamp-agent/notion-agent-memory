@@ -41,6 +41,12 @@ export async function runMcpMutation<T extends { operation_id?: string }, R>(
 const instant = z.iso.datetime({ offset: true });
 const weight = z.number().min(0).max(1);
 const scope = z.string().exactOptional();
+const decisionContext = z
+  .boolean()
+  .exactOptional()
+  .describe(
+    'Withhold disputed replacements, explain what to confirm and return validity and version context. Use for decisions that affect a task.',
+  );
 const tier = z.enum(MEMORY_TIERS);
 const modality = z.enum(MODALITIES);
 const maxTokens = z.number().int().min(1).max(32_768).exactOptional();
@@ -48,6 +54,8 @@ const contextQuery = z.string().trim().min(1).max(2048).exactOptional();
 
 export const bootstrapInput = z.strictObject({
   scope,
+  decision_context: decisionContext,
+  as_of_iso: instant.exactOptional(),
   max_tokens: maxTokens,
   context_query: contextQuery,
   include_global_core: z.boolean().exactOptional(),
@@ -58,6 +66,7 @@ export const recallInput = z
   .strictObject({
     query: z.string().trim().min(1),
     scope,
+    decision_context: decisionContext,
     tiers: z.array(tier).min(1).exactOptional(),
     modality: modality.exactOptional(),
     limit: z.number().int().min(1).max(100).exactOptional(),
@@ -103,6 +112,7 @@ const expandInput = z
       .refine((ids) => new Set(ids).size === ids.length, 'Use distinct chunk IDs')
       .exactOptional(),
     scope,
+    decision_context: decisionContext,
     as_of_iso: instant.exactOptional(),
     include_history: z.boolean().exactOptional(),
     tiers: z.array(tier).min(1).exactOptional(),

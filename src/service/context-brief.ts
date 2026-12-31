@@ -1,3 +1,4 @@
+import { checkText, type DecisionCheck } from '../storage/decision-window.js';
 import type { BootstrapEntry, MemoryRanking, RecallInput } from '../search/memory-ranking.js';
 import { recallQuery } from '../storage/recall-query.js';
 import { createFocusLocator } from '../storage/segmenter.js';
@@ -5,6 +6,7 @@ import type { TrustTier } from '../security/memory-trust.js';
 import type { ProspectiveMemory, TriggeredAlert } from './prospective-memory.js';
 
 export interface ContextBriefInput {
+  decision_context?: boolean;
   scope?: string;
   query?: string;
   context_query?: string;
@@ -24,13 +26,14 @@ export interface ContextBriefSource {
   bootstrapEntries(
     ...args: Parameters<MemoryRanking['bootstrapEntries']>
   ): BootstrapResult | Promise<BootstrapResult>;
-  recall(input: RecallInput): { hits: ContextRecallHit[] } | Promise<{ hits: ContextRecallHit[] }>;
+  recall(input: RecallInput): ContextResponse | Promise<ContextResponse>;
   selectContext?: MemoryRanking['selectContext'];
   reinforce?: MemoryRanking['reinforce'];
   prepareAlerts?: ProspectiveMemory['prepare'];
   warnings?: readonly string[];
 }
 
+type ContextResponse = { hits: ContextRecallHit[]; decision_checks?: DecisionCheck[] };
 interface ContextCitation {
   page_id: string;
   chunk_id: string;
@@ -371,7 +374,10 @@ export async function compileContextBrief(
   if (!Number.isSafeInteger(max) || max < 1 || max > 32768)
     throw new Error('max_tokens must be from 1 to 32768');
   const scope = input.scope || 'global';
-  const time = input.as_of_iso === undefined ? {} : { as_of_iso: input.as_of_iso };
+  const time = {
+    ...(input.as_of_iso === undefined ? {} : { as_of_iso: input.as_of_iso }),
+    ...(input.decision_context ? { decision_context: true } : {}),
+  };
   const query = input.query?.trim();
   const contextQuery = input.context_query?.trim();
   const queries =
@@ -443,6 +449,7 @@ export async function compileContextBrief(
         ...new Set([
           ...(source.warnings ?? []),
           ...bootstrap.warnings,
+          ...results.flatMap((r) => r.decision_checks?.map(checkText) ?? []),
           ...hits.flatMap((h) => h.warnings),
         ]),
       ],

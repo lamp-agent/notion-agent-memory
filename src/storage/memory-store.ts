@@ -34,6 +34,8 @@ export interface MemoryRecord {
 }
 
 export interface MemoryFilter {
+  /** Internal, set inside a supplemental read snapshot. */
+  withheld?: readonly string[];
   scope?: string;
   tiers?: readonly MemoryTier[];
   page_ids?: readonly string[];
@@ -147,6 +149,10 @@ export function memoryWhere(
   if (filter.tiers !== undefined) {
     conditions.push('s.memory_tier IN (SELECT value FROM json_each(?))');
     params.push(JSON.stringify(filter.tiers));
+  }
+  if (filter.withheld?.length) {
+    conditions.push('s.page_id NOT IN (SELECT value FROM json_each(?))');
+    params.push(JSON.stringify(filter.withheld));
   }
   if (filter.page_ids !== undefined) {
     conditions.push('s.page_id IN (SELECT value FROM json_each(?))');

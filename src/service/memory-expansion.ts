@@ -8,6 +8,7 @@ import { visualContent } from '../assets/visual-content.js';
 import { canonicalHash, normalizeId } from '../domain/types.js';
 import { renderMemoryMarkdown } from '../notion/markdown-codec.js';
 import { isUntrustedPassage, untrustedEnvelope } from '../security/memory-trust.js';
+import { checkText } from '../storage/decision-window.js';
 import type { MemoryFilter } from '../storage/memory-store.js';
 import type { SqliteStore } from '../storage/sqlite-store.js';
 import {
@@ -106,6 +107,9 @@ export class MemoryExpansion {
       ...(input.include_history === undefined ? {} : { include_history: input.include_history }),
       ...(input.tiers === undefined ? {} : { tiers: input.tiers }),
     };
+    const decisionAt = input.decision_context
+      ? new Date(input.as_of_iso ?? at ?? Date.now()).toISOString()
+      : undefined;
     const read = () => {
       const page = pageId
         ? this.store.memory.list({ ...filter, page_ids: [pageId] })[0]
@@ -139,9 +143,29 @@ export class MemoryExpansion {
         throw new Error(
           'Memory or selection changed since citation; recall again before expanding',
         );
+      const decisions = decisionAt ? this.store.disclosure.decisionWindow : undefined;
+      const decisionsFor =
+        decisions && decisionAt
+          ? decisions.review(filter, decisionAt, metadataOnly ? undefined : pages)
+          : undefined;
+      const checks = [...new Set(pages.flatMap((id) => decisionsFor?.get(id) ?? []))];
+      if (metadataOnly && decisionsFor) {
+        if (checks[0]) throw new Error(checkText(checks[0]));
+        // Also withhold disputed pages from cross-page supplemental lookup.
+        filter.withheld = [...decisionsFor.keys()];
+      }
       const window = rows.slice(ids ? offset : 0, (ids ? offset : 0) + limit);
       return {
         version,
+        checks,
+        ...(decisions && decisionAt
+          ? {
+              decisions: pages.map((id) => ({
+                page_id: id,
+                ...decisions.describe(id, decisionAt),
+              })),
+            }
+          : {}),
         editions,
         occurrences: [...occurrences],
         page: page
@@ -350,6 +374,15 @@ export class MemoryExpansion {
     if (input.verify_quotes !== undefined) return this.verifyBatch(quoteBatch.parse(input));
     const { read, render, offset, limit, textOffset } = this.prepare(input);
     const selected = this.store.retrieval.withSnapshot(read);
+    if (selected.checks.length)
+      return {
+        content: [
+          {
+            type: 'text' as const,
+            text: JSON.stringify({ decision_checks: selected.checks, chunks: [] }),
+          },
+        ],
+      };
     const { images, visuals } = input.include_visual_base64
       ? await visualContent(
           selected.rows,
@@ -369,6 +402,7 @@ export class MemoryExpansion {
       const text = JSON.stringify({
         detail_level: 'l2',
         source_version: selected.version,
+        ...(selected.decisions ? { decisions: selected.decisions } : {}),
         ...(quoteCheck ? { quote_check: quoteCheck } : {}),
         ...pageBody,
         chunks,

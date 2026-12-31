@@ -1,3 +1,4 @@
+import { DecisionWindow } from './decision-window.js';
 import type { DatabaseSync, StatementSync } from 'node:sqlite';
 import { fullChunkText, isCurrentChunk, isExternalMediaChunk } from './content-chunks.js';
 import type { TrustTier } from '../security/memory-trust.js';
@@ -72,6 +73,11 @@ export class DisclosureStore {
     private readonly db: DatabaseSync,
     private readonly pageBlocks?: (id: string) => Block[],
   ) {}
+
+  private decisions?: DecisionWindow;
+  get decisionWindow() {
+    return (this.decisions ??= new DecisionWindow(this.db));
+  }
 
   private stmt(sql: string) {
     let statement = this.statements.get(sql);

@@ -33,6 +33,8 @@ Correct a decision on your phone. After the next sync, your agent can find it lo
 
 [Install a release or upgrade from 2.1](docs/UPGRADE.md)
 
+For a dated task, [check which decision applies](docs/MEMORY.md#check-an-effective-decision) with `--decisions --scope catalog --as-of 2028-01-01`.
+
 ## Try It in 10 Seconds (Zero Accounts, Zero API Keys)
 
 Requires **Node.js 24.22.1+**. The offline demo runs in one process with sample pages and a temporary SQLite index. It removes the index on exit.

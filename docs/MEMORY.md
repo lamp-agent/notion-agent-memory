@@ -24,6 +24,36 @@ For MCP calls to `memory_remember`, `memory_supersede`, or `memory_arm_trigger`,
 
 Recall keeps the identifiers needed to expand a hit and reopen its source. If a query only matches an obsolete term, the server can follow its local supersession chain to the eligible replacement. A hit found this way carries `matched_via: "supersedes"`. By default a recall increments the local access counter once per returned page. Set `reinforce: false` for evaluation runs. Reads and local counter updates are available with Notion writes disabled.
 
+### Check an effective decision
+
+In 2.4, set `decision_context` to `true` for a task that depends on an effective decision. Select the project and business time. For example, check a planned switch before generating a deployment configuration.
+
+```json
+{
+  "query": "Database",
+  "scope": "catalog",
+  "as_of_iso": "2028-01-01T00:00:00Z",
+  "decision_context": true,
+  "reinforce": false,
+  "pin_sources": "compact",
+  "detail_level": "auto_budget",
+  "max_tokens": 8192
+}
+```
+
+- `memory_recall` includes a `decision` on each returned primary hit, plus a versioned `expand` selector. Pass that selector unchanged to `memory_expand`. A page can still be visible while a related date has changed. Expansion checks the relationship again. A new version of the cited text requires a fresh recall.
+- `decision_checks` means pause the affected choice and ask the returned question. If the prior page ends in 2027 and its replacement starts in 2030, check which date was intended. The disputed interval includes the earlier instant and excludes the later one. An existing index can report a previously paired `indexed_boundary`. An index that sees a gap or overlap for the first time cannot reconstruct an earlier agreement. A different, independent decision can still be returned.
+- A missing or changed link, an inaccessible successor or invalid dates may prevent resolving a replacement altogether. A partially edited record can have no usable hit. Read the checks even on an empty response. A bounded response can omit checks, reported in `decision_checks_omitted`. Raise the budget or run the [offline review](NOTION.md#review-one-projects-decisions-offline) before proceeding.
+- `as_of_iso` selects applicability on indexed editions. `start_basis` distinguishes a declared start from the local index fallback. `synced_at` dates the local observation. `historical_only` marks an expired entry requested as history. If `edited_after_as_of` is true, the current edition cannot establish the exact historical wording.
+- `memory_bootstrap` accepts the same project, time and switch. Read `warnings` before using a brief. For `load-user-context` and `answer-from-memory` use string arguments, including `"decision_context": "true"`. A direct expansion can also pass `decision_context: true`. Quote verification and related reads keep the original selector filters.
+
+```sh
+notion-agent-memory recall Database --decisions --scope catalog --as-of 2028-01-01 --json
+notion-agent-memory context --decisions --scope catalog --query Database --as-of 2028-01-01
+```
+
+This check compares recorded replacements. It cannot detect every contradiction between unrelated prose, certify a remote edit since the last sync or recover a missing historical edition. Sync both pages after resolving an issue.
+
 ### Choose how much evidence to retrieve
 
 | `detail_level` | Use                                                                                               |

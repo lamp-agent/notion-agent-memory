@@ -31,6 +31,8 @@
 
 ---
 
+执行依赖项目决定的任务时，可用 `--decisions --scope catalog --as-of 2028-01-01` [核对当时适用的决定](docs/MEMORY.md#check-an-effective-decision)。改期只完成一半时，先确认争议日期，其他独立规则仍可使用。
+
 [安装发布版、从 2.1 升级或回退](docs/UPGRADE.md#从-21-升级到-22)
 
 ## 10 秒免账号体验（零密钥、零配置）

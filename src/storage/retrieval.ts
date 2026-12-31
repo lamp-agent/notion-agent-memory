@@ -478,14 +478,17 @@ export class RetrievalStore {
   private lexicalRows(
     input: RetrievalInput,
     limit: number,
-    projection?: { idsOnly: true } | { closedAt: string },
+    projection?: { idsOnly: true } | { closedAt: string } | { scheduledAfter: string },
   ) {
     const closedAt = projection && 'closedAt' in projection ? projection.closedAt : undefined;
-    const columns = closedAt
-      ? 'u.page_id'
-      : projection && 'idsOnly' in projection
-        ? 'u.chunk_id'
-        : fields;
+    const scheduled =
+      projection && 'scheduledAfter' in projection ? projection.scheduledAfter : undefined;
+    const columns =
+      closedAt || scheduled
+        ? 'u.page_id'
+        : projection && 'idsOnly' in projection
+          ? 'u.chunk_id'
+          : fields;
     const filter = filters(input);
     const expression = input.memory
       ? recallQuery(input.query).expression
@@ -499,17 +502,24 @@ export class RetrievalStore {
       : '';
     // A historical match contributes only a page ID and a comparable lexical score.
     // Do not hydrate its text, context or citations as current evidence.
-    const closed = closedAt ? ' AND s.superseded_by_page_id IS NOT NULL AND s.valid_until<=?' : '';
+    const closed = closedAt
+      ? ' AND s.superseded_by_page_id IS NOT NULL AND s.valid_until<=?'
+      : scheduled
+        ? ` AND s.valid_from>? AND EXISTS(
+        SELECT 1 FROM sources p WHERE p.superseded_by_page_id=s.page_id AND p.valid_from<=?
+        AND p.data_source_id=s.data_source_id AND p.scope=s.scope
+        AND p.status='active' AND p.epistemic_status='superseded')`
+        : '';
     return this.stmt(
       `SELECT ${columns},bm25(chunks_fts,0,0,12,3,1,6)${weight} AS rank
       FROM chunks_fts JOIN search_chunks c ON c.rowid=chunks_fts.rowid JOIN content_chunks u ON u.chunk_id=c.chunk_id
-      ${closedAt ? active : metadata} WHERE chunks_fts MATCH ? AND ${isCurrentChunk}${filter.sql}${closed}
+      ${closedAt || scheduled ? active : metadata} WHERE chunks_fts MATCH ? AND ${isCurrentChunk}${filter.sql}${closed}
       ORDER BY rank,u.page_id,u.block_id,u.chunk_kind,u.chunk_index LIMIT ?`,
     ).all(
       ...(identifier ? [query] : []),
       expression,
       ...filter.params,
-      ...(closedAt ? [closedAt] : []),
+      ...(closedAt ? [closedAt] : scheduled ? [scheduled, scheduled] : []),
       Math.max(1, Math.min(250, limit)),
     );
   }
@@ -518,6 +528,7 @@ export class RetrievalStore {
     input: RetrievalInput,
     memory: MemoryFilter & { as_of_iso: string },
     live: number,
+    inspect?: Set<string>,
   ) {
     const scores = new Map<string, number>();
     if (
@@ -527,10 +538,36 @@ export class RetrievalStore {
     )
       return scores;
     // A multi-token identifier may have matched only a shared number.
-    if (live && new Set(tokenize(input.query)).size === 1) return scores;
-    const past = this.lexicalRows({ ...input, memory: { ...memory, include_history: true } }, 100, {
-      closedAt: memory.as_of_iso,
-    }).filter((row) => -Number(row.rank) > live);
+    const skip = !!live && new Set(tokenize(input.query)).size === 1;
+    if (skip && !inspect) return scores;
+    const closed = this.lexicalRows(
+      { ...input, memory: { ...memory, include_history: true } },
+      100,
+      {
+        closedAt: memory.as_of_iso,
+      },
+    );
+    // A cold index can have a gap with no current hits. Retain only IDs
+    // for the date check, never historical snippets or ranking credit.
+    if (inspect) {
+      for (const row of closed) inspect.add(String(row.page_id));
+      // With only a scheduled name as a clue, a gap can hide both sides.
+      // Identify candidate pairs only. Never add future matches to ranking,
+      // pins or quotes. The visibility-checked pair must itself be disputed.
+      if (!live && !closed.length) {
+        const scheduled = this.lexicalRows(
+          {
+            ...input,
+            memory: { ...memory, include_history: true, as_of_iso: '9999-12-31T23:59:59.999Z' },
+          },
+          100,
+          { scheduledAfter: memory.as_of_iso },
+        );
+        for (const row of scheduled) inspect.add(String(row.page_id));
+      }
+    }
+    if (skip) return scores;
+    const past = closed.filter((row) => -Number(row.rank) > live);
     if (!past.length) return scores;
     const seeds = [...new Set(past.map((row) => String(row.page_id)))];
     const next = new Map(
