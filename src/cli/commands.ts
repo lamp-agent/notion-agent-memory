@@ -505,7 +505,12 @@ export async function runCommand(
   const checks = result.decision_checks?.map(checkText).join('\n') ?? '';
   if (!result.hits.length)
     return (
-      checks || (result.omitted_hits ? 'No hits fit the token budget.' : 'No matching memories.')
+      checks ||
+      (result.omitted_hits
+        ? 'No hits fit the token budget.'
+        : 'retry_hint' in result && typeof result.retry_hint === 'string'
+          ? result.retry_hint
+          : 'No matching memories.')
     );
   return (
     (checks ? checks + '\n\n' : '') +

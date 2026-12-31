@@ -869,6 +869,24 @@ export function packRecall(
   // Independently verify the final serialization, including any shortened
   // lineage_truncated flag. The placeholder tokens_used is still zero.
   const output = compact ? { ...result, hits: result.hits.map(compactHit) } : result;
+  // An empty lexical result may just reflect a language mismatch. Offer
+  // generic guidance only, never text from another page or a broader scope.
+  // Preserve the exact minimum envelope, priority of alerts and all warnings.
+  if (
+    input.decision_context &&
+    input.scope !== undefined &&
+    !ranked.hits.length &&
+    !checks?.length &&
+    !result.triggered_prospective_memories.length
+  ) {
+    const retry_hint =
+      /\p{Script=Han}/u.test(input.query ?? '') && !/[a-z]/i.test(input.query ?? '')
+        ? '未找到匹配证据。可将简短的中文主题词和英文译词放进同一次查询，保留原项目和业务日期。不要据此猜测决定。'
+        : 'No matching evidence. If another search is needed, combine short topic keywords and their translations in one query. Keep the same project and business time. Do not infer a decision from a miss.';
+    const hinted = { ...output, retry_hint };
+    hinted.tokens_used = wireSize(bytes(hinted) - 1);
+    if (hinted.tokens_used <= (budget ?? Infinity)) return hinted;
+  }
   output.tokens_used = wireSize(bytes(output) - 1);
   if (output.tokens_used > (budget ?? Infinity))
     throw new Error('Recall response exceeds max_tokens');

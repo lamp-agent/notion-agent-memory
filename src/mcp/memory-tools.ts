@@ -314,7 +314,7 @@ export function registerMemoryTools(
     {
       description:
         (explicit
-          ? 'Use this client’s binding or the exact selected scope. Ask the user if neither is available. For a dated decision pass the business time in as_of_iso. Check decision_checks even when hits is empty. Confirm disputed dates before acting. Search for source terms, including the original language where useful. '
+          ? 'Use this client’s binding or the exact selected scope. Ask the user if neither is available. For a dated decision pass the business time in as_of_iso. Check decision_checks even when hits is empty. Confirm disputed dates before acting. Use short topic keywords. For multilingual notes combine the original terms and their translations in a single query, including English equivalents for Chinese terms. '
           : '') +
         'Recall valid memories with citations. L0 gives headers, L1 (default) overviews with possible supporting_passages, L2 full detail, auto_budget mixed levels within max_tokens. Use pin_sources for reusable expand arguments. Request history to inspect lineage. Current context_query checks reminders. Reinforcement updates local counters by default.',
       inputSchema: recallInput,

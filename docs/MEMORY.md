@@ -24,6 +24,8 @@ For MCP calls to `memory_remember`, `memory_supersede`, or `memory_arm_trigger`,
 
 Recall keeps the identifiers needed to expand a hit and reopen its source. If a query only matches an obsolete term, the server can follow its local supersession chain to the eligible replacement. A hit found this way carries `matched_via: "supersedes"`. By default a recall increments the local access counter once per returned page. Set `reinforce: false` for evaluation runs. Reads and local counter updates are available with Notion writes disabled.
 
+For multilingual notes, try a small number of subject words and their translations together, such as `航班 flight`. On an empty scoped search, `retry_hint` may suggest how to rephrase. It is static guidance, contains no matched text and cannot support a claim. It is omitted for decision conflicts, returned alerts and tight budgets. Keep the same scope and effective time when rephrasing.
+
 ### Check an effective decision
 
 3.0 enables these checks for explicit reads, including when a caller passes `decision_context: false`. On 2.4 or in legacy mode, request them with `decision_context: true`. Select the project and business time. For example, check a planned switch before generating a deployment configuration.

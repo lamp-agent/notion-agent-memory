@@ -603,3 +603,49 @@ test('the default reader retains a single project on every supplemental MCP read
     needs(await bound.call('memory_expand', args), 'binding_conflict');
   await bound.stop();
 });
+
+test('a scoped miss can suggest one bilingual query without revealing evidence or changing the budget', async (t) => {
+  const { f, options } = await fixture(t);
+  const tasks = [
+    ['航班', 'flight', 'Flight schedules arrive on Friday.'],
+    ['陶瓷', 'ceramics', 'Ceramics are packaged on Monday.'],
+    ['蜂蜜', 'honey', 'Honey orders are delivered on Sunday.'],
+  ];
+  for (const [cn, en, body] of tasks) {
+    for (const scope of [project, alternate]) {
+      const p = f.page(en, f.sources[0], scope);
+      const text = scope === project ? body : cn + ' must not show up in project alpha.';
+      f.append(p, { type: 'paragraph', paragraph: { rich_text: rich(text) } });
+    }
+  }
+  const app = await launch(f);
+  await app.call('kb_sync', { mode: 'full' });
+  const at = '2028-02-01T00:00:00.000Z';
+  const lookup = (query, opts = {}) =>
+    app.call('memory_recall', { ...request, scope: project, as_of_iso: at, query, ...opts });
+  for (const [cn, en, body] of tasks) {
+    const empty = await lookup(cn);
+    assert.deepEqual(empty.hits, []);
+    assert.equal(empty.omitted_hits, 0);
+    assert.match(empty.retry_hint, /英文译词/);
+    assert.ok(!JSON.stringify(empty).includes(en));
+    const size = Buffer.byteLength(JSON.stringify(empty));
+    assert.equal(empty.tokens_used, size);
+    const small = await lookup(cn, { max_tokens: size - 1 });
+    const { retry_hint, tokens_used, ...rest } = empty;
+    assert.deepEqual(small, { ...rest, tokens_used: small.tokens_used });
+    assert.equal(small.tokens_used, Buffer.byteLength(JSON.stringify(small)));
+    assert.deepEqual(await lookup(cn, { max_tokens: size }), empty);
+    const found = await lookup(cn + ' ' + en);
+    assert.equal(found.retry_hint, undefined);
+    assert.ok(found.hits.length);
+    assert.ok(found.hits.every((h) => h.decision.scope === project && h.decision.as_of_iso === at));
+    assert.doesNotMatch(JSON.stringify(found), /must not show/);
+    assert.ok(JSON.stringify(found).includes(body));
+  }
+  assert.match((await lookup('unrecordedtopic')).retry_hint, /translations/);
+  const all = await app.call('memory_recall', { query: 'unrecordedtopic', all_scopes: true });
+  assert.equal(all.retry_hint, undefined);
+  assert.match(await runCommand('recall', ['航班', '--scope', project], options), /英文译词/);
+  await app.stop();
+});
