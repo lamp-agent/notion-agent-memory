@@ -2,11 +2,16 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { canonicalHash } from '../dist/domain/types.js';
-import { planLinks, planRead } from '../dist/service/auto-read.js';
+import { planRead } from '../dist/service/auto-read.js';
 import { benchmarkProfile, direct } from './benchmark-profile.mjs';
 import { ParagraphUnavailable } from '../dist/service/native-paragraph.js';
 import { scoringCopy, verifyPins } from './bench-groups.mjs';
-import { auditLinkedExcerpt, auditLinkedTurns, checkLinkedQuote } from './check-linked-excerpt.mjs';
+import {
+  auditLinkedExcerpt,
+  auditLinkedTurns,
+  checkLinkedQuote,
+  planNoteLinks,
+} from './check-linked-excerpt.mjs';
 import { evaluateLocomo } from './bench-locomo.mjs';
 import { evaluateMobileMem } from './bench-mobilemem.mjs';
 import { buildDigest, buildStore, observe, options, runnerDigest, sha } from './evidence-utils.mjs';
@@ -38,9 +43,9 @@ function receipt(request, wire) {
   };
 }
 
-async function read(reader, request) {
+async function read(reader, request, limit = maxReadBytes) {
   if (!request) return { cost: receipt() };
-  assert.equal((request.read_around ?? request.read_links).max_bytes, maxReadBytes);
+  assert.equal((request.read_around ?? request.read_links).max_bytes, limit);
   let result;
   try {
     result = await reader.expand(request);
@@ -50,7 +55,7 @@ async function read(reader, request) {
   }
   const wire = JSON.stringify(result);
   const cost = receipt(request, wire);
-  assert.ok(cost.responseBytes <= maxReadBytes, 'Read exceeds budget');
+  assert.ok(cost.responseBytes <= limit, 'Read exceeds budget');
   assert.ok(!result.isError && result.content.length === 1 && result.content[0].type === 'text');
   const body = JSON.parse(result.content[0].text);
   assert.equal(typeof body.limited, 'boolean');
@@ -206,12 +211,12 @@ export function checkSources(hits, query, links, secondary) {
   for (const id of links.skip_chunk_ids ?? []) assert.ok(!selected.has(id) && full.includes(id));
 }
 
-async function collect({ engine, positions }, query, linked, profile) {
+async function collect({ engine, positions }, query, linked, profile, linkBytes) {
   const request = { query, ...settings, ...profile.filters };
   const wire = JSON.stringify(await engine.recall(request));
   // Both planners see the raw wire, before scoringCopy adds hidden locators.
   const plan = planRead(query, JSON.parse(wire));
-  const linkPlan = linked ? planLinks(query, JSON.parse(wire)) : undefined;
+  const linkPlan = linked ? planNoteLinks(query, JSON.parse(wire), linkBytes) : undefined;
   const copy = scoringCopy(wire, profile.filters);
   const { hits, bytes, responseSha256 } = await observe(
     { engine: { recall: async () => copy }, positions },
@@ -232,7 +237,7 @@ async function collect({ engine, positions }, query, linked, profile) {
   const auto = secondary ? await read(reader, plan) : primary;
   comparePrimary(primary, auto);
   if (linkPlan) checkSources(copy.hits, query, linkPlan.read_links, secondary);
-  const linkRead = linked && (await read(reader, linkPlan));
+  const linkRead = linked && (await read(reader, linkPlan, linkBytes));
   const pins = await verifyPins(engine, copy, profile);
   const supplied = await audit(reader, positions, plan, auto.body, profile.filters);
   if (linked)
@@ -416,16 +421,27 @@ function report(raw, mobile) {
   return { summary: summarize(results), groups, results };
 }
 
-export async function compareAuto(dataset, worlds, linked = false, profile = direct) {
+export async function compareAuto(
+  dataset,
+  worlds,
+  linked = false,
+  profile = direct,
+  linkBytes = maxReadBytes,
+) {
   assert.ok(['locomo', 'mobilemem'].includes(dataset));
   assert.equal(typeof linked, 'boolean');
+  assert.ok(linkBytes === maxReadBytes || (linked && linkBytes === 8192), 'Invalid linked budget');
   const selected = { ...settings, ...profile.filters };
   const adapter = {
     buildStore,
-    observe: (handle, query) => collect(handle, query, linked, profile),
+    observe: (handle, query) => collect(handle, query, linked, profile, linkBytes),
     options: selected,
   };
-  const meta = { options: selected, maxReadBytes };
+  const meta = {
+    options: selected,
+    maxReadBytes,
+    ...(linkBytes !== maxReadBytes && { maxLinkedBytes: linkBytes }),
+  };
   if (dataset === 'locomo') {
     const raw = await evaluateLocomo(worlds, adapter);
     return { ...meta, skipped: raw.summary.skipped, locomo: report(raw, false) };
@@ -442,12 +458,13 @@ export async function compareAuto(dataset, worlds, linked = false, profile = dir
 if (import.meta.main) {
   const profile = await benchmarkProfile(process.argv[2]);
   const args = process.argv.slice(profile === direct ? 2 : 3);
-  const linked = args[0] === '--linked';
+  const expanded = args[0] === '--linked-8k';
+  const linked = expanded || args[0] === '--linked';
   const [dataset, path, license, ...extra] = args.slice(linked ? 1 : 0);
   const locomo = dataset === 'locomo';
   if (!path || extra.length || !(locomo ? license : dataset === 'mobilemem' && !license))
     throw new Error(
-      'Expected [--personal|--personal-legacy] [--linked] locomo locomo10.json LICENSE.txt or [--linked] mobilemem mobilemem_data.json',
+      'Expected [--personal|--personal-legacy] [--linked|--linked-8k] locomo locomo10.json LICENSE.txt or mobilemem mobilemem_data.json',
     );
   const data = readFileSync(path);
   const datasetSha256 = sha(data);
@@ -459,7 +476,13 @@ if (import.meta.main) {
     assert.equal(datasetSha256, '73977e068030cee506c32b4cd01cdec788938777450a57312b5f27ce136745b1');
   const engineSha256 = buildDigest(),
     runnerSha256 = digest();
-  const result = await compareAuto(dataset, JSON.parse(data), linked, profile);
+  const result = await compareAuto(
+    dataset,
+    JSON.parse(data),
+    linked,
+    profile,
+    expanded ? 8192 : maxReadBytes,
+  );
   if (locomo) {
     const { scored, markedTurns } = result.locomo.summary;
     assert.deepEqual([result.locomo.groups.length, scored, markedTurns], [10, 1527, 2329]);
@@ -483,7 +506,11 @@ if (import.meta.main) {
   assert.equal(digest(), runnerSha256, 'Runner changed during run');
   console.log(
     JSON.stringify({
-      protocol: linked ? 'grouped-auto-linked-v1' : 'grouped-auto-v1',
+      protocol: expanded
+        ? 'grouped-auto-linked-8k-v1'
+        : linked
+          ? 'grouped-auto-linked-v1'
+          : 'grouped-auto-v1',
       dataset,
       datasetSha256,
       datasetRevision: locomo

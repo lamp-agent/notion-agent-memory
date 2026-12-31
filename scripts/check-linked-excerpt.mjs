@@ -3,8 +3,20 @@
 import assert from 'node:assert/strict';
 import { canonicalHash } from '../dist/domain/types.js';
 import { untrustedEnvelope } from '../dist/security/memory-trust.js';
-import { visibleText } from '../dist/service/auto-read.js';
+import { planLinks, visibleText } from '../dist/service/auto-read.js';
 import { citation } from '../dist/service/evidence.js';
+
+// Plain linked reads support max_bytes on both the historical and current
+// engines. Use the same planner and widen only the explicitly chosen read.
+export function planNoteLinks(query, result, limit) {
+  assert.ok(limit === 3072 || limit === 8192, 'Invalid linked budget');
+  const request = planLinks(query, result);
+  if (request) {
+    assert.equal(request.read_links.max_bytes, 3072);
+    request.read_links.max_bytes = limit;
+  }
+  return request;
+}
 
 export function checkPin(pin, filters = {}) {
   const { chunk_ids, expected_version } = pin;

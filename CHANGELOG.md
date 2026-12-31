@@ -6,6 +6,7 @@
 - Check validity and disputed dates even for older clients omitting decision options. Preserve existing source permissions and the write ledger.
 - [Save or clear a binding](docs/PROJECTS.md#save-a-choice) with `scope bind` and `scope unbind`. Review first and save with `--apply`. Newly generated Claude Code hooks follow the profile. Directory inference requires `--auto-scope`.
 - In [grouped clue results](docs/MEMORY.md#group-passages-by-page), reuse identical decision windows across hits to leave more room for excerpts. Each citation keeps its own selector and source version.
+- Set [`linked_bytes`](docs/MEMORY.md#follow-leads-across-several-pages) to give an optional follow-up read more room for long notes. The default stays at 3 KiB.
 - Run the [personal-scope benchmarks](docs/RECALL.md#measure-the-personal-scope) with and without decision checks. Stream the pinned LongMemEval questions to limit peak memory.
 - Skip the historical search when the project has no superseded records. A new partial SQLite index also tracks records missing a replacement link.
 - Follow obsolete names using indexed lookups in the visible supersession chain. Compare retrieval latency and coverage with `npm run bench:projects`.

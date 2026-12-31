@@ -48,15 +48,10 @@ function linkedReply(read_links, outcome) {
   return { content: [{ type: 'text', text: JSON.stringify(evidence) }] };
 }
 
-async function connect(t, onRecall, onExpand) {
+async function connect(t, onRecall, onExpand, projects = { mode: 'legacy' }) {
   const recall = t.mock.fn(onRecall);
   const expand = t.mock.fn(onExpand);
-  const server = createMcpServer(
-    {},
-    false,
-    { recall, expand },
-    { toolset: 'minimal', projects: { mode: 'legacy' } },
-  );
+  const server = createMcpServer({}, false, { recall, expand }, { toolset: 'minimal', projects });
   const [client, channel] = InMemoryTransport.createLinkedPair();
   await server.connect(channel);
   await client.start();
@@ -195,6 +190,107 @@ test('linked preserves the ordinary clue recall and issues one bound local read 
     assert.deepEqual(decode(result[3]), { supplement: { status: 'read', evidence: out } });
   }
   assert.equal(recall.callCount(), 4);
+});
+
+test('a personal linked prompt can recover more paragraphs in the same one scoped read', async (t) => {
+  const note = 'Cobalt paper';
+  const { engine, close } = buildStore([
+    [
+      note,
+      ...Array.from({ length: 10 }, (_, i) => note + ' ' + i + ' long'.repeat(63)),
+      'Delivery 🛶',
+    ],
+  ]);
+  t.after(close);
+  const reader = new MemoryExpansion(engine.store, {}, 1024);
+  const { messages, recall, expand, ask } = await connect(
+    t,
+    (p) => engine.recall(p),
+    (p) => reader.expand(p),
+    { mode: 'explicit' },
+  );
+  const args = { question: note, scope: '', follow_clues: 'linked' };
+  const a = await messages(args);
+  const b = await messages({ ...args, linked_bytes: '3072' });
+  const c = await messages({ ...args, linked_bytes: '8192' });
+  assert.deepEqual(a, b);
+  assert.deepEqual(a.slice(0, 3), c.slice(0, 3));
+  assert.equal(recall.callCount(), 3);
+  assert.equal(expand.callCount(), 3);
+  const first = recall.calls[0].arguments[0];
+  assert.equal(first.scope, '');
+  assert.equal(first.decision_context, true);
+  assert.ok(!('linked_bytes' in first));
+  assert.deepEqual(
+    recall.calls.map((v) => v.arguments),
+    [[first], [first], [first]],
+  );
+  const [short, normal, long] = expand.calls.map((v) => v.arguments[0].read_links);
+  assert.deepEqual(short, normal);
+  assert.equal(short.max_bytes, 3072);
+  assert.deepEqual(long, { ...short, max_bytes: 8192 });
+  for (const pin of long.sources) {
+    assert.equal(pin.scope, '');
+    assert.equal(pin.decision_context, true);
+    assert.ok(pin.expected_version);
+  }
+  const data = decode(c[3]).supplement.evidence;
+  assert.equal(data.selection, canonicalHash(long));
+  assert.ok(data.passages.length > decode(a[3]).supplement.evidence.passages.length);
+  const size = Buffer.byteLength(JSON.stringify(await expand.calls[2].result));
+  assert.ok(size > 3072 && size <= 8192);
+  const missing = await ask({ question: note, follow_clues: 'linked', linked_bytes: '8192' });
+  assert.ifError(missing.error);
+  assert.ok(decode(missing.result.messages[1]).evidence.scope_required);
+  assert.equal(recall.callCount(), 3);
+  assert.equal(expand.callCount(), 3);
+});
+
+test('invalid linked allowances and incompatible modes are rejected before recall', async (t) => {
+  const { ask, recall, expand } = await connect(
+    t,
+    () => ({ hits: [hit(1)] }),
+    ({ read_links }) => linkedReply(read_links),
+  );
+  for (const args of [
+    ...['', '3071', '8193', '8192.0', ' 4096', '4096 ', '03072', '4e3', 4096, null].map(
+      (linked_bytes) => ({ ...linked, linked_bytes }),
+    ),
+    ...[undefined, 'true', 'false', 'auto', 'dialogue'].map((follow_clues) => ({
+      question,
+      follow_clues,
+      linked_bytes: '4096',
+    })),
+    { ...linked, linked_bytes: '4096', dialogue_bytes: '4096', dialogue_overviews: 'true' },
+    { ...linked, linked_bytes: '4096', as_of_iso: '2026-01-02T00:00:00Z' },
+    { ...linked, linked_bytes: '4096', search_dialogues: 'true' },
+  ])
+    assert.ok((await ask(args)).error, JSON.stringify(args));
+  assert.equal(recall.callCount(), 0);
+  assert.equal(expand.callCount(), 0);
+});
+
+test('a wider note read still validates its exact UTF-8 size, original request and pins', async (t) => {
+  const hits = [hit(1)];
+  const expected = planLinks(question, { hits }).read_links;
+  const data = { passages: [{ ...fullPassage(2, 3), text: '🚲'.repeat(920) }] };
+  const size = Buffer.byteLength(JSON.stringify(linkedReply(expected, data)));
+  assert.ok(size > 3072 && size < 8192);
+  const { ask, messages, expand } = await connect(
+    t,
+    () => ({ hits }),
+    ({ read_links }) => linkedReply(read_links, data),
+  );
+  const args = { ...linked, linked_bytes: String(size) };
+  assert.ok((await ask({ ...args, linked_bytes: String(size - 1) })).error);
+  const good = await messages(args);
+  assert.deepEqual(decode(good[3]).supplement.evidence.passages, data.passages);
+  data.selection = canonicalHash(expected);
+  assert.ok((await ask(args)).error);
+  delete data.selection;
+  data.passages[0].expand.scope = 'other';
+  assert.ok((await ask({ ...args, linked_bytes: '8192' })).error);
+  assert.equal(expand.callCount(), 4);
 });
 
 test('the public expansion tool accepts a linked request and rejects mixtures before dispatch', async (t) => {

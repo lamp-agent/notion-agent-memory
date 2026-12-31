@@ -247,7 +247,7 @@ async function supplement(
   evidence: unknown,
   mode: 'auto' | 'linked' | 'dialogue',
   allowOverviews: boolean,
-  dialogueBytes: number,
+  readBytes: number,
   searchDialogues: boolean,
 ) {
   const plan =
@@ -257,12 +257,15 @@ async function supplement(
           evidence,
           mode === 'dialogue',
           allowOverviews,
-          dialogueBytes,
+          mode === 'dialogue' ? readBytes : 3072,
           searchDialogues,
         )
       : planSupplement(question, evidence);
   if (!plan) return { status: 'skipped', reason: 'no_eligible_lead' };
   const { request } = plan;
+  // Ordinary linked reads may repack the same selection. A dialogue
+  // extension instead preserves its original read and adds only turns.
+  if (mode === 'linked' && 'read_links' in request) request.read_links.max_bytes = readBytes;
   const { max_bytes } = 'read_links' in request ? request.read_links : request.read_around;
   try {
     const result = await memory.expand(request);
@@ -461,6 +464,11 @@ function registerMemoryContext(
   );
 
   const scope = (explicit ? z.union([contextScope, z.literal('')]) : contextScope).exactOptional();
+  const readBudget = z
+    .string()
+    .regex(/^[1-9][0-9]{3}$/u)
+    .refine((value) => validDialogueBytes(Number(value)))
+    .exactOptional();
   const promptText = (text: string) => ({
     role: 'user' as const,
     content: { type: 'text' as const, text },
@@ -491,14 +499,12 @@ function registerMemoryContext(
             .describe(
               'With follow_clues set to dialogue, pass "true" to also read complete lines from clipped single-block L1 previews alongside other passages.',
             ),
-          dialogue_bytes: z
-            .string()
-            .regex(/^[1-9][0-9]{3}$/u)
-            .refine((value) => validDialogueBytes(Number(value)))
-            .exactOptional()
-            .describe(
-              'With dialogue_overviews set to "true", allow 3072 to 8192 result bytes for the same supplemental read. Extra space is available only for eligible conversations.',
-            ),
+          linked_bytes: readBudget.describe(
+            'With follow_clues set to "linked", allow 3072 to 8192 result bytes in the same extra read. A longer paragraph can displace other passages.',
+          ),
+          dialogue_bytes: readBudget.describe(
+            'With dialogue_overviews set to "true", allow 3072 to 8192 result bytes for the same supplemental read. Extra space is available only for eligible conversations.',
+          ),
           search_dialogues: z
             .literal('true')
             .exactOptional()
@@ -522,6 +528,10 @@ function registerMemoryContext(
           'Use follow_clues only without as_of_iso.',
         )
         .refine(
+          (args) => args.linked_bytes === undefined || args.follow_clues === 'linked',
+          'Use linked_bytes only with follow_clues set to linked.',
+        )
+        .refine(
           (args) => args.dialogue_overviews === undefined || args.follow_clues === 'dialogue',
           'Use dialogue_overviews only with follow_clues set to dialogue.',
         )
@@ -543,6 +553,7 @@ function registerMemoryContext(
       follow_clues,
       dialogue_overviews,
       dialogue_bytes,
+      linked_bytes,
       search_dialogues,
       ...filters
     }) => {
@@ -575,7 +586,7 @@ function registerMemoryContext(
             evidence,
             follow_clues,
             dialogue_overviews === 'true',
-            Number(dialogue_bytes ?? 3072),
+            Number(linked_bytes ?? dialogue_bytes ?? 3072),
             search_dialogues === 'true',
           )
         : undefined;

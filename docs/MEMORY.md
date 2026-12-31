@@ -216,7 +216,9 @@ When a question depends on more than one note, try the optional `linked` mode of
 }
 ```
 
-This mode uses the same first recall as `auto`, including grouped pins by default. Both modes allow one additional local read with a 3,072-byte tool result. Choose `auto` to keep the first conversation together. Choose `linked` to let paragraphs from several pages compete for that space. A useful reply can be displaced. Neither mode runs for an `as_of_iso` request.
+This mode uses the same first recall as `auto`, including grouped pins by default. Both modes allow one additional local read with a 3,072-byte tool result by default. Choose `auto` to keep the first conversation together. Choose `linked` to let paragraphs from several pages compete for that space. A useful reply can be displaced. Neither mode runs for an `as_of_iso` request.
+
+For a long note, set `"linked_bytes": "8192"` alongside `"follow_clues": "linked"`. This optional decimal string sets a limit of 3,072 to 8,192 UTF-8 bytes for the serialized result of that one extra read. The first recall and all project, time and version checks stay the same. A larger budget can fit an entire clipped paragraph, which can displace shorter passages. Keep the default if you prefer a smaller result. Use `dialogue_bytes` separately for conversations.
 
 The fourth message contains `supplement.status`. When it is `read`, inspect `supplement.evidence.passages`. Every row contains its own wrapped or plain paragraph and single-block `expand` selector. The first row for a page includes the page ID, trust, validity and edition metadata. Later rows with identical metadata may carry `same_page_as`, the **zero-based index of an earlier full row**. Reuse only that row’s metadata. Never reuse its text or selector. The reference cannot point to another reference. Order reflects the search, never chronology. Check each passage in context with its own selector. An inferred connection between notes is only a lead. In particular, a common name cannot establish identity and a proposal cannot establish a final decision.
 
