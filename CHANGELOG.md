@@ -11,6 +11,7 @@
 - In [grouped clue results](docs/MEMORY.md#group-passages-by-page), reuse identical decision windows across hits to leave more room for excerpts. Each citation keeps its own selector and source version.
 - Show the current-only constraints of `read_links` in the MCP tool schema. Distinguish whole-page citations from paragraph selectors for [neighbor reads](docs/MEMORY.md#include-neighbors-from-a-second-page).
 - Set [`linked_bytes`](docs/MEMORY.md#follow-leads-across-several-pages) to give an optional follow-up read more room for long notes. The default stays at 3 KiB.
+- Opt into [shared same-page selectors](docs/MEMORY.md#verify-several-passages-from-one-page) on linked reads. Keep each original passage and the excerpt before filling space saved by grouping. Single-block selectors remain the default.
 - Run the [personal-scope benchmarks](docs/RECALL.md#measure-the-personal-scope) with and without decision checks. Stream the pinned LongMemEval questions to limit peak memory.
 - Skip the historical search when the project has no superseded records. A new partial SQLite index also tracks records missing a replacement link.
 - Follow obsolete names using indexed lookups in the visible supersession chain. Compare retrieval latency and coverage with `npm run bench:projects`.

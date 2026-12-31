@@ -219,7 +219,9 @@ notion-agent-memory doctor
 
 想让智能体自动补读一次，可以向 MCP 提示词 `answer-from-memory` 传入 `{"question":"青松项目的验收改到哪天？","scope":"青松","follow_clues":"auto"}`。它会先按页召回，再从首段出发，尝试补全被截断的文字、查看相邻回复，还会尝试追踪同组段落里新出现的代号或明确改用的名称。例如问题只问展板怎么领取，回复里说“这批展板的代号是银杏”，就能用“银杏”去查另一页的领取记录。若还有空间，系统会在另一页已命中的段落附近查找补充说明。即使首轮只显示了带原文定位的摘要，也可以用它找到旁边的回复。可用 [`npm run bench:auto`](docs/RECALL.md#measure-automatic-reading) 在本地比较补读前后的证据覆盖和传输量。两页共用 3,072 字节的补读上限，分别保留出处。第四条消息说明本次读到了什么或为何跳过。同名记录可能属于不同事项，仍需[核对每条引文](docs/MEMORY.md#ask-for-one-automatic-read)。此选项只适用于当前记忆。
 
-如果线索分散在几页笔记里，可以把上面的参数改为 `"follow_clues":"linked"`，尝试[多页补读](docs/MEMORY.md#follow-leads-across-several-pages)。例如一页写着要领横幅，旁边的回复里才提到寄存处的名称，系统可以用这个名称去找另一页的取件说明。补读限一次，默认 3,072 字节。长文可在 `"follow_clues":"linked"` 旁加 `"linked_bytes":"8192"`。更长的原文可能挤掉短段落，也会增加传给模型的内容。对话中会优先保留首个命中附近的回复。同页段落可通过 `same_page_as` 指向前面一条完整记录，索引从 0 开始。只共用页面信息，请用每段自己的 `expand` 核实原文。如果长段摘要里没有答案，剩余空间还可以容纳一处带原文起止位置的连续片段。请用它自己的引用展开核对上下文。
+如果线索分散在几页笔记里，可以把上面的参数改为 `"follow_clues":"linked"`，尝试[多页补读](docs/MEMORY.md#follow-leads-across-several-pages)。例如一页写着要领横幅，旁边的回复里才提到寄存处的名称，系统可以用这个名称去找另一页的取件说明。补读限一次，默认 3,072 字节。长文可在 `"follow_clues":"linked"` 旁加 `"linked_bytes":"8192"`。更长的原文可能挤掉短段落，也会增加传给模型的内容。对话中会优先保留首个命中附近的回复。同页段落可通过 `same_page_as` 指向前面一条完整记录，索引从 0 开始。默认只共用页面信息，请用每段自己的 `expand` 核实原文。如果长段摘要里没有答案，剩余空间还可以容纳一处带原文起止位置的连续片段。请用它自己的引用展开核对上下文。
+
+同一页有多段证据时，可以在 `"follow_clues":"linked"` 旁加 `"group_page_pins":"true"`。系统先保留原有段落与节选，再让同页最多八个段落共用一条版本化引用，把省下的空间用来补充完整段落。遇到 `chunk_index` 时，按 `same_page_as` 找到前面的完整记录，从它的 `expand.chunk_ids[chunk_index]` 取得该段标识。两个下标都从 0 开始。[核对原文](docs/MEMORY.md#verify-several-passages-from-one-page)时保留整组 `expand` 及原顺序，原页改动后重新检索。
 
 如果会议记录或聊天原文被截断，可以在 MCP 提示词 `answer-from-memory` 中试用 `{"question":"小乔推荐坐哪班船？","scope":"catalog","follow_clues":"dialogue"}`。这个实验选项可能用多页里的完整发言替换间接匹配的段落。对 `supplement.evidence.turns` 中的每条摘录，用 `chunk_id` 找到首轮对应的单段 `expand`，再[核对原文和上下文](docs/MEMORY.md#follow-leads-across-several-pages)。可以[在本地逐题对比两种模式](docs/TRANSCRIPTS.md)，检查多找到了哪些原话，又丢掉了哪些线索。
 

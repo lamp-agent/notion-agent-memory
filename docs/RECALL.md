@@ -274,6 +274,33 @@ For a short reference inside a sentence, include cases where two catalogues reus
 
 For a Chinese title, vary the quote marks, include a longer title containing the same words, add an unrelated page with the same name and change one registration code at a time. Check both a single paragraph mentioning two titles and two separate entries sharing a code. Score a read with both starting pages supplied separately from a question-only run. A changed record may still appear in ordinary search results. Track the paragraphs promoted by the join separately from the final passages and from answer correctness.
 
+### Compare shared page selectors
+
+How much evidence fits if several passages from a page share one citation? The [paired runner](https://github.com/lamp-agent/notion-agent-memory/blob/7e3e719c0be618d0955b72ece227678b326ff491/scripts/bench-linked-pins.mjs) measures the optional [`group_page_pins` format](MEMORY.md#verify-several-passages-from-one-page) on paragraphs. Each question uses one 8 KiB first display with personal scope and decision checks. At each follow-up limit the two arms use the same inputs, with only the grouping option changed. A win requires every marked turn in full after grouping when the ordinary read missed at least one. A loss is the reverse. An excerpt alone earns no full paragraph credit.
+
+| Task                    | Questions | Limit | Complete, ordinary → grouped | Wins / losses | Whole passages, ordinary → grouped | Grouped selectors | Mean reply bytes, ordinary → grouped |
+| ----------------------- | --------: | ----: | ---------------------------: | ------------: | ---------------------------------: | ----------------: | -----------------------------------: |
+| LoCoMo                  |     1,527 | 3 KiB |                    968 → 981 |        13 / 0 |                      6,754 → 8,160 |             3,032 |                    2,888.9 → 2,956.2 |
+| LoCoMo                  |     1,527 | 8 KiB |                1,023 → 1,027 |         4 / 0 |                    17,790 → 19,677 |            10,854 |                    8,029.3 → 8,068.1 |
+| MobileMem retrospective |     1,317 | 3 KiB |                    739 → 743 |         4 / 0 |                      3,294 → 3,522 |             2,172 |                    2,814.6 → 2,803.1 |
+| MobileMem retrospective |     1,317 | 8 KiB |                    936 → 939 |         3 / 0 |                      8,037 → 8,633 |             5,436 |                    7,930.5 → 7,941.7 |
+| MobileMem temporal      |        56 | 3 KiB |                      21 → 21 |         0 / 0 |                          137 → 145 |                99 |                    2,794.3 → 2,786.1 |
+| MobileMem temporal      |        56 | 8 KiB |                      26 → 26 |         0 / 0 |                          337 → 362 |               242 |                    7,910.8 → 7,958.5 |
+
+Counts of passages and selectors cover the follow-up only. The grouped selector count includes individual selectors that remain. Each ordinary passage has one selector. Mean bytes include the serialized tool envelope, with zero for a missing reply. Requests and audit reads are separate. The runner reopens every returned selector, checks block order, text, page, edition and metadata, and requires the original passages and excerpt to survive. It scores the displayed evidence only.
+
+These are development measurements on the same questions at two limits. With 3 KiB the LoCoMo gains appeared in eight of ten conversations. Both MobileMem histories gained retrospective coverage and neither gained temporal coverage. More paragraphs can raise the model input cost. The [earlier reference](#evidence-coverage-in-the-30-preview) still covered more complete questions on several rows. This comparison measures neither answer accuracy nor overall client performance.
+
+Use the same pinned local files and licenses as above. The benchmark uses Node.js 24.22.1 with the default ranking settings. Keep per-question receipts local.
+
+```sh
+node scripts/bench-linked-pins.mjs locomo /path/to/locomo10.json /path/to/LICENSE.txt > page-pins-locomo.json
+node scripts/bench-linked-pins.mjs mobilemem /path/to/mobilemem_data.json > page-pins-mobile.json
+node -p 'require("./page-pins-locomo.json").locomo.summary'
+```
+
+For smaller batches, insert `--group N` before the dataset name. Use each zero-based group once, 0–9 for LoCoMo or 0–1 for MobileMem. The table combines those batches by summing counts and bytes and dividing bytes by the total question count. Verify matching engine, runner and dataset digests first. In each arm a zero-byte request means no eligible plan. A positive request with a zero-byte result records an ineligible read. Both stay in the denominator.
+
 ## Check answers and exact quotations
 
 The answer diagnostic uses 25 synthetic pages and 15 questions with 28 fields. The cases include changed decisions, different projects, insufficient evidence, external material and contradictory records. This is a small functional check. It does not estimate general question-answering accuracy.
