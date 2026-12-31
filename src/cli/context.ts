@@ -8,7 +8,7 @@ import {
   formatContextMarkdown,
   formatContextXml,
 } from '../service/context-brief.js';
-import { cliHome, loadCliEnv } from './env.js';
+import { cliHome, retrievalFallback, loadCliEnv } from './env.js';
 import { cliSelection, projectRead, readProjectPolicy } from '../project-policy.js';
 import { projectFlags } from './scope.js';
 
@@ -62,7 +62,7 @@ export async function runContext(argv: string[], options: ContextOptions = {}): 
     ...options,
     cwd,
     envFile: values['env-file'],
-    ...(values.decisions || values.personal ? { fallback: 'cache' as const } : {}),
+    fallback: retrievalFallback(values),
   });
   const policy = readProjectPolicy(env);
   const request = projectRead(
@@ -103,6 +103,7 @@ export async function runContext(argv: string[], options: ContextOptions = {}): 
       ...(values.decisions ? { decision_context: true } : {}),
       ...(at ? { as_of_iso: at } : {}),
       ...request.options,
+      ...(policy.mode === 'explicit' ? { exact_scope: true } : {}),
       ...(values.query ? { query: values.query } : {}),
       ...(values['context-query'] ? { context_query: values['context-query'] } : {}),
       include_global_core:

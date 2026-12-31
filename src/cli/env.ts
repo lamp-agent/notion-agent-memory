@@ -3,13 +3,14 @@ import { mkdir } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { parseEnv } from 'node:util';
+import { defaultProjectPolicy } from '../project-policy.js';
 
 export interface CliEnvOptions {
   env?: NodeJS.ProcessEnv;
   cwd?: string;
   homeDir?: string;
   envFile?: string | undefined;
-  fallback?: 'missing-config' | 'missing-token' | 'cache' | 'none';
+  fallback?: 'missing-config' | 'missing-token' | 'cache' | 'retrieval' | 'none';
 }
 
 export function cliHome(options: CliEnvOptions = {}) {
@@ -32,8 +33,12 @@ export function discoverEnvFile(options: CliEnvOptions = {}) {
     const settings = readEnvFile(local);
     if (
       (options.fallback === 'cache' ||
-        settings.KB_PROJECT_POLICY !== undefined ||
-        settings.KB_PROJECT_SCOPE !== undefined) &&
+        (options.fallback === 'retrieval' &&
+          (settings.KB_PROJECT_POLICY !== undefined ||
+            settings.KB_PROJECT_SCOPE !== undefined ||
+            (!!settings.NOTION_DATA_SOURCE_ID?.trim() &&
+              ((options.env ?? process.env).KB_PROJECT_POLICY ?? defaultProjectPolicy) ===
+                'explicit')))) &&
       (settings.NOTION_DATA_SOURCE_ID?.trim() || settings.KB_CACHE_PATH?.trim())
     )
       return local;
@@ -47,11 +52,24 @@ export function discoverEnvFile(options: CliEnvOptions = {}) {
   return existsSync(user) ? user : undefined;
 }
 
+// Scope preview and the commands it predicts must select the same file.
+// Server setup still requires a usable token when discovering a profile.
+export function retrievalFallback(flags: {
+  decisions?: boolean | undefined;
+  personal?: boolean | undefined;
+  'all-scopes'?: boolean | undefined;
+}) {
+  return flags.decisions || flags.personal || flags['all-scopes'] ? 'cache' : 'retrieval';
+}
+
 export function loadCliEnv(options: CliEnvOptions = {}) {
   const cwd = options.cwd ?? process.cwd();
   const ambient = options.env ?? process.env;
   const needsFile =
-    options.fallback === 'cache'
+    options.fallback === 'cache' ||
+    (options.fallback === 'retrieval' &&
+      (ambient.KB_PROJECT_SCOPE !== undefined ||
+        (ambient.KB_PROJECT_POLICY ?? defaultProjectPolicy) === 'explicit'))
       ? !ambient.NOTION_DATA_SOURCE_ID?.trim()
       : !ambient.NOTION_TOKEN?.trim() ||
         (options.fallback !== 'missing-token' && !ambient.NOTION_DATA_SOURCE_ID?.trim());

@@ -45,7 +45,12 @@ function blocked(row: Pair, at: string): DecisionCheck | undefined {
   return {
     action: 'confirm_before_use',
     reason,
-    ...(row.prior_trust !== 'external_untrusted' ? { scope: String(row.project) } : {}),
+    // A project comparison must identify the affected scope without
+    // embedding a hidden or expired page's URL in its label.
+    scope:
+      row.prior_trust === 'external_untrusted'
+        ? untrustedEnvelope(String(row.project), 'project scope').text
+        : String(row.project),
     ...(typeof row.beginning === 'string' &&
     row.beginning <= at &&
     typeof row.cutoff === 'string' &&
@@ -70,6 +75,7 @@ export function checkText(check: DecisionCheck) {
   return (
     check.question +
     dates +
+    (check.scope === undefined ? '' : ' Scope ' + JSON.stringify(check.scope) + '.') +
     (check.indexed_boundary ? ' Previously indexed switch ' + check.indexed_boundary + '.' : '')
   );
 }

@@ -375,3 +375,26 @@ test('an exited launcher cannot extend the deadline by leaving a pipe open', {},
   assert.equal(await execute(scratch(t), process.execPath, ['-e', script], '', 600), 'timeout');
   assert.ok(performance.now() - start < 8500);
 });
+
+test('an explicit preview blocks an unselected session before showing any project text', async (t) => {
+  const dir = scratch(t);
+  const w = await world(dir, 'unselected', 'independent', { policy: 'explicit' });
+  const result = await readProtocol(dir, w.task, w);
+  assert.equal(w.bound, false);
+  assert.equal(assertProtocol(w, result, reads(dir)).status, 'pass');
+  assert.equal(observed(reads(dir)).size, 0);
+  assert.throws(() =>
+    assertProtocol(w, { recall: { hits: [] } }, record(dir, { recall: { hits: [] } })),
+  );
+});
+test('a bound handoff checks a conflict with no client scope or opt-in fields', async (t) => {
+  const dir = scratch(t);
+  const w = await world(dir, 'prior-only', 'shared', { policy: 'explicit' });
+  const result = await readProtocol(dir, w.task, w);
+  const [call] = reads(dir).filter((e) => e.index);
+  assert.equal(w.bound, true);
+  assert.equal(call.args.scope, undefined);
+  assert.equal(call.args.decision_context, undefined);
+  assert.ok(result.recall.decision_checks[0].scope.includes('catalog'));
+  assert.equal(assertProtocol(w, result, reads(dir)).status, 'pass');
+});

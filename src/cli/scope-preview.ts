@@ -10,11 +10,16 @@ import {
 } from '../project-policy.js';
 import { memoryWhere } from '../storage/memory-store.js';
 import { offlineSnapshot, unchecked } from '../storage/offline-snapshot.js';
-import { cliHome, loadCliEnv, type CliEnvOptions } from './env.js';
+import { cliHome, retrievalFallback, loadCliEnv, type CliEnvOptions } from './env.js';
 import { projectFlags } from './scope.js';
 
 type TierRow = { scope: string; tier: string };
-function projection(rows: TierRow[], policy: ProjectPolicy, input: ProjectRequest) {
+function projection(
+  rows: TierRow[],
+  policy: ProjectPolicy,
+  input: ProjectRequest,
+  globalCore: boolean,
+) {
   const choice = selectProject(policy, input);
   if ('scope_required' in choice) return choice;
   const projects = (predicate: (r: TierRow) => boolean) => [
@@ -32,13 +37,19 @@ function projection(rows: TierRow[], policy: ProjectPolicy, input: ProjectReques
     };
   const context =
     policy.mode === 'explicit'
-      ? recall
+      ? globalCore && selected
+        ? projects(
+            (r) =>
+              r.scope === selected ||
+              ((r.scope === '' || r.scope === 'global') && r.tier === 'core'),
+          )
+        : recall
       : projects((r) => {
           if (!selected || selected === 'global') return r.scope === '' || r.scope === 'global';
           return (
             r.scope === selected ||
-            (r.scope === '' && r.tier === 'procedural') ||
-            ((r.scope === '' || r.scope === 'global') && r.tier === 'core')
+            (globalCore && r.scope === '' && r.tier === 'procedural') ||
+            (globalCore && (r.scope === '' || r.scope === 'global') && r.tier === 'core')
           );
         });
   return { selection: choice, recall, bootstrap: recall, context, expand: recall };
@@ -54,6 +65,9 @@ export async function scopePreview(argv: string[], options: CliEnvOptions = {}) 
       scope: str,
       'auto-scope': flag,
       personal: flag,
+      decisions: flag,
+      'include-global-core': flag,
+      'no-global': flag,
       'all-scopes': flag,
       'as-of': str,
       'env-file': str,
@@ -69,8 +83,14 @@ export async function scopePreview(argv: string[], options: CliEnvOptions = {}) 
   const at = raw ? new Date(raw).toISOString() : new Date().toISOString();
   const cwd = options.cwd ?? process.cwd();
   const request = projectFlags(values, cwd, true);
-  const legacy = projectFlags(values, cwd, false);
-  const { env } = loadCliEnv({ ...options, envFile: values['env-file'], fallback: 'cache' });
+  const legacy = projectFlags(values, cwd, !!values.decisions);
+  if (values['include-global-core'] && values['no-global'])
+    throw new Error('Choose one global context setting.');
+  const { env } = loadCliEnv({
+    ...options,
+    envFile: values['env-file'],
+    fallback: retrievalFallback(values),
+  });
   const policy = readProjectPolicy(env);
   const { cachePath, dataSourceId, extraDataSourceIds } = loadCacheConfig(env, cliHome(options));
   const report = offlineSnapshot(cachePath, (db) => {
@@ -109,8 +129,13 @@ export async function scopePreview(argv: string[], options: CliEnvOptions = {}) 
       status: 'preview',
       as_of_iso: at,
       configured_policy: policy.mode,
-      legacy: projection(rows, legacyProjects, legacy),
-      explicit: projection(rows, { ...policy, mode: 'explicit' }, request),
+      legacy: projection(rows, legacyProjects, legacy, !values['no-global']),
+      explicit: projection(
+        rows,
+        { ...policy, mode: 'explicit' },
+        request,
+        !!values['include-global-core'],
+      ),
     };
   });
   if (values.json) return JSON.stringify(report);

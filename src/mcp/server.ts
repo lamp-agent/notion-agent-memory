@@ -409,7 +409,9 @@ function registerMemoryContext(
   const markdown = async (input: ContextBriefInput) => {
     const request = projectRead(projects, input);
     if ('scope_required' in request) return request.scope_required.message;
-    return formatContextMarkdown(await compiler(request.options));
+    return formatContextMarkdown(
+      await compiler({ ...request.options, ...(explicit ? { exact_scope: true } : {}) }),
+    );
   };
   const readMarkdown = async (uri: URL, input: ContextBriefInput) => ({
     contents: [{ uri: uri.href, mimeType: 'text/markdown', text: await markdown(input) }],

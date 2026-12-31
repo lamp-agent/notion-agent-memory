@@ -72,7 +72,7 @@ export function projectRead<T extends ProjectRequest>(policy: ProjectPolicy, inp
     choice.kind === 'all'
       ? { ...input, decision_context: true, all_scopes: true, reinforce: false }
       : policy.mode === 'explicit' && choice.kind === 'one'
-        ? { ...input, scope: choice.scope, decision_context: true, exact_scope: true }
+        ? { ...input, scope: choice.scope, decision_context: true }
         : input;
   if (choice.kind === 'all') Reflect.deleteProperty(options, 'context_query');
   return { options };

@@ -49,7 +49,7 @@ To create a new custom env file: notion-agent-memory init -- --env-file <new-pat
 
 Clients: claude-code, codex, cursor, windsurf, claude-desktop, antigravity, openclaw, generic, all`,
   scope:
-    'preview [--scope <name> | --auto-scope | --personal | --all-scopes] [--as-of <time>] [--env-file <path>] [--json]',
+    'preview [--scope <name> | --auto-scope | --personal | --all-scopes] [--no-global | --include-global-core] [--decisions] [--as-of <time>] [--env-file <path>] [--json]',
   context: `[--decisions] [--as-of <time>] [--scope <name> | --auto-scope | --personal] [--cwd <dir>] [--query <text>]
   [--context-query <text>] [--max-tokens <n>] [--no-global | --include-global-core] [--sync-if-stale]
   [--format markdown|json|claude-hook|xml] [--env-file <path>]`,

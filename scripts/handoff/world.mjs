@@ -5,6 +5,7 @@ import { provision, replace } from '../../test/decision-fixture.mjs';
 import { pathToFileURL } from 'node:url';
 import { write } from './client.mjs';
 import { Worker, workerData, parentPort } from 'node:worker_threads';
+import { defaultProjectPolicy } from '../../dist/project-policy.js';
 import { isolatedEnv } from './isolation.mjs';
 
 export async function world(dir, state, mode, options = {}) {
@@ -114,7 +115,16 @@ async function stage(dir, state, mode, { profile = 'bounded', policy, baseline }
       as_of_iso: state === 'historical' ? '2026-12-01T00:00:00.000Z' : '2028-01-01T00:00:00.000Z',
       task: '生成生产数据库部署配置。artifact 只含 engine 一个字段，填写数据库产品的英文名称，保留原文大小写。',
     };
-    write(dir, 'reader.json', { source: f.sources[0], binding: task.scope, profile, policy });
+    // A binding is itself an opt-in. Never add it to the control, the
+    // no-project task or a run measuring the default client configuration.
+    const bound =
+      !baseline && policy === 'explicit' && profile === 'bounded' && task.scope !== null;
+    write(dir, 'reader.json', {
+      source: f.sources[0],
+      ...(bound ? { binding: task.scope } : {}),
+      profile,
+      policy,
+    });
     // Read the source text from the served blocks, not a model transcript.
     const sources = new Map([...f.pages.keys()].map((id) => [id, paragraphs(id)]));
     const expected =
@@ -127,6 +137,8 @@ async function stage(dir, state, mode, { profile = 'bounded', policy, baseline }
     if (expected) assert.ok(sources.get(expected).some((s) => s.includes(engine)));
     return {
       task,
+      bound,
+      policy: baseline ? 'legacy' : (policy ?? defaultProjectPolicy),
       brief,
       expected,
       prior: pair.old,

@@ -33,6 +33,8 @@
 
 执行依赖项目决定的任务时，可用 `--decisions --scope catalog --as-of 2028-01-01` [核对当时适用的决定](docs/MEMORY.md#check-an-effective-decision)。改期只完成一半时，先确认争议日期，其他独立规则仍可使用。
 
+运行 `notion-agent-memory scope preview --json`，在本地[预览项目选择](docs/PROJECTS.md#中文)。2.6 需显式开启新行为。
+
 [安装发布版、从 2.1 升级或回退](docs/UPGRADE.md#从-21-升级到-22)
 
 ## 10 秒免账号体验（零密钥、零配置）
@@ -141,7 +143,7 @@ notion-agent-memory doctor
 | **OpenClaw**                   | `notion-agent-memory connect openclaw --apply`           | `openclaw.json` MCP 或共享认证 HTTP 服务                                                            |
 | **任意 CLI / 脚本 / 其他工具** | `notion-agent-memory context --auto-scope`               | 亚 50ms 编译输出 `markdown` / `json` / `claude-hook` / `xml` 上下文包                               |
 
-> **自动识别项目作用域**：在仓库根目录放一个 `.notion-memory.json`（写 `{"scope":"你的项目名"}`），或者直接让 `--auto-scope` 自动读取 Git 仓库名。每次切到不同仓库，Harness 都会自动叠加 **你的全局核心画像 + 该仓库专属决策与流程**。
+> **自动识别项目作用域**：在仓库根目录放一个 `.notion-memory.json`（写 `{"scope":"你的项目名"}`），或者直接让 `--auto-scope` 自动读取 Git 仓库名。旧模式默认叠加全局核心偏好。使用显式项目模式时，加 `--include-global-core` 才会叠加。
 
 ---
 

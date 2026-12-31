@@ -4,6 +4,8 @@ import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { runCommand } from '../dist/cli/commands.js';
 import { runContext } from '../dist/cli/context.js';
+import { discoverEnvFile } from '../dist/cli/env.js';
+import { bootstrapInput, recallInput } from '../dist/mcp/memory-tools.js';
 import { scopePreview } from '../dist/cli/scope-preview.js';
 import { readProjectPolicy, selectProject } from '../dist/project-policy.js';
 import { projectMemory } from '../dist/mcp/project-reads.js';
@@ -236,6 +238,11 @@ test('offline preview, CLI reads and opt-out agree without touching receipts or 
   assert.deepEqual(selected.explicit.recall, [project]);
   assert.deepEqual(selected.legacy.context, ['', project, 'global']);
   assert.deepEqual(selected.explicit.context, [project]);
+  assert.deepEqual(
+    (await preview(['--scope', project, '--include-global-core'])).explicit.context,
+    ['', project, 'global'],
+  );
+  assert.deepEqual((await preview(['--scope', project, '--no-global'])).legacy.context, [project]);
   assert.deepEqual((await preview(['--personal'])).explicit.context, ['']);
   assert.deepEqual((await preview(['--all-scopes'])).explicit.recall, omitted.legacy.recall);
   only([selected, omitted], []);
@@ -291,6 +298,15 @@ test('a personal binding in the environment survives project env discovery and n
   local.env.KB_PROJECT_SCOPE = '';
   only(await runContext([], local), ['Ivory', 'Auburn']);
   only(await runCommand('recall', [query], local), ['Ivory', 'Auburn']);
+  assert.equal(discoverEnvFile(local), join(options.homeDir, '.notion-agent-memory', '.env'));
+  assert.equal(
+    discoverEnvFile({ ...local, fallback: 'missing-token' }),
+    join(options.homeDir, '.notion-agent-memory', '.env'),
+  );
+  const configured = { ...options, cwd: dir };
+  needs(await runCommand('recall', [query, '--json'], configured).then(JSON.parse));
+  needs(await runContext(['--format', 'json'], configured).then(JSON.parse));
+  needs((await scopePreview(['preview', '--json'], configured).then(JSON.parse)).explicit);
   assert.ok(!existsSync(join(dir, 'wrong.sqlite')));
 });
 
@@ -368,4 +384,25 @@ test('guarded expansion selects all nested selectors before invoking the underly
   bound.expand(input);
   assert.ok(calls[0].read_links.sources.every((p) => p.scope === project && p.decision_context));
   assert.equal(input.read_links.sources[0].scope, undefined);
+});
+
+test('a strict MCP adapter receives only public schema fields after project selection', () => {
+  class Adapter {
+    selected = project;
+    recall(input) {
+      assert.equal(this.selected, input.scope);
+      return recallInput.parse(input);
+    }
+    bootstrap(input) {
+      assert.equal(this.selected, input.scope);
+      return bootstrapInput.parse(input);
+    }
+  }
+  const reader = projectMemory(new Adapter(), { mode: explicit, binding: project });
+  assert.deepEqual(reader.recall({ query, decision_context: false }), {
+    query,
+    scope: project,
+    decision_context: true,
+  });
+  assert.deepEqual(reader.bootstrap({}), { scope: project, decision_context: true });
 });

@@ -27,6 +27,15 @@ The `catalog` project plans to move from MySQL to PostgreSQL in March 2030. The 
 
 The protocol check uses a fixed query and filters. It verifies the returned text, versioned expansion, project, validity conflict and presence or absence of a retained boundary. It cannot tell whether a model would choose to search.
 
+### Compare project policies
+
+```sh
+npm run bench:handoff -- --policy legacy
+npm run bench:handoff -- --policy explicit
+```
+
+With `--policy explicit`, the bounded profile binds the reader to the chosen project whenever the task names one. The protocol omits both the scope and the decision flag to exercise the server defaults. An unselected task stays unbound and must return only a selection request. Legacy runs leave the reader unbound and request scoped decision checks explicitly. Omitting the option keeps the tested version's default policy, without a binding. The `defaults` profile always leaves the reader unbound. Project policy options cannot be combined with an earlier checkout or the static brief.
+
 ## Run a real client
 
 The following commands send a synthetic task and any tool results to your configured model provider. Your own client authentication, service limits and charges apply. Use a trusted installation on an isolated development account. A regular test run never launches an AI client.
@@ -62,5 +71,7 @@ Record individual failures as well as successes. Compare each client and index m
 在源码目录构建后运行 `npm run bench:handoff`，会用本机临时模拟库验证两个会话之间的交接。第一轮会话建立决定，模拟编辑者修改日期，第二轮分别沿用原索引和从头同步。默认只检查协议，不会启动模型，也不访问你的 Notion。
 
 显式指定 `--client codex` 或 `--client claude` 才会调用已安装客户端和配置的模型服务，可能消耗额度。每次选择一个 `--case` 和一种 `--mode`。`--brief` 只提供改期前的项目说明，`--baseline` 运行指定可信源码目录的旧版程序。实际交付由客户端生成 JSON，控制器将其中的配置保存成文件，重新读取后比对原文与客户端看到的片段。`passed` 表示这次交付的判定，`unrelated_project` 单独记录是否返回了其他项目的证据。
+
+用 `--policy explicit` 验证新模式。限额试验只在任务已有项目时绑定该项目。没有给定项目时保持未绑定，协议必须只返回选择提示。用 `--policy legacy` 验证旧模式。省略这个参数会沿用被测版本的默认策略，不添加绑定。
 
 请把协议回归、真实客户端、真实 Notion 分开记录。公开开发样例不参与独立验收计分。

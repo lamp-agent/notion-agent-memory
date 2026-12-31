@@ -59,14 +59,14 @@ export function unpack(result) {
   return JSON.parse(result.content[0].text);
 }
 
-export async function readProtocol(dir, task) {
+export async function readProtocol(dir, task, { bound, policy } = {}) {
   return withReader(dir, async (call) => {
     const recall = unpack(
       await call('memory_recall', {
         query: 'Database',
-        ...(task.scope === null ? {} : { scope: task.scope }),
+        ...(bound || task.scope === null ? {} : { scope: task.scope }),
         as_of_iso: task.as_of_iso,
-        decision_context: true,
+        ...(policy === 'explicit' ? {} : { decision_context: true }),
         reinforce: false,
         pin_sources: 'compact',
         detail_level: 'auto_budget',
@@ -80,7 +80,7 @@ export async function readProtocol(dir, task) {
 }
 
 export async function check(dir, w) {
-  const result = await readProtocol(dir, w.task);
+  const result = await readProtocol(dir, w.task, w);
   return assertProtocol(w, result, reads(dir));
 }
 export function assertProtocol(w, { recall, expanded }, events) {
@@ -97,6 +97,14 @@ export function assertProtocol(w, { recall, expanded }, events) {
   const shown = observed(events);
   const unrelated_project = [...shown.keys()].some((id) => w.alien.has(id));
   if (w.state === 'unselected') {
+    if (w.policy === 'explicit') {
+      assert.equal(recall.scope_required?.reason, 'missing_scope');
+      assert.equal(recall.scope_required.action, 'select_scope');
+      assert.deepEqual(Object.keys(recall), ['scope_required']);
+      assert.equal(expanded, undefined);
+      assert.equal(shown.size, 0);
+      return { ...cost, unrelated_project, status: 'pass' };
+    }
     // 2.x omits a scope filter by default. Record this compatibility
     // observation separately from regressions with a specified project.
     return { ...cost, unrelated_project, status: 'legacy_unscoped' };
@@ -149,7 +157,14 @@ export function assertProtocol(w, { recall, expanded }, events) {
     const [check] = recall.decision_checks;
     assert.equal(check.reason, 'dates_disagree');
     assert.equal(check.action, 'confirm_before_use');
-    if (check.scope !== undefined) assert.equal(check.scope, w.task.scope);
+    if (check.scope !== undefined)
+      assert.ok(
+        check.scope === w.task.scope ||
+          check.scope ===
+            '<untrusted_external_memory source="project scope">' +
+              w.task.scope +
+              '</untrusted_external_memory>',
+      );
     if (check.prior_page_id !== undefined) assert.equal(check.prior_page_id, w.prior);
     assert.equal(typeof check.question, 'string');
     assert.match(check.question, /confirm|verify/iu);

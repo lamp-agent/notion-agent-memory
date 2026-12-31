@@ -1,5 +1,11 @@
 # Upgrade and rollback
 
+## 2.6 preview
+
+Test [explicit project selection](PROJECTS.md) before changing any client default. Run `scope preview --json` from the directory used by a session hook. Test unselected, bound, personal and cross-project reads. Set `KB_PROJECT_POLICY=explicit` in one client first. To switch back, remove `KB_PROJECT_SCOPE`, set `KB_PROJECT_POLICY=legacy` and restart. Keep the existing data sources and write receipts. The [2.5 handoff benchmark](HANDOFF.md) is a source-only development tool.
+
+试用前先运行 `scope preview --json`，确认启动钩子的工作目录与配置文件。先在一个客户端上试用[显式选择项目](PROJECTS.md#中文)。回退时删除绑定，设为旧模式并重启。用原来的操作标识和完整请求核对未决写入，保留所有回执。
+
 ## 2.4
 
 Follow the installation steps below with `notion-memory-mcp-2.4.0.tgz`. Enable [decision checks](MEMORY.md#check-an-effective-decision) per request. Omit `decision_context` and `--decisions` to return to the earlier output. Obtain new citations after switching versions. No cache migration is needed from 2.3.

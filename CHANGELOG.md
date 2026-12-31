@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.6.0 (in development)
+
+- [Preview project selection](docs/PROJECTS.md) locally with `scope preview`. Opt in to binding and explicit selection across CLI, MCP, memory prompts, resources and HTTP reads. Unchanged 2.x profiles keep their existing defaults.
+- Select personal memory without passing an empty shell argument. Compare projects on an unbound client with labeled, project-specific citations, without reinforcement or reminder consumption.
+- Run the public handoff cases with `--policy explicit` and `--policy legacy` to check both behaviors.
+
 ## 2.5.0 (in development)
 
 - Add a source-only [handoff benchmark](docs/HANDOFF.md) with shared and independent indexes. Model calls require a client, case and mode. Compare a static project brief, an earlier checkout and the candidate.

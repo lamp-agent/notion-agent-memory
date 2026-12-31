@@ -14,6 +14,7 @@ const { values: opts } = parseArgs({
     mode: { type: 'string' },
     model: { type: 'string' },
     brief: { type: 'boolean' },
+    policy: { type: 'string' },
     baseline: { type: 'string' },
     profile: { type: 'string', default: 'bounded' },
     help: { type: 'boolean' },
@@ -24,7 +25,7 @@ npm run bench:handoff -- --case confirmed --mode independent --client codex
 --case ${states.join('|')}
 --mode ${modes.join('|')}
 --client codex|claude [--model NAME] [--profile bounded|defaults]
-[--brief | --baseline PATH_TO_TRUSTED_BUILT_CHECKOUT]
+[--brief | --baseline PATH_TO_TRUSTED_BUILT_CHECKOUT | --policy explicit|legacy]
 
 Without --client, run the deterministic local protocol regression.
 An explicit client invokes your installed CLI and its configured model.
@@ -42,6 +43,8 @@ if (
   !['bounded', 'defaults'].includes(opts.profile) ||
   (opts.brief && opts.baseline !== undefined) ||
   opts.baseline === '' ||
+  (opts.policy !== undefined &&
+    (opts.brief || opts.baseline !== undefined || !['explicit', 'legacy'].includes(opts.policy))) ||
   (!live && (opts.profile !== 'bounded' || opts.brief || opts.baseline !== undefined))
 )
   throw new Error(help);
@@ -61,6 +64,10 @@ for (const mode of opts.mode ? [opts.mode] : modes) {
     };
     try {
       const demo = await world(dir, state, mode, opts);
+      if (control === 'candidate') {
+        result.policy = demo.policy;
+        result.bound = demo.bound;
+      }
       if (live) {
         const brief = opts.brief ? demo.brief : undefined;
         const run = await runClient({

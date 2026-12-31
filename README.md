@@ -31,6 +31,8 @@ Correct a decision on your phone. After the next sync, your agent can find it lo
 
 ---
 
+[Preview project selection](docs/PROJECTS.md) on a synced cache with `notion-agent-memory scope preview --json`. In 2.6 the new behavior is opt-in.
+
 [Install a release or upgrade from 2.1](docs/UPGRADE.md)
 
 For a dated task, [check which decision applies](docs/MEMORY.md#check-an-effective-decision) with `--decisions --scope catalog --as-of 2028-01-01`.
@@ -141,7 +143,7 @@ notion-agent-memory doctor
 | **OpenClaw**                | `notion-agent-memory connect openclaw --apply`           | `openclaw.json` MCP server or shared authenticated HTTP daemon                                                            |
 | **Any CLI / Hook / Script** | `notion-agent-memory context --auto-scope`               | Sub-50 ms compiled brief in `markdown`, `json`, `claude-hook`, or `xml`                                                   |
 
-> **Auto-Scope Detection:** Place `{ "scope": "my-project" }` in `.notion-memory.json` at any repo root (or let `--auto-scope` infer it from Git origin / folder name). Every session automatically layers your **Global User Core Profile** on top of that repository's **Project Context**.
+> **Auto-Scope Detection:** Place `{ "scope": "my-project" }` in `.notion-memory.json` at any repo root (or let `--auto-scope` infer it from Git origin / folder name). In legacy mode the session brief adds global preferences. In explicit mode request them with `--include-global-core`.
 
 ---
 

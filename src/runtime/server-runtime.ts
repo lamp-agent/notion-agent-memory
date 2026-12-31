@@ -113,7 +113,7 @@ export async function runServer(standalone = false, env: NodeJS.ProcessEnv = pro
     bootstrap: async (input) => {
       const warnings = await syncWarnings(input.sync_if_stale);
       const result = ranking.bootstrap(
-        input,
+        config.projects.mode === 'explicit' ? { ...input, exact_scope: true } : input,
         input.context_query ? await prospective.prepare(input) : undefined,
       );
       if (!warnings.length) return result;
