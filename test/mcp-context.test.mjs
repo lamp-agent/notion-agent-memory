@@ -425,3 +425,43 @@ test('answer-from-memory follows clues only on explicit current requests and pre
   );
   assert.deepEqual(calls.at(-2), { ...calls[0], as_of_iso });
 });
+
+test('custom adapters keep the requested decision window for each bootstrap read', async (t) => {
+  const inputs = [];
+  const at = '2028-01-01T00:00:00.000Z';
+  const rpc = await connect(
+    t,
+    createMcpServer(
+      {},
+      false,
+      {
+        recall(input) {
+          inputs.push(input);
+          return { hits: [] };
+        },
+        bootstrap(input) {
+          inputs.push(input);
+          return {
+            context:
+              input.as_of_iso === at && input.decision_context
+                ? ''
+                : '[core ' + randomUUID() + '] Disputed choice',
+          };
+        },
+      },
+      { toolset: 'minimal' },
+    ),
+  );
+  const reply = await rpc('prompts/get', {
+    name: 'load-user-context',
+    arguments: { scope: 'catalog', as_of_iso: at, decision_context: 'true', task: 'Database' },
+  });
+  const prompt = reply.result.messages.at(-1).content.text;
+  assert.doesNotMatch(prompt, /Disputed choice/);
+  assert.ok(inputs.length >= 2);
+  for (const request of inputs) {
+    assert.equal(request.as_of_iso, at);
+    assert.equal(request.decision_context, true);
+    assert.equal(request.context_query, undefined);
+  }
+});

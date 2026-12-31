@@ -23,9 +23,9 @@ const request = {
 const recall = (app, options = {}) => app.call('memory_recall', { ...request, ...options });
 const sync = (app) => app.call('kb_sync', { mode: 'full' });
 
-async function scenario(t) {
+async function scenario(t, freshCache = false) {
   const f = await provision(t);
-  const app = await f.launch({ models: false });
+  const app = await f.launch({ models: false, freshCache });
   const { old, next } = await replace(app, scope, future, 'PostgreSQL');
   const other = await replace(app, 'billing', future, 'SQLite');
   const separate = await app.call('memory_remember', {
@@ -411,5 +411,40 @@ test('opted-in CLI reads preserve exact project names and discover a token-free 
       assert.match(output, /padded/);
       assert.doesNotMatch(output, /backups use/);
     }
+  }
+});
+
+test('bootstrap checks both ends when a core successor starts before the original page', async (t) => {
+  const { app, f, old, next, edit, options } = await scenario(t, true);
+  for (const id of [old, next]) {
+    const p = f.pages.get(id);
+    p.created_by = p.last_edited_by = f.actors.person;
+    p.properties.Tier.select = { name: 'core' };
+    p.last_edited_time = f.time();
+  }
+  f.pages.get(old).properties['Valid From'].date = { start: '2029-01-01T00:00:00.000Z' };
+  edit(next, moved);
+  await app.stop();
+  const cold = await f.launch({ models: false, writes: false });
+  await sync(cold);
+  const query = 'PostgreSQL';
+  const search = await recall(cold, { query });
+  assert.equal(search.decision_checks[0].reason, 'invalid_interval');
+  assert.deepEqual(search.hits, []);
+  const boot = await cold.call('memory_bootstrap', {
+    scope,
+    as_of_iso: between,
+    decision_context: true,
+  });
+  assert.doesNotMatch(boot.context, /MySQL|PostgreSQL|SQLite/);
+  assert.match(boot.warnings.join(' '), /Confirm/);
+  await cold.stop();
+  for (const args of [[], ['--query', 'Database']]) {
+    const brief = await runContext(
+      [...args, '--scope', scope, '--as-of', between, '--decisions'],
+      options,
+    );
+    assert.doesNotMatch(brief, /MySQL|PostgreSQL|SQLite/);
+    assert.match(brief, /Confirm/);
   }
 });

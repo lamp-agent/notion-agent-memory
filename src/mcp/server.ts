@@ -344,6 +344,8 @@ function legacyContextSource(memory: MemoryTools): ContextBriefSource {
         const result = (await memory.bootstrap({
           scope: sourceScope,
           max_tokens: context ? alertBudget : max,
+          ...(input.as_of_iso === undefined ? {} : { as_of_iso: input.as_of_iso }),
+          ...(input.decision_context ? { decision_context: true } : {}),
           ...(context ? { context_query: context } : {}),
         })) as ReturnType<MemoryRanking['bootstrap']>;
         for (const line of result.context.split('\n')) {

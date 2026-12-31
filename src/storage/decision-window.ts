@@ -98,7 +98,7 @@ export class DecisionWindow {
     this.project = db.prepare(allowed + ' ORDER BY old.page_id');
     this.core = db.prepare(
       allowed +
-        " AND (old.memory_tier='core' OR next.memory_tier='core') AND old.valid_from<=? ORDER BY old.page_id",
+        " AND (old.memory_tier='core' OR next.memory_tier='core') AND (old.valid_from<=? OR next.valid_from<=?) ORDER BY old.page_id",
     );
     this.selected = db.prepare(`SELECT s.scope,s.trust_tier,s.synced_at,s.valid_from,s.valid_until,
       s.last_edited_time,s.raw_properties_json FROM sources s
@@ -115,7 +115,7 @@ export class DecisionWindow {
     const pairs = ids
       ? this.byPage.iterate(...args, list, list)
       : coreOnly
-        ? this.core.iterate(...args, at)
+        ? this.core.iterate(...args, at, at)
         : this.project.iterate(...args);
     for (const row of pairs) {
       let item = blocked(row, at);
