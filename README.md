@@ -237,7 +237,7 @@ To [follow clues across notes](docs/MEMORY.md#follow-clues-across-notes), set `f
 
 ## Measured Benchmarks
 
-[Measure a session handoff](docs/HANDOFF.md) with a disposable Notion fixture. Check whether the next session delivers the right configuration and can support it with a visible quotation. The default run is local. Real clients require an explicit option.
+[Measure a session handoff](docs/HANDOFF.md) with a disposable Notion fixture. Check whether the next session delivers the right configuration and can support it with a visible quotation. The default run is local. Real clients require an explicit option. See [the frozen Codex trial](docs/HANDOFF-RESULTS.md) for delivery scores, costs and pending checks.
 
 [Run the offline recall benchmarks](docs/RECALL.md) to check page coverage and measure how often complete supporting passages reach the agent within 8 KiB on LongMemEval_S and LoCoMo10. The [time-bounded MobileMem check](docs/RECALL.md#check-earlier-evidence-at-the-time-of-a-question) measures whether earlier sessions still contribute evidence when the newest message also matches.
 

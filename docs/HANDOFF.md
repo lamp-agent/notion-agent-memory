@@ -2,6 +2,8 @@
 
 A successful search can still lead to the wrong deployment. This source-only benchmark checks the delivered JSON, its project and business date, and the exact evidence available to the second session. The default command runs locally with synthetic data. No Notion account, model, or client is required.
 
+See [results from the frozen development build](HANDOFF-RESULTS.md) for a real Codex comparison, including failures and the remaining verification gaps.
+
 ## Reproduce the protocol
 
 From a source checkout with Node.js 24.22.1 or newer, run
