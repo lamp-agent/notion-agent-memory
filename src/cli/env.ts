@@ -9,7 +9,7 @@ export interface CliEnvOptions {
   cwd?: string;
   homeDir?: string;
   envFile?: string | undefined;
-  fallback?: 'missing-config' | 'missing-token' | 'none';
+  fallback?: 'missing-config' | 'missing-token' | 'cache' | 'none';
 }
 
 export function cliHome(options: CliEnvOptions = {}) {
@@ -31,6 +31,11 @@ export function discoverEnvFile(options: CliEnvOptions = {}) {
   if (existsSync(local)) {
     const settings = readEnvFile(local);
     if (
+      options.fallback === 'cache' &&
+      (settings.NOTION_DATA_SOURCE_ID?.trim() || settings.KB_CACHE_PATH?.trim())
+    )
+      return local;
+    if (
       settings.NOTION_TOKEN?.trim() &&
       (options.fallback === 'missing-token' || settings.NOTION_DATA_SOURCE_ID?.trim())
     )
@@ -44,8 +49,10 @@ export function loadCliEnv(options: CliEnvOptions = {}) {
   const cwd = options.cwd ?? process.cwd();
   const ambient = options.env ?? process.env;
   const needsFile =
-    !ambient.NOTION_TOKEN?.trim() ||
-    (options.fallback !== 'missing-token' && !ambient.NOTION_DATA_SOURCE_ID?.trim());
+    options.fallback === 'cache'
+      ? !ambient.NOTION_DATA_SOURCE_ID?.trim()
+      : !ambient.NOTION_TOKEN?.trim() ||
+        (options.fallback !== 'missing-token' && !ambient.NOTION_DATA_SOURCE_ID?.trim());
   const envFile =
     options.envFile !== undefined
       ? resolve(cwd, options.envFile)

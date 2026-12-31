@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { readFileSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
@@ -75,6 +75,10 @@ test('explicit project inspection of live and closed caches requires a real matc
     relationship: 'completed_supersede',
   });
   assert.equal(item.pages, undefined);
+  assert.equal(
+    (await audit([...flags.slice(0, -1), ' catalog ', '--show-pages', '--json'])).status,
+    'empty_scope',
+  );
   const plain = await audit(flags);
   assert.match(plain, /Candidate end 2030/);
   for (const id of [old, next, other.old, other.next, f.sources[0]]) {
@@ -236,25 +240,62 @@ test('an empty, excluded, unsynced, damaged or incompatible cache never receives
 test('a symlink to a live cache must observe the same committed WAL as the real path', async (t) => {
   const f = await provision(t);
   const store = new SqliteStore(f.cache);
-  t.after(() => store.close());
-  store.bind(f.sources[0]);
-  const alias = join(dirname(f.cache), 'alias cache #1.sqlite');
   try {
-    symlinkSync(f.cache, alias, 'file');
-  } catch (e) {
-    if (process.platform === 'win32' && e.code === 'EPERM')
-      return t.skip('File symlinks unavailable');
-    throw e;
-  }
-  const db = new DatabaseSync(f.cache);
-  try {
-    db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
-    assert.equal((await inspection(f)()).status, 'not_synced');
-    store.setState('last_content_sync_at:' + f.sources[0], end);
-    const actual = await inspection(f)();
-    assert.equal(actual.status, 'empty_scope');
-    assert.deepEqual(await inspection({ ...f, cache: alias })(), actual);
+    store.bind(f.sources[0]);
+    const alias = join(dirname(f.cache), 'alias cache #1.sqlite');
+    try {
+      symlinkSync(f.cache, alias, 'file');
+    } catch (e) {
+      if (process.platform === 'win32' && e.code === 'EPERM')
+        return t.skip('File symlinks unavailable');
+      throw e;
+    }
+    const db = new DatabaseSync(f.cache);
+    try {
+      db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+      assert.equal((await inspection(f)()).status, 'not_synced');
+      store.setState('last_content_sync_at:' + f.sources[0], end);
+      const actual = await inspection(f)();
+      assert.equal(actual.status, 'empty_scope');
+      assert.deepEqual(await inspection({ ...f, cache: alias })(), actual);
+    } finally {
+      db.close();
+    }
   } finally {
-    db.close();
+    store.close();
+  }
+});
+
+test('offline project settings without a token do not fall through to a different home registry', async (t) => {
+  const f = await provision(t);
+  const homeDir = dirname(f.cache),
+    cwd = join(homeDir, 'project');
+  const dir = join(homeDir, '.notion-agent-memory');
+  mkdirSync(cwd);
+  mkdirSync(dir, { recursive: true });
+  const store = new SqliteStore(f.cache);
+  try {
+    store.bind(f.sources[0]);
+  } finally {
+    store.close();
+  }
+  writeFileSync(
+    join(dir, '.env'),
+    'NOTION_TOKEN=fixture-notion\nNOTION_DATA_SOURCE_ID=' +
+      f.sources[0] +
+      '\nKB_CACHE_PATH=' +
+      f.cache,
+  );
+  writeFileSync(
+    join(cwd, '.env'),
+    'NOTION_DATA_SOURCE_ID=' + f.sources[1] + '\nKB_CACHE_PATH=missing.sqlite',
+  );
+  for (const args of [[], ['--env-file', '.env']]) {
+    const raw = await runCommand('doctor', [...flags, '--json', ...args], {
+      cwd,
+      homeDir,
+      env: {},
+    });
+    assert.equal(JSON.parse(raw).status, 'missing_cache');
   }
 });

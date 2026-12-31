@@ -330,14 +330,9 @@ export async function runCommand(
     if (values.decisions || values.scope !== undefined || values['show-pages']) {
       if (!values.offline || !values.decisions || !values.scope?.trim())
         throw new Error('Use doctor --offline --decisions --scope <name> [--show-pages].');
-      const s = settings(values['env-file'], options);
-      const { cachePath, dataSourceId } = loadCacheConfig(s.env, s.homeDir);
-      const result = auditDecisions(
-        cachePath,
-        dataSourceId,
-        values.scope.trim(),
-        !!values['show-pages'],
-      );
+      const { env } = loadCliEnv({ ...options, envFile: values['env-file'], fallback: 'cache' });
+      const { cachePath, dataSourceId } = loadCacheConfig(env, cliHome(options));
+      const result = auditDecisions(cachePath, dataSourceId, values.scope, !!values['show-pages']);
       if (!result.ok) options.onUnhealthy?.();
       return values.json ? JSON.stringify(result) : auditText(result);
     }
