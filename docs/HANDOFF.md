@@ -41,6 +41,21 @@ npm run bench:handoff -- --policy explicit
 
 With `--policy explicit`, the bounded profile binds the reader to the chosen project whenever the task names one. The protocol omits both the scope and the decision flag to exercise the server defaults. An unselected task stays unbound and must return only a selection request. Legacy runs leave the reader unbound and request scoped decision checks explicitly. Omitting the option keeps the tested version's default policy, without a binding. The `defaults` profile always leaves the reader unbound. Project policy options cannot be combined with an earlier checkout or the static brief.
 
+## Check Claude Code transport locally
+
+Use this optional check to diagnose the path between an installed Claude Code client and the two MCP tools. A loopback server issues fixed recall and expansion requests. The test compares the text the client sends back with the bridge log and checks the saved transcript. It intentionally returns an unusable placeholder at the end. A successful check requires the grader to reject it.
+
+Use a trusted native `claude` executable (`claude.exe` on Windows). Give the command its absolute path. In a built source checkout, for example, run
+
+```sh
+node scripts/check-claude-transport.mjs --claude /usr/bin/claude --case confirmed --mode independent
+node scripts/check-claude-transport.mjs --claude /usr/bin/claude --case prior-only --mode shared --policy explicit
+```
+
+Omit the case and mode for all 14 combinations. Repeat with `--policy explicit` to exercise bound reads wherever the task names a scope. The unselected case stays unbound. The script stops on the first failure. Look for `transport_ok: true`, `transcript_verified: true` and `placeholder_rejected: true`. The field `model_score` is always `null`. A transport pass does not count as a model handoff.
+
+The script uses a temporary home, a dummy API key and an endpoint on `127.0.0.1`. It withholds inherited provider settings. This setup was tested with Claude Code 2.1.332 on Linux. It does not enforce network isolation on an external program. If you need a network guarantee, run the check with external access disabled and loopback available. Ordinary tests use synthetic frames and never start Claude Code.
+
 ## Run a real client
 
 The following commands send a synthetic task and any tool results to your configured model provider. Your own client authentication, service limits and charges apply. Use a trusted installation on an isolated development account. A regular test run never launches an AI client.
@@ -87,6 +102,8 @@ Record individual failures as well as successes. Compare each client and index m
 ## 中文
 
 在源码目录构建后运行 `npm run bench:handoff`，会用本机临时模拟库验证两个会话之间的交接。第一轮会话建立决定，模拟编辑者修改日期，第二轮分别沿用原索引和从头同步。默认只检查协议，不会启动模型，也不访问你的 Notion。
+
+还可以单独[复测 Claude Code 的本地传输](#check-claude-code-transport-locally)。指定可信的客户端绝对路径，使用临时主目录和本地固定回复。`transport_ok` 表示工具请求、回传正文、原文引用与测试记录相符。评分器必须拒绝占位交付，`model_score` 始终为空。需要保证没有外网访问时，请在只允许回环通信的环境中运行。
 
 显式指定 `--client codex` 或 `--client claude` 才会调用已安装客户端和配置的模型服务，可能消耗额度。每次选择一个 `--case` 和一种 `--mode`。`--brief` 只提供改期前的项目说明，`--baseline` 运行指定可信源码目录的旧版程序。实际交付由客户端生成 JSON，控制器将其中的配置保存成文件，重新读取后比对原文与客户端看到的片段。`passed` 表示这次交付的判定，`unrelated_project` 单独记录是否返回了其他项目的证据。
 

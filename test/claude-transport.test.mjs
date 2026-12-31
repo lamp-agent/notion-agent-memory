@@ -1,0 +1,145 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { join, resolve } from 'node:path';
+import { tmpdir } from 'node:os';
+import { clientEnv, exchange, localEndpoint } from '../scripts/check-claude-transport.mjs';
+
+const exe = resolve(tmpdir(), process.platform === 'win32' ? 'claude.exe' : 'claude');
+const task = { scope: 'catalog', as_of_iso: '2028-01-01T00:00:00.000Z' };
+const input = (...items) => ({
+  tools: ['memory_recall', 'memory_expand'].map((name) => ({ name: 'mcp__notebook__' + name })),
+  messages: items.map((r) => ({ role: 'user', content: [r] })),
+});
+function receipt(sent, text, index) {
+  return {
+    received: { type: 'tool_result', tool_use_id: sent.id, content: [{ type: 'text', text }] },
+    row: { index, tool: sent.name.slice('mcp__notebook__'.length), args: sent.input, text },
+  };
+}
+const pin = { scope: 'catalog', chunk_ids: ['block:example'], expected_version: 'pinned' };
+const firstText = JSON.stringify({ hits: [{ expand: pin }] });
+
+test('local transport starts with a temporary profile and only a loopback message endpoint', () => {
+  const home = join(tmpdir(), 'test-profile');
+  const e = clientEnv(home, exe, 14321);
+  assert.equal(e.HOME, home);
+  assert.equal(e.USERPROFILE, home);
+  assert.equal(e.CLAUDE_CONFIG_DIR, join(home, '.claude'));
+  assert.equal(e.ANTHROPIC_BASE_URL, 'http://127.0.0.1:14321');
+  for (const name of ['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY'])
+    assert.equal(e[name], e.ANTHROPIC_BASE_URL);
+  assert.equal(e.ANTHROPIC_API_KEY, 'local-synthetic-test-only');
+  for (const name of ['ANTHROPIC_AUTH_TOKEN', 'NODE_OPTIONS', 'NOTION_TOKEN', 'KB_CACHE_PATH'])
+    assert(!Object.hasOwn(e, name));
+  assert.throws(() => clientEnv(home, 'claude', 1));
+  assert.throws(() => clientEnv(home, join(home, 'another'), 1));
+  for (const invalid of [0, -1, 65536, 1.5, '8080'])
+    assert.throws(() => clientEnv(home, exe, invalid));
+});
+
+test('fixed requests reuse the exact selector and match both client returns to the bridge', () => {
+  const x = exchange(task, false);
+  const first = x.next(input(), []);
+  assert.equal(first.name, 'mcp__notebook__memory_recall');
+  assert.equal(first.input.scope, task.scope);
+  const a = receipt(first, firstText, 1);
+  const second = x.next(input(a.received), [a.row]);
+  assert.equal(second.name, 'mcp__notebook__memory_expand');
+  assert.deepEqual(second.input, pin);
+  const b = receipt(second, '{}', 2);
+  b.received.content = '{}';
+  assert.throws(() => x.check());
+  const answer = x.next(input(a.received, b.received), [a.row, b.row]);
+  assert.equal(JSON.parse(answer.text).artifact, null);
+  assert.equal(x.check(), 2);
+  assert.throws(() => x.next(input(a.received, b.received), [a.row, b.row]));
+});
+
+test('a selection request ends the script without an expansion, binding never injects a fallback scope', () => {
+  for (const [scope, bound, expected] of [
+    [null, false, undefined],
+    ['catalog', true, undefined],
+    ['', false, ''],
+  ]) {
+    const x = exchange({ ...task, scope }, bound);
+    const first = x.next(input(), []);
+    assert.equal(first.input.scope, expected);
+    assert.equal(Object.hasOwn(first.input, 'scope'), expected !== undefined);
+    assert(!Object.hasOwn(first.input, 'decision_context'));
+    const a = receipt(first, '{"scope_required":{"action":"select_scope"}}', 1);
+    assert.equal(x.next(input(a.received), [a.row]).type, 'text');
+    assert.equal(x.check(), 1);
+  }
+});
+
+test('an incorrect call ID, project, order or text cannot count as successful transport', () => {
+  for (const change of [
+    (a) => (a.received.tool_use_id = 'different'),
+    (a) => (a.received.content[0].text = 'different'),
+    (a) => (a.received.is_error = true),
+    (a) => (a.row.args.scope = 'other'),
+    (a) => (a.row.index = 2),
+    (a) => (a.row.error = true),
+    (a) => (a.row.tool = 'memory_expand'),
+    (a) => a.received.content.push({ type: 'text', text: 'extra' }),
+  ]) {
+    const x = exchange(task, false);
+    const a = receipt(x.next(input(), []), firstText, 1);
+    change(a);
+    assert.throws(() => x.next(input(a.received), [a.row]));
+    assert.throws(() => x.check());
+  }
+  const x = exchange(task, false);
+  const unknown = input();
+  unknown.tools.push({ name: 'mcp__other__memory_recall' });
+  assert.throws(() => x.next(unknown, []));
+  assert.throws(() => x.check());
+});
+
+test('the local endpoint can emit text and streamed tool arguments without launching a client', async (t) => {
+  const endpoint = await localEndpoint(({ stream }) =>
+    stream
+      ? {
+          type: 'tool_use',
+          name: 'mcp__notebook__memory_recall',
+          id: 'test',
+          input: { query: '数据库' },
+        }
+      : { type: 'text', text: 'local' },
+  );
+  t.after(() => endpoint.close());
+  const env = clientEnv(tmpdir(), exe, endpoint.port);
+  const send = (stream, key = env.ANTHROPIC_API_KEY) =>
+    fetch(env.ANTHROPIC_BASE_URL + '/v1/messages?test=1', {
+      method: 'POST',
+      headers: { 'x-api-key': key },
+      body: JSON.stringify({ model: 'local-test', stream }),
+    });
+  const text = await send(false);
+  assert.equal(text.status, 200);
+  assert.deepEqual((await text.json()).content, [{ type: 'text', text: 'local' }]);
+  const stream = await send(true);
+  assert.equal(stream.headers.get('content-type'), 'text/event-stream');
+  const events = (await stream.text())
+    .split('\n')
+    .filter((s) => s.startsWith('data: '))
+    .map((s) => JSON.parse(s.slice(6)));
+  assert.deepEqual(
+    events.map((e) => e.type),
+    [
+      'message_start',
+      'content_block_start',
+      'content_block_delta',
+      'content_block_stop',
+      'message_delta',
+      'message_stop',
+    ],
+  );
+  assert.deepEqual(JSON.parse(events[2].delta.partial_json), { query: '数据库' });
+  assert.equal(events[4].delta.stop_reason, 'tool_use');
+  endpoint.check();
+  const failed = await send(false, 'different-test-value');
+  assert.equal(failed.status, 400);
+  assert.equal(await failed.text(), '');
+  assert.throws(() => endpoint.check());
+});
