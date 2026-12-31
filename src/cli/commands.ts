@@ -23,8 +23,8 @@ import { auditDecisions, auditText } from './decision-audit.js';
 import { detectHarnesses } from './connect.js';
 import { cliHome, loadCliEnv } from './env.js';
 import { parseNotionId } from './notion-id.js';
-import { cliSelection, projectRead, readProjectPolicy } from '../project-policy.js';
-import { projectFlags, resolveScope } from './scope.js';
+import { cliSelection, projectRead, readProjectPolicy, selectProject } from '../project-policy.js';
+import { projectFlags } from './scope.js';
 
 type Command = 'status' | 'doctor' | 'sync' | 'remember' | 'recall';
 interface Options {
@@ -86,10 +86,12 @@ function settings(
   envFile: string | undefined,
   options: Options,
   fallback: 'retrieval' | 'missing-config' = 'missing-config',
+  guardProfile?: boolean,
 ) {
   const { env, envFile: path } = loadCliEnv({
     ...options,
     envFile,
+    guardProfile,
     fallback,
   });
   const homeDir = cliHome(options);
@@ -379,6 +381,7 @@ export async function runCommand(
       allowPositionals: true,
       options: {
         ...scoped,
+        personal: boolFlag,
         title: stringFlag,
         tier: stringFlag,
         status: stringFlag,
@@ -402,7 +405,14 @@ export async function runCommand(
     )
       throw new Error('--importance must be a number from 0 to 1');
     const s = settings(values['env-file'], options);
-    const scope = resolveScope(values.scope, !!values['auto-scope'], s.cwd);
+    // A binding controls reads only. Preserve an explicitly supplied project
+    // exactly as recall does. Keep the 2.x request hash for legacy retries.
+    const { mode } = readProjectPolicy(s.env);
+    const { scope } = projectFlags(values, s.cwd, mode === 'explicit');
+    if (scope !== undefined) {
+      const selection = selectProject({ mode }, { scope });
+      if ('scope_required' in selection) throw new Error(selection.scope_required.message);
+    }
     if (s.env.KB_ENABLE_WRITES?.trim() !== 'true')
       throw new Error(
         'Writes are disabled. Set KB_ENABLE_WRITES=true in the selected env file to use remember.',
@@ -436,6 +446,7 @@ export async function runCommand(
     allowPositionals: true,
     options: {
       ...scoped,
+      'guard-profile': boolFlag,
       'as-of': stringFlag,
       decisions: boolFlag,
       personal: boolFlag,
@@ -468,7 +479,7 @@ export async function runCommand(
     !z.union([z.iso.date(), z.iso.datetime({ offset: true })]).safeParse(at).success
   )
     throw new Error('--as-of needs an ISO date or timestamp with a time zone.');
-  const s = settings(values['env-file'], options, 'retrieval');
+  const s = settings(values['env-file'], options, 'retrieval', values['guard-profile']);
   const policy = readProjectPolicy(s.env);
   const request = projectRead(
     policy,

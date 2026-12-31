@@ -128,10 +128,11 @@ Preview and save a binding for a dedicated client. Replace `catalog` with the ex
 ```sh
 notion-agent-memory scope bind --scope catalog
 notion-agent-memory scope bind --scope catalog --apply
+notion-agent-memory scope status
 notion-agent-memory context --include-global-core
 ```
 
-Bindings narrow retrieval. Always specify the intended write destination.
+Check that both lines of [`scope status`](docs/PROJECTS.md#check-the-active-settings) show the intended binding. Always specify the write destination separately.
 
 Preview the integration for your client without `--apply`. Review the destination files, then run the corresponding command below and restart that client.
 

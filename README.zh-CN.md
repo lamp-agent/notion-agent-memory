@@ -127,10 +127,11 @@ notion-agent-memory init --root "https://www.notion.so/你的记忆根页面链�
 ```sh
 notion-agent-memory scope bind --scope catalog
 notion-agent-memory scope bind --scope catalog --apply
+notion-agent-memory scope status
 notion-agent-memory context --include-global-core
 ```
 
-绑定只限制读取，写入时仍要明确指定目标。
+检查 [`scope status`](docs/PROJECTS.md#中文) 两行显示的绑定是否符合预期。绑定只限制读取，写入时仍要明确指定目标。
 
 先去掉 `--apply` 预览将要修改的文件。核对后只执行适用于当前客户端的命令，再重启该客户端。
 

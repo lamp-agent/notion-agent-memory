@@ -3,7 +3,9 @@
 ## 3.0.0-beta.1 (in development)
 
 - **Breaking change**. Unbound memory reads now request a project. An explicit empty scope selects personal memory. Comparisons require a deliberate request, and project briefs include global core only on request. [Migration and rollback](docs/UPGRADE.md#30-beta)
+- Keep exact project names in CLI `remember` and `recall` in explicit mode, including spaces in a local override. Use `remember --personal` to name the personal destination. Review [older write receipts](docs/UPGRADE.md#when-a-reply-is-lost) before switching modes.
 - Check validity and disputed dates even for older clients omitting decision options. Preserve existing source permissions and the write ledger.
+- Compare local CLI and server settings with [`scope status`](docs/PROJECTS.md#check-the-active-settings) before opening a cache or connecting to Notion.
 - [Save or clear a binding](docs/PROJECTS.md#save-a-choice) with `scope bind` and `scope unbind`. Review first and save with `--apply`. Newly generated Claude Code hooks follow the profile. Directory inference requires `--auto-scope`.
 - In [grouped clue results](docs/MEMORY.md#group-passages-by-page), reuse identical decision windows across hits to leave more room for excerpts. Each citation keeps its own selector and source version.
 - Show the current-only constraints of `read_links` in the MCP tool schema. Distinguish whole-page citations from paragraph selectors for [neighbor reads](docs/MEMORY.md#include-neighbors-from-a-second-page).

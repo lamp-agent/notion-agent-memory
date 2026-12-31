@@ -1,3 +1,4 @@
+import { scopeStatus } from '../dist/cli/scope-status.js';
 import { readEnvFile } from '../dist/cli/env.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -153,4 +154,108 @@ test('selection on the first line of a UTF-8 profile survives a byte order mark'
   assert.equal(readEnvFile(f.path).NEXT, 'thing');
   assert.deepEqual(readProjectPolicy(readEnvFile(f.path)), { mode: 'explicit' });
   assert.ok(f.file().startsWith('\ufeffNEXT=thing\r\n'));
+});
+
+test('scope status distinguishes token-free local reads from a new server before sync', async (t) => {
+  const f = profile(t);
+  const source = '12345678-1234-4000-b123-123456789abc';
+  const extra = '87654321-1234-4000-b123-123456789abc';
+  const settings = [
+    'NOTION_DATA_SOURCE_ID=' + source,
+    'KB_EXTRA_DATA_SOURCE_IDS=notes=' + extra,
+    'KB_CACHE_PATH=./private-cache.sqlite',
+  ];
+  const personal = [...settings, 'NOTION_TOKEN=fixture-private', 'KB_PROJECT_SCOPE='].join('\n');
+  const local = [
+    'NOTION_DATA_SOURCE_ID=' + source.replaceAll('-', '').toUpperCase(),
+    'KB_EXTRA_DATA_SOURCE_IDS=notes=' + extra.replaceAll('-', ''),
+    'KB_CACHE_PATH=private-cache.sqlite',
+    'KB_PROJECT_SCOPE="  团队 A  "',
+  ].join('\n');
+  writeFileSync(f.path, personal);
+  writeFileSync(f.local, local);
+  const entry = fileURLToPath(new URL('../dist/index.js', import.meta.url));
+  const run = (...args) =>
+    execFileSync(process.execPath, [entry, 'scope', 'status', ...args], {
+      cwd: f.cwd,
+      env: { ...fixtureEnv(), HOME: f.homeDir, USERPROFILE: f.homeDir },
+      encoding: 'utf8',
+    });
+  const text = run();
+  const json = run('--json');
+  assert.match(text, /Different settings.*binding/);
+  assert.match(text, /personal/);
+  assert.doesNotMatch(text + json, /private-cache|fixture-private|12345678|87654321|nam-profile-/);
+  assert.deepEqual(JSON.parse(json), {
+    retrieval: {
+      file: 'project',
+      policy: 'explicit',
+      binding: '  团队 A  ',
+      primary_configured: true,
+    },
+    serve: { file: 'user', policy: 'explicit', binding: '', primary_configured: true },
+    differences: ['binding'],
+  });
+  const pinned = JSON.parse(run('--env-file', f.path, '--guard-profile', '--json'));
+  assert.deepEqual(pinned.retrieval, pinned.serve);
+  assert.equal(pinned.serve.file, 'specified');
+  assert.equal(pinned.serve.binding, '');
+  assert.deepEqual(pinned.differences, []);
+  assert.equal(readFileSync(f.local, 'utf8'), local);
+  assert.equal(f.file(), personal);
+  assert.equal(existsSync(join(f.cwd, 'private-cache.sqlite')), false);
+});
+
+test('scope status compares the registered role, primary source and cache without printing values', (t) => {
+  const f = profile(t);
+  const first = '12345678-1234-4000-b123-123456789abc';
+  const second = '87654321-1234-4000-b123-123456789abc';
+  const extra = '11111111-1234-4000-b123-123456789abc';
+  writeFileSync(
+    f.local,
+    'NOTION_DATA_SOURCE_ID=' +
+      first +
+      '\nKB_EXTRA_DATA_SOURCE_IDS=notes=' +
+      extra +
+      '\nKB_PROJECT_POLICY=legacy\nKB_CACHE_PATH=local-private.sqlite\n',
+  );
+  writeFileSync(
+    f.path,
+    'NOTION_TOKEN=fixture-private\nNOTION_DATA_SOURCE_ID=' +
+      second +
+      '\nKB_EXTRA_DATA_SOURCE_IDS=sources=' +
+      extra +
+      '\nKB_CACHE_PATH=other-private.sqlite\n',
+  );
+  const json = scopeStatus(['--json'], f.options);
+  assert.doesNotMatch(json, /12345678|87654321|11111111|private/);
+  assert.deepEqual(JSON.parse(json).differences, [
+    'policy',
+    'primary_source',
+    'additional_sources',
+    'cache_path',
+  ]);
+  const env = {
+    ...f.options,
+    env: { NOTION_TOKEN: 'fixture-ambient', NOTION_DATA_SOURCE_ID: second, KB_PROJECT_SCOPE: '' },
+  };
+  const complete = JSON.parse(scopeStatus(['--json'], env));
+  assert.deepEqual(complete.retrieval, complete.serve);
+  assert.equal(complete.retrieval.file, 'none');
+  assert.equal(complete.retrieval.binding, '');
+  assert.throws(() => scopeStatus(['--env-file', f.local, '--guard-profile'], env), /conflict/);
+  assert.throws(() => scopeStatus(['--guard-profile'], env), /requires --env-file/);
+  assert.throws(() => scopeStatus(['--scope', 'invented'], env), /Unknown option/);
+});
+
+test('scope status distinguishes an unconfigured service from a personal selection', (t) => {
+  const f = profile(t);
+  writeFileSync(f.path, 'KB_PROJECT_SCOPE=\n');
+  const { retrieval, serve, differences } = JSON.parse(scopeStatus(['--json'], f.options));
+  assert.equal(retrieval.binding, '');
+  assert.equal(serve.binding, null);
+  assert.equal(serve.primary_configured, false);
+  assert.deepEqual(differences, ['binding']);
+  assert.match(scopeStatus([], f.options), /unbound, selection required/);
+  assert.equal(existsSync(join(f.homeDir, '.notion-agent-memory', 'v2')), false);
 });

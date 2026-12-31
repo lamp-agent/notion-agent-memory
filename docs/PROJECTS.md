@@ -2,6 +2,14 @@
 
 A memory named “database” can belong to several projects. A date alone cannot identify which one you meant. 3.0 requires a selection by default. The 2.6 preview offers the same checks as an opt-in on an existing cache. There is no table migration or new network dependency.
 
+## Check the active settings
+
+Run `notion-agent-memory scope status` in the directory and environment where you will launch the client. It compares local `recall` and `context` settings with a new `serve` process. No database, token or prior sync is required. For a generated connection, pass the same `--env-file <path>` and `--guard-profile` options the client uses. Use those same flags with `recall` and `context` to check a specific result.
+
+For example, a project `.env` can supply a local index and a project binding without a token. A server from that directory can pick a user profile with a token and a personal binding. Saving a new binding in the user profile changes only one of those files. If the two lines differ, check the directory, the client environment and the intended profile before the next read.
+
+`scope status --json` reports the file checked, the effective policy and binding, and whether a primary source ID is configured. `differences` compares the policy, binding, primary source, additional source roles and resolved cache path. It omits the IDs, paths and credentials. Project names can be private. An empty list only means those settings match. The check does not contact Notion, inspect an already running client or validate permissions.
+
 ## Preview on a synced cache
 
 Run from the same directory and with the same environment file as your client. Project names may be private. Review this output locally.
@@ -27,6 +35,7 @@ Use a dedicated client profile. The commands below target the existing user prof
 ```sh
 notion-agent-memory scope bind --scope catalog
 notion-agent-memory scope bind --scope catalog --apply
+notion-agent-memory scope status
 notion-agent-memory context
 notion-agent-memory recall "database" --as-of 2028-01-01 --json
 ```
@@ -55,6 +64,12 @@ For manual setup on 3.0, `KB_PROJECT_POLICY=explicit` is already the default. Se
 - Explicit reads apply [decision checks](MEMORY.md#check-an-effective-decision) even if an old caller passes `decision_context: false`. Check `decision_checks` and `warnings`. Verify the source before acting on a disputed decision. Sync after edits to Notion.
 - Resource reads use the binding or `memory://context/{scope}`. The prompts `load-user-context` and `answer-from-memory` take a scope. Prompt booleans are strings, including `all_scopes: "true"` for a requested comparison. The HTTP memory endpoints follow the same selection as MCP.
 
+## Choose a write destination
+
+A read binding never chooses where `remember` writes. For an authorized write use `--scope <name>`, `--personal` or `--auto-scope`. If omitted, the destination remains personal. A project read binding may then hide that new note until you select personal memory in an unbound client.
+
+In 3.0 explicit mode a CLI write uses the exact name from `--scope` or the `scope` field of `.notion-memory.json`, including leading and trailing spaces. The names `" catalog "` and `"catalog"` can identify different projects. The legacy CLI trims both names. Git or directory inference continues to normalize names. For an earlier write, use the [original request and selection rules](UPGRADE.md#when-a-reply-is-lost).
+
 ## Limits and rollback
 
 Project selection narrows retrieval within the existing source permissions. It is not a tenant access control. In the full toolset, `kb_search` also requires selection and both `kb_find_similar_or_conflicts` and `memory_consolidate` previews need one project in explicit mode. For a consolidation commit, always specify the same scope as the preview and reuse the original request on retry. Administrative and direct-ID knowledge tools, source registration and write receipts keep their existing meanings. A binding does not choose a write destination. Continue to specify the intended scope on authorized writes.
@@ -63,6 +78,10 @@ To use 2.x behavior, remove `KB_PROJECT_SCOPE`, set `KB_PROJECT_POLICY=legacy` a
 
 ## 中文
 
+先在客户端实际启动的目录和环境里运行 `notion-agent-memory scope status`。它不打开数据库，也不连接 Notion。第一行是本地 `recall` 和 `context` 的设置，第二行是新启动 `serve` 时的设置。例如，目录里的 `.env` 可供本地检索使用，却没有服务端需要的令牌，服务端可能另选用户配置。两行的项目不同时先核对配置。启动参数包含 `--env-file` 和 `--guard-profile` 时，检查和运行 `recall`、`context` 时也要带上相同参数。
+
+`--json` 的 `differences` 列出策略、绑定、主数据源、附加数据源角色和缓存路径的差异。项目名可能涉及隐私，请在本地查看。检查不会显示数据源标识、缓存路径和令牌。设置相同也要单独验证连接、同步和实际运行的客户端。
+
 3.0 默认要求选择项目，2.6 预览版仍默认沿用旧模式。先在客户端相同的目录和配置下执行 `notion-agent-memory scope preview --json`。报告用同一份本地快照列出两种策略下能参与检索的项目，尚未计算查询相关性、预算和争议日期。它不读出正文、不同步、不增加访问次数，也不消费提醒。`ok: false` 表示本次无法检查。项目名也可能敏感，请在私有终端查看。
 
 先预览，再加 `--apply` 保存。下列命令只编辑已有的用户配置 `~/.notion-agent-memory/.env`。自定义配置请给每条命令加同一 `--env-file`。切换后重启相关客户端。
@@ -70,6 +89,7 @@ To use 2.x behavior, remove `KB_PROJECT_SCOPE`, set `KB_PROJECT_POLICY=legacy` a
 ```sh
 notion-agent-memory scope bind --scope catalog
 notion-agent-memory scope bind --scope catalog --apply
+notion-agent-memory scope status
 notion-agent-memory context
 notion-agent-memory recall "数据库" --as-of 2028-01-01 --json
 ```
@@ -83,4 +103,5 @@ notion-agent-memory recall "数据库" --as-of 2028-01-01 --json
 - 查单个项目用 `--scope catalog`，个人记忆用 `--personal`。在 MCP 中分别传 `scope: "catalog"` 和 `scope: ""`。Claude Code 新钩子默认使用绑定。若要按目录选择，先用 `scope preview --auto-scope` 验证推断结果，再运行 `connect claude-code --auto-scope` 预览钩子。
 - 没有选择或与绑定冲突时，先向用户确认。`scope_required` 不代表库里没有记录。会话默认只加载本项目，需要全局核心偏好时加 `--include-global-core`。
 - 明确需要比较多个项目时，用未绑定的客户端执行 `recall "数据库" --all-scopes --json`。分别看每条证据的项目标签，按各自的 `expand` 参数核对原文。比较不会强化访问记录或触发提醒。
+- 绑定不决定写入位置。经授权后用 `remember --scope <名称>` 选定项目，或用 `remember --personal` 写入个人范围。省略选择仍写入个人范围。3.0 显式模式会保留手填名称和 `.notion-memory.json` 中的首尾空格。旧版命令会去掉这些空格，核对原操作时要沿用原请求。
 - 检索范围不会改变数据源权限。写入仍须指定目标并取得授权。恢复旧模式时删除 `KB_PROJECT_SCOPE`，改为 `KB_PROJECT_POLICY=legacy` 并重启。回退程序时保留同一缓存中的操作回执。

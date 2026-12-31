@@ -1,64 +1,12 @@
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
-import { promisify } from 'node:util';
 import { runCommand } from '../dist/cli/commands.js';
 import { supportsNodeVersion } from '../dist/version.js';
-import { finalFixture, rich } from './final-runtime-fixture.mjs';
-import { fixtureEnv } from './subprocess-env.mjs';
-
-const exec = promisify(execFile);
-const entry = fileURLToPath(new URL('../dist/index.js', import.meta.url));
-const preload = new URL('./perception-runtime-preload.mjs', import.meta.url).href;
-
-async function fixture(t, writes = true) {
-  const f = await finalFixture(t, {
-    properties: { Tier: 'select', Importance: 'number', Status: 'select' },
-  });
-  const home = dirname(f.cache);
-  const cwd = join(home, 'catalog');
-  await mkdir(cwd);
-  const file = join(home, 'private.env');
-  await writeFile(
-    file,
-    [
-      'NOTION_TOKEN=fixture-notion',
-      'NOTION_DATA_SOURCE_ID=' + f.sources[0],
-      'KB_CACHE_PATH=' + JSON.stringify(f.cache.replaceAll('\\', '/')),
-      'KB_ENABLE_WRITES=' + writes,
-    ].join('\n'),
-    { mode: 0o600 },
-  );
-  const env = {
-    ...fixtureEnv(),
-    HOME: home,
-    USERPROFILE: home,
-    APPDATA: join(home, 'AppData', 'Roaming'),
-    LOCALAPPDATA: join(home, 'AppData', 'Local'),
-    XDG_CONFIG_HOME: join(home, '.config'),
-    CODEX_HOME: join(home, '.codex'),
-    CLAUDE_CONFIG_DIR: join(home, '.claude'),
-    PERCEPTION_TEST_ENDPOINT: f.origin,
-  };
-  async function run(...args) {
-    // The preload redirects Notion to the loopback fixture and rejects every other remote origin.
-    return exec(
-      process.execPath,
-      ['--experimental-test-module-mocks', '--import', preload, entry, ...args, '--env-file', file],
-      { cwd, env, timeout: 15_000, windowsHide: true },
-    );
-  }
-  const json = async (...args) => {
-    const { stdout, stderr } = await run(...args, '--json');
-    assert.doesNotMatch(stdout + stderr, /fixture-notion/);
-    return JSON.parse(stdout);
-  };
-  return { ...f, home, cwd, file, run, json };
-}
+import { rich } from './final-runtime-fixture.mjs';
+import { cliFixture as fixture } from './cli-fixture.mjs';
 
 test('doctor checks the selected env, SQLite integrity, providers and isolated harness configs', async (t) => {
   const f = await fixture(t);
@@ -291,6 +239,105 @@ test('remember captures typed properties under auto-scope and recall returns sco
   );
   assert.equal(compact.hits[0].detail_level, 'l0');
   assert.ok(compact.tokens_used <= 1500);
+});
+
+test('an explicit CLI write and its reads preserve spaces in a project name across a full sync', async (t) => {
+  const f = await fixture(t);
+  const scope = '  Build α　';
+  await writeFile(join(f.cwd, '.notion-memory.json'), JSON.stringify({ scope }));
+  const receipt = await f.json('remember', 'Preserve the periwinkle checkpoint.', '--scope', scope);
+  const next = await f.json('remember', 'Review the periwinkle license.', '--auto-scope');
+  for (const id of [receipt.page_id, next.page_id]) {
+    assert.equal(f.pages.get(id).properties.Scope.rich_text[0].text.content, scope);
+  }
+  await f.json('sync', '--mode', 'full');
+  for (const selection of [['--scope', scope], ['--auto-scope']]) {
+    const hits = (await f.json('recall', 'periwinkle', ...selection)).hits;
+    assert.deepEqual(new Set(hits.map((h) => h.page_id)), new Set([receipt.page_id, next.page_id]));
+    assert.ok(hits.every((h) => h.expand.scope === scope && h.decision.scope === scope));
+  }
+  assert.equal((await f.json('recall', 'periwinkle', '--scope', scope.trim())).hits.length, 0);
+  assert.equal(f.calls.creates, 2);
+});
+
+test('a legacy CLI write retains its original operation ID and trimmed request after upgrade', async (t) => {
+  const f = await fixture(t);
+  const settings = await readFile(f.file, 'utf8');
+  const scope = '  catalog  ';
+  const id = randomUUID();
+  const args = ['remember', 'Save the pelican review order.', '--operation-id', id, '--scope'];
+  await writeFile(f.file, settings + '\nKB_PROJECT_POLICY=legacy\n');
+  const legacy = await f.json(...args, scope);
+  assert.equal(
+    f.pages.get(legacy.page_id).properties.Scope.rich_text[0].text.content,
+    scope.trim(),
+  );
+  await writeFile(f.file, settings);
+  const originalWrites = f.calls.writes.length;
+  await assert.rejects(f.run(...args, scope), (error) => {
+    assert.ok(error.stderr.includes(id));
+    assert.match(error.stderr, /different memory request/);
+    return true;
+  });
+  assert.equal(f.calls.writes.length, originalWrites);
+  assert.deepEqual(await f.json(...args, scope.trim()), legacy);
+  await writeFile(f.file, settings + '\nKB_PROJECT_POLICY=legacy\n');
+  assert.deepEqual(await f.json(...args, scope), legacy);
+  assert.equal(f.calls.creates, 1);
+});
+
+test('a read binding never redirects an explicitly personal or unscoped CLI write', async (t) => {
+  const f = await fixture(t);
+  const settings = await readFile(f.file, 'utf8');
+  await writeFile(f.file, settings + '\nKB_PROJECT_SCOPE=catalog\n');
+  const id = randomUUID();
+  const args = [
+    'remember',
+    'Store the personal chartreuse reminder.',
+    '--operation-id',
+    id,
+    '--personal',
+  ];
+  const first = await f.json(...args);
+  assert.deepEqual(await f.json(...args), first);
+  const second = await f.json('remember', 'Store the personal chartreuse instruction.');
+  const bound = await f.json('recall', 'chartreuse');
+  assert.equal(bound.hits.length, 0);
+  await writeFile(f.file, settings);
+  const hits = (await f.json('recall', 'chartreuse', '--personal')).hits;
+  assert.deepEqual(new Set(hits.map((h) => h.page_id)), new Set([first.page_id, second.page_id]));
+  assert.equal(f.calls.creates, 2);
+});
+
+test('ambiguous selectors and malformed local project names stop before a CLI write', async (t) => {
+  const f = await fixture(t);
+  await assert.rejects(
+    f.run('remember', 'Check selection', '--scope', 'catalog', '--personal'),
+    /one project selection/,
+  );
+  for (const scope of ['cat\0alog', 'cat\uD800alog']) {
+    await writeFile(join(f.cwd, '.notion-memory.json'), JSON.stringify({ scope }));
+    await assert.rejects(
+      f.run('remember', 'Check selection', '--auto-scope'),
+      /Unicode project name/,
+    );
+  }
+  assert.equal(f.calls.writes.length, 0);
+});
+
+test('guarded CLI recall checks the same launch profile as context and serve', async (t) => {
+  const f = await fixture(t);
+  const text = 'The gentian checkpoint is here.';
+  const receipt = await f.json('remember', text, '--scope', 'catalog');
+  await writeFile(f.file, (await readFile(f.file, 'utf8')) + '\nKB_PROJECT_SCOPE=catalog\n');
+  const guarded = await f.json('recall', 'gentian', '--guard-profile');
+  assert.equal(guarded.hits[0].page_id, receipt.page_id);
+  assert.equal(guarded.hits[0].expand.scope, 'catalog');
+  const options = { cwd: f.cwd, homeDir: f.home, env: { KB_PROJECT_SCOPE: 'billing' } };
+  const args = ['gentian', '--guard-profile'];
+  await assert.rejects(runCommand('recall', args, options), /requires --env-file/);
+  await assert.rejects(runCommand('recall', [...args, '--env-file', f.file], options), /conflicts/);
+  assert.equal(f.calls.creates, 1);
 });
 
 test('remember replays a supplied operation ID across CLI sessions', async (t) => {

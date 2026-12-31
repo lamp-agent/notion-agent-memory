@@ -26,6 +26,8 @@ If a client parses grouped results with `follow_clues`, support [`same_decision_
 
 If the service completed a write and the client lost the reply, use the same service, cache, operation UUID and full original request to recover its receipt. If the remote accepted a write but the service never got its reply, a pending operation may stay unresolved. Inspect the remote and your original ledger before taking any further action. A pending result prevents automatic replay. Do not change the operation ID, delete receipts or infer failure from an interrupted connection. A second cache has a separate ledger.
 
+**CLI names with leading or trailing spaces.** Earlier versions of `remember` trimmed `--scope` and the project name from `.notion-memory.json`. Explicit mode now preserves both. For a pre-upgrade retry, use the original executable and profile or reproduce the exact request the service received under the old mode. Keep the original operation ID. Do not add `--personal` to a request that omitted the selector. A different request can conflict with the recorded operation. Check the original page's Scope before making a separate correction.
+
 ### 3.0 中文迁移说明
 
 3.0 测试版改变了省略项目时的读取行为。请先在一个客户端验证。升级前停止共用缓存的进程，保留旧程序、私有配置和一致备份。2.1 至 2.6 的兼容缓存可以原地打开，首次正常启动会扫描缓存并为已被替换的记录建立辅助索引。无需重建原搜索索引。缓存版本不变，回退后 SQLite 仍会自动维护该索引。写入回执需单独保留。
@@ -33,6 +35,7 @@ If the service completed a write and the client lost the reply, use the same ser
 - 在客户端实际使用的目录和配置下运行 `scope preview --json`。按[项目选择指南](PROJECTS.md#中文)绑定项目或个人记忆。旧客户端连新版服务时也遵循服务端策略。遇到 `scope_required` 先选范围，遇到 `decision_checks` 先确认有争议的部分。
 - 旧启动钩子中的 `--auto-scope` 仍会按目录推断。重新预览并安装 Claude Code 钩子即可默认使用绑定。需要全局核心偏好时显式加入 `--include-global-core`。
 - 先关闭写入，验证生效日前后、其他项目和原文引用。切回旧模式可运行 `scope unbind --legacy --apply` 并重启。使用自定义配置时附加同一 `--env-file`。回退程序时恢复旧配置，用旧程序重新打开包含最新回执的同一数据库，再重新取得引用。
+- 旧版 CLI 的 `remember` 会去掉项目名首尾空格。3.0 显式模式保留手填和本地配置中的原名。若原操作使用了这类名称，请用原程序与原配置核对回执，保留同一操作标识。旧命令没写范围时，重试也不要添加 `--personal`。先检查原页的 Scope 再决定是否需要另行修正。
 - 客户端漏收回执时，用同一服务、缓存、操作标识和原请求核对。远端已写入但确认丢失时，操作可能继续待确认。核对原账本与远端状态，保留待确认项，禁止换标识重发。
 
 ## 2.6 preview

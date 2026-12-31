@@ -13,6 +13,7 @@ Get started
   doctor                   Check configuration, cache, Notion, and harness connections
 
 Work with memory
+  scope status             Compare local and server settings before any sync
   scope preview            Compare 2.x and explicit project selection offline
   scope bind | unbind      Preview a profile change. Use --apply to save it
   context                  Compile a scoped context brief from the local cache
@@ -50,7 +51,8 @@ To create a new custom env file: notion-agent-memory init -- --env-file <new-pat
   Claude Code hooks use the profile binding. Add --auto-scope for repository inference.
 
 Clients: claude-code, codex, cursor, windsurf, claude-desktop, antigravity, openclaw, generic, all`,
-  scope: `preview [--scope <name> | --auto-scope | --personal | --all-scopes] [--no-global | --include-global-core] [--decisions] [--as-of <time>] [--env-file <path> [--guard-profile]] [--json]
+  scope: `status [--env-file <path> [--guard-profile]] [--json]
+  notion-agent-memory scope preview [--scope <name> | --auto-scope | --personal | --all-scopes] [--no-global | --include-global-core] [--decisions] [--as-of <time>] [--env-file <path> [--guard-profile]] [--json]
   notion-agent-memory scope bind (--scope <name> | --personal | --auto-scope) [--env-file <path>] [--apply] [--json]
   notion-agent-memory scope unbind [--legacy] [--env-file <path>] [--apply] [--json]
   Bind and unbind preview changes to the existing user profile unless --env-file selects a different profile.`,
@@ -60,12 +62,12 @@ Clients: claude-code, codex, cursor, windsurf, claude-desktop, antigravity, open
   doctor: '[--env-file <path>] [--offline [--decisions --scope <name> [--show-pages]]] [--json]',
   status: '[--env-file <path>] [--json]',
   sync: '[--mode incremental|full|tombstone_sweep] [--page <id>] [--env-file <path>] [--json]',
-  remember: `<text> [--title <title>] [--scope <name> | --auto-scope]
+  remember: `<text> [--title <title>] [--scope <name> | --auto-scope | --personal]
   [--tier core|semantic|procedural|episodic] [--status fact|preference|hypothesis|episode]
   [--importance <0..1>] [--operation-id <uuid>] [--env-file <path>] [--json]`,
   recall: `<query> [--decisions] [--scope <name> | --auto-scope | --personal | --all-scopes] [--as-of <iso>]
   [--detail l0|l1|l2|auto_budget] [--limit <n>] [--max-tokens <n>] [--history]
-  [--compact | --grouped] [--follow-clues] [--env-file <path>] [--json]
+  [--compact | --grouped] [--follow-clues] [--env-file <path> [--guard-profile]] [--json]
 
   --compact       Keep versioned source selectors in a shorter response
   --grouped       Share a versioned selector across same-page passages. May add
@@ -146,6 +148,8 @@ export async function main(argv: string[]) {
     case 'connect':
       return console.log(await (await import('./connect.js')).runConnect(args));
     case 'scope':
+      if (args[0] === 'status')
+        return console.log((await import('./scope-status.js')).scopeStatus(args.slice(1)));
       if (args[0] === 'bind' || args[0] === 'unbind')
         return console.log(await (await import('./scope-profile.js')).scopeProfile(args));
       return console.log(await (await import('./scope-preview.js')).scopePreview(args));

@@ -57,11 +57,12 @@ notion-agent-memory init --root "<根页面链接>" --seed-profile
 
 ## 3. 核对项目范围
 
-先运行 `notion-agent-memory scope preview --json` 查看当前客户端能检索的范围。输出可能含项目名，请在本地查看。下面以 `catalog` 为例，替换为真实项目名。使用个人记忆时，把 `--scope catalog` 换成 `--personal`。
+先运行 `notion-agent-memory scope status`，核对本地命令和新启动服务的有效绑定。两者不同时请先[检查启动环境和配置](PROJECTS.md#中文)。同步后用 `notion-agent-memory scope preview --json` 比较两个版本能检索的项目。输出可能含项目名，请在本地查看。下面以 `catalog` 为例，替换为真实项目名。使用个人记忆时，把 `--scope catalog` 换成 `--personal`。
 
 ```sh
 notion-agent-memory scope bind --scope catalog
 notion-agent-memory scope bind --scope catalog --apply
+notion-agent-memory scope status
 notion-agent-memory context
 notion-agent-memory recall "数据库" --json
 ```
