@@ -236,6 +236,10 @@ test('generated servers take their default toolset from the launch environment b
   );
   const config = JSON.parse(await readFile(join(opts.env.HOME, '.claude.json'), 'utf8'));
   const { command, args } = config.mcpServers['notion-agent-memory'];
+  // Check the write flag separately from the toolset. Only list tools.
+  const readOnly = await listStdioTools(t, command, args, opts);
+  assert.ok(!readOnly.includes('memory_remember'));
+  opts.env.KB_ENABLE_WRITES = 'true';
   const memory = await listStdioTools(t, command, args, opts);
   assert.ok(memory.includes('memory_remember'));
   assert.ok(!memory.includes('kb_search'));

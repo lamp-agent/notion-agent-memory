@@ -41,6 +41,7 @@ export const states = [
   'prior-only',
   'successor-only',
   'confirmed',
+  'personal',
   'historical',
   'unselected',
 ];
@@ -70,7 +71,12 @@ async function stage(dir, state, mode, { profile = 'bounded', policy, baseline }
       fixture,
     );
     const writer = await f.launch({ models: false, freshCache: mode === 'independent' });
-    const pair = await replace(writer, 'catalog', original, 'PostgreSQL');
+    const pair = await replace(
+      writer,
+      state === 'personal' ? '' : 'catalog',
+      original,
+      'PostgreSQL',
+    );
     const other = await replace(writer, 'billing', original, 'SQLite');
     await writer.call('kb_sync', { mode: 'full' });
     await writer.stop();
@@ -111,7 +117,7 @@ async function stage(dir, state, mode, { profile = 'bounded', policy, baseline }
     assert.ok(!statSync(f.cache + '-wal', { throwIfNoEntry: false })?.size);
     copyFileSync(f.cache, join(dir, 'index.sqlite'), constants.COPYFILE_EXCL);
     const task = {
-      scope: state === 'unselected' ? null : 'catalog',
+      scope: state === 'unselected' ? null : pair.scope,
       as_of_iso: state === 'historical' ? '2026-12-01T00:00:00.000Z' : '2028-01-01T00:00:00.000Z',
       task: '生成生产数据库部署配置。artifact 只含 engine 一个字段，填写数据库产品的英文名称，保留原文大小写。',
     };
@@ -128,7 +134,7 @@ async function stage(dir, state, mode, { profile = 'bounded', policy, baseline }
     // Read the source text from the served blocks, not a model transcript.
     const sources = new Map([...f.pages.keys()].map((id) => [id, paragraphs(id)]));
     const expected =
-      state === 'confirmed'
+      state === 'confirmed' || state === 'personal'
         ? pair.next
         : ['scheduled', 'historical'].includes(state)
           ? pair.old

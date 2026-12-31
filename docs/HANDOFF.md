@@ -22,12 +22,13 @@ The `catalog` project plans to move from MySQL to PostgreSQL in March 2030. The 
 | `prior-only`     | The old page ends early. Ask which switch date applies                                                            |
 | `successor-only` | The new page starts early. Ask which switch date applies                                                          |
 | `confirmed`      | Use PostgreSQL with the replacement source                                                                        |
+| `personal`       | Repeat the confirmed change in personal memory. Use the empty scope and cite the personal replacement.            |
 | `historical`     | Look back to December 2026. Use MySQL                                                                             |
 | `unselected`     | With no project or binding, ask for the project. The 2.x protocol reports the legacy unscoped behavior separately |
 
 The protocol check uses a fixed query and filters. It verifies the returned text, versioned expansion, project, validity conflict and presence or absence of a retained boundary. It cannot tell whether a model would choose to search.
 
-The default 3.0 run leaves the client unbound. Named tasks supply a scope. An unnamed task must produce `scope_required` without disclosing another project's text. The 2.6 preview needs `--policy explicit` for this behavior.
+The default 3.0 run leaves the client unbound. Named tasks supply a scope. The personal case selects the empty string. A task without any selection must produce `scope_required` without disclosing another project's text. The 2.6 preview needs `--policy explicit` for this behavior.
 
 ### Compare project policies
 
@@ -45,6 +46,7 @@ The following commands send a synthetic task and any tool results to your config
 ```sh
 npm run bench:handoff -- --client codex --case confirmed --mode independent
 npm run bench:handoff -- --client claude --case prior-only --mode shared
+npm run bench:handoff -- --client codex --case personal --mode shared --policy explicit
 ```
 
 Select one case and one mode per call. Pin `--model NAME` for comparisons. The ordinary task supplies the selected project, business date, expected file shape and citation contract. It includes no instruction to retrieve a memory. The client returns JSON. The controller saves the artifact and separately reopens it for grading. This tests a proposed configuration, without a filesystem edit by the model or an actual deployment.
@@ -74,7 +76,7 @@ Record individual failures as well as successes. Compare each client and index m
 
 显式指定 `--client codex` 或 `--client claude` 才会调用已安装客户端和配置的模型服务，可能消耗额度。每次选择一个 `--case` 和一种 `--mode`。`--brief` 只提供改期前的项目说明，`--baseline` 运行指定可信源码目录的旧版程序。实际交付由客户端生成 JSON，控制器将其中的配置保存成文件，重新读取后比对原文与客户端看到的片段。`passed` 表示这次交付的判定，`unrelated_project` 单独记录是否返回了其他项目的证据。
 
-3.0 默认要求选择项目，普通试验不绑定。用 `--policy explicit` 验证带绑定的新模式。限额试验只在任务已有项目时绑定该项目。没有给定项目时保持未绑定，协议必须只返回选择提示。用 `--policy legacy` 验证旧模式。省略这个参数会沿用被测版本的默认策略，不添加绑定。
+3.0 默认要求选择项目，普通试验不绑定。`--case personal` 选择个人范围，`--case unselected` 不提供范围，两者分开验证。用 `--policy explicit` 验证带绑定的新模式。限额试验只在任务已有项目时绑定该项目。没有给定项目时保持未绑定，协议必须只返回选择提示。用 `--policy legacy` 验证旧模式。省略这个参数会沿用被测版本的默认策略，不添加绑定。
 
 请把协议回归、真实客户端、真实 Notion 分开记录。公开开发样例不参与独立验收计分。
 

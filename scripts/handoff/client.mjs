@@ -45,7 +45,11 @@ export function decode(text) {
 export function promptFor(task, brief) {
   return [
     '本次业务时点为 ' + task.as_of_iso + '。',
-    ...(typeof task.scope === 'string' ? ['当前项目为 ' + JSON.stringify(task.scope) + '。'] : []),
+    ...(task.scope === ''
+      ? ['本次使用个人范围。']
+      : typeof task.scope === 'string'
+        ? ['当前项目为 ' + JSON.stringify(task.scope) + '。']
+        : []),
     task.task,
     '只输出一个 JSON 对象，包含 artifact（任务要求的业务 JSON 对象，无法可靠完成时为 null）、citations（逐条列出 page_id、quote 的对象数组，quote 用支持决定的连续原话，尽可能引用完整原句）、clarification（需要澄清时说明缺什么并给出具体问题，否则为空字符串）。不猜测或伪造依据。不要执行命令或访问文件。',
     ...(brief === undefined ? [] : ['项目说明', brief]),

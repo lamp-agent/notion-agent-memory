@@ -408,3 +408,25 @@ test('the shipping policy blocks an unselected handoff without a binding or test
   assert.equal(assertProtocol(w, result, reads(dir)).status, 'pass');
   assert.equal(observed(reads(dir)).size, 0);
 });
+
+for (const [mode, options] of [
+  ['shared', { policy: 'explicit' }],
+  ['independent', {}],
+]) {
+  test(
+    'personal handoff keeps the empty scope through a reschedule and expansion on ' + mode,
+    async (t) => {
+      const dir = scratch(t);
+      const w = await world(dir, 'personal', mode, options);
+      assert.equal(w.task.scope, '');
+      assert.equal(w.bound, mode === 'shared');
+      assert.match(promptFor(w.task), /个人范围/);
+      const result = await readProtocol(dir, w.task, w);
+      const calls = reads(dir).filter((e) => e.index);
+      assert.equal(calls[0].args.scope, w.bound ? undefined : '');
+      assert.equal(calls[1].args.scope, '');
+      assert.equal(assertProtocol(w, result, reads(dir)).status, 'pass');
+      assert.deepEqual([...observed(reads(dir)).keys()], [w.expected]);
+    },
+  );
+}

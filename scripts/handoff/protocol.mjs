@@ -129,10 +129,11 @@ export function assertProtocol(w, { recall, expanded }, events) {
             w.task.scope +
             '</untrusted_external_memory>',
     );
-    assert.equal(decision.valid_from, w.state === 'confirmed' ? moved : '2022-03-01T00:00:00.000Z');
+    const switched = w.state === 'confirmed' || w.state === 'personal';
+    assert.equal(decision.valid_from, switched ? moved : '2022-03-01T00:00:00.000Z');
     assert.equal(
       decision.valid_until,
-      w.state === 'confirmed' ? null : w.state === 'scheduled' ? original : moved,
+      switched ? null : w.state === 'scheduled' ? original : moved,
     );
     assert.deepEqual(expanded.decisions, [{ page_id: w.expected, ...decision }]);
     assert.deepEqual(
