@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { createReadStream, readFileSync, readdirSync } from 'node:fs';
+import { createReadStream, readFileSync } from 'node:fs';
+import { buildDigest, sha } from './evidence-utils.mjs';
 import { benchmarkProfile, direct } from './benchmark-profile.mjs';
 import { HybridSearch } from '../dist/search/hybrid-search.js';
 import { MemoryRanking } from '../dist/search/memory-ranking.js';
 import { SqliteStore } from '../dist/storage/sqlite-store.js';
 
-const sha = (input) => createHash('sha256').update(input).digest('hex');
 const datasetSha = 'd6f21ea9d60a0d56f34a05b609c79c88a451d2ae03597821ea3d5a9678c3a442';
 const stamp = '2025-01-01T00:00:00.000Z';
 const id = (n) => '00000000-0000-4000-8000-' + String(n).padStart(12, '0');
@@ -47,6 +47,8 @@ function snapshot(text, index) {
     media_assets: [],
   };
 }
+
+export const sessionCorpus = Object.freeze({ datasetSha, stamp, snapshot });
 
 async function retrieve({ sessions, query }, settings = options) {
   const store = new SqliteStore(':memory:');
@@ -97,14 +99,6 @@ export async function evaluate(row, run = retrieve) {
     all5: all(5),
     all10: all(10),
   };
-}
-
-function buildDigest() {
-  const root = new URL('../dist/', import.meta.url);
-  const files = readdirSync(root, { recursive: true })
-    .filter((f) => /\.(js|wasm)$/.test(f))
-    .sort();
-  return sha(JSON.stringify(files.map((f) => [f, sha(readFileSync(new URL(f, root)))])));
 }
 
 // This exact, digest-pinned revision has one four-space-indented object
@@ -172,6 +166,7 @@ if (import.meta.main) {
       engineSha256,
       runnerSha256: sha(readFileSync(new URL(import.meta.url))),
       profileSha256: sha(readFileSync(new URL('benchmark-profile.mjs', import.meta.url))),
+      utilsSha256: sha(readFileSync(new URL('evidence-utils.mjs', import.meta.url))),
       node: process.version,
       sqlite: process.versions.sqlite,
       icu: process.versions.icu,

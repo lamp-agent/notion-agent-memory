@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { normalizeId } from '../dist/domain/types.js';
 import { HybridSearch } from '../dist/search/hybrid-search.js';
 import { MemoryRanking, loadMemoryRankingConfig } from '../dist/search/memory-ranking.js';
@@ -17,12 +19,12 @@ const stamp = '2025-01-01T00:00:00.000Z';
 export const evidenceClock = () => Date.parse(stamp);
 const opaque = (key) => normalizeId(sha(key).slice(0, 32));
 
-export function buildDigest() {
-  const root = new URL('../dist/', import.meta.url);
+export function buildDigest(root = fileURLToPath(new URL('../dist/', import.meta.url))) {
   const files = readdirSync(root, { recursive: true })
     .filter((f) => /\.(js|wasm)$/.test(f))
+    .map((f) => f.replaceAll('\\', '/'))
     .sort();
-  return sha(JSON.stringify(files.map((f) => [f, sha(readFileSync(new URL(f, root)))])));
+  return sha(JSON.stringify(files.map((f) => [f, sha(readFileSync(join(root, f)))])));
 }
 
 export function runnerDigest(url) {

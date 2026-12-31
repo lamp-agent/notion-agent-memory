@@ -32,6 +32,21 @@ For a 2.x control, use `--personal-legacy` with the same runner files. It suppli
 
 The public datasets use a single personal scope. Synthetic pages can share timestamps. Pages synced separately or carrying different valid dates may need more space. These measurements cover evidence shown in the tool response. They cannot measure cross-project isolation, prove an agent adopted the right decision or establish the behavior of a live Notion workspace.
 
+## Compare first and repeated queries
+
+Use a checkout built as above and a second trusted build of [the 2.x comparison point](https://github.com/lamp-agent/notion-agent-memory/commit/538df3974aca258d0fcd77ca139e112b71990bba). Each build needs its own dependencies. The command executes code from both paths. The default candidate is the checkout containing the script. To compare installed packages, pass the two package roots containing `dist/` as `--baseline` and `--candidate`.
+
+```sh
+node scripts/bench-history.mjs --baseline /path/to/baseline --dataset /path/to/longmemeval_s_cleaned.json > history.json
+node -p 'require("./history.json").summary'
+```
+
+For each of the 470 eligible questions the baseline writes one new, disposable database. Three connections then query it twice. `baseline` selects personal memory explicitly, `baselinePinned` adds versioned citations and `candidate` uses the 3.0 project policy with decision checks. All ask for ten L1 hits without reinforcement, embeddings or reranking. The runner rotates through six orders and reverses the query order for the second read. It stops if any of the six responses differs in page order. Use the [recall benchmark](#reproduce-a-run) to study changes in ranking.
+
+`summary[0]` measures the first query on each new connection. `summary[1]` measures the second. Both report nearest-rank p50, p95 and p99 for elapsed milliseconds and serialized UTF-8 response bytes. The timer includes policy selection and recall, and excludes database setup, result validation, serialization and scoring. The operating system can cache pages across connections. This measures neither cold disk reads nor end-to-end client latency. Keep these measurements separate from the [scheduled project changes benchmark](HANDOFF.md#compare-local-retrieval-cost).
+
+The report records build hashes, importer and runner hashes, question IDs, input digests, per-query measurements and evidence coverage. It omits questions, session text and returned excerpts. Keep raw datasets outside the checkout.
+
 ## What the scores cover
 
 - Follow the [dataset definition](https://github.com/xiaowu0162/LongMemEval#-dataset-format) of session evidence, `answer_session_ids`. Skip the 30 questions ending in `_abs` because abstention requires an answering system. Retain all 470 remaining questions, including the three with more than five evidence sessions.
