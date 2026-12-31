@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { createWriteStream, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { finished } from 'node:stream/promises';
-import { delimiter, join } from 'node:path';
+import { delimiter, isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const bridge = fileURLToPath(new URL('./bridge.mjs', import.meta.url));
@@ -277,6 +277,7 @@ export function claudeOutcome(stream) {
 // evaluator opens it separately. Do not count this as an agent filesystem edit.
 export async function runClient({
   client,
+  executable,
   model,
   dir,
   build = checkout,
@@ -284,11 +285,15 @@ export async function runClient({
   brief,
   timeout = 130000,
 }) {
+  // A transport probe chooses a trusted absolute path. Never let PATH
+  // resolve a different client when the selected installation cannot run.
+  if (executable !== undefined && !isAbsolute(executable))
+    throw new Error('Expected an absolute client path.');
   const prompt = promptFor(task, brief);
   write(dir, 'prompt.txt', prompt);
   const [program, args] = command(client, model, dir, build, brief === undefined);
   const start = performance.now();
-  const rc = await execute(dir, program, args, prompt, timeout);
+  const rc = await execute(dir, executable ?? program, args, prompt, timeout);
   const result = {
     client,
     model: model ?? 'client default',

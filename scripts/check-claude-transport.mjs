@@ -43,11 +43,12 @@ export function clientEnv(home, executable, port) {
 // Check what the client actually sends back to the message endpoint, not just
 // the bridge log. Auxiliary CLI requests never receive memory or tool calls.
 export function exchange(task, bound) {
-  const sent = [];
+  const sent = [],
+    replies = [];
   let finished = false;
   const end = { type: 'text', text: JSON.stringify(placeholder) };
   return {
-    next(input, ledger) {
+    next(input, ledger, id) {
       const offered = (input.tools ?? []).map((t) => t.name).filter((n) => n.startsWith('mcp__'));
       if (!offered.length) return end;
       assert(
@@ -55,11 +56,29 @@ export function exchange(task, bound) {
       );
       assert(!finished);
       assert.deepEqual(offered.sort(), tools);
-      const results = input.messages.flatMap((m) =>
-        m.role === 'user' && Array.isArray(m.content)
-          ? m.content.filter((b) => b.type === 'tool_result')
+      assert(typeof id === 'string' && id.length && !replies.some((r) => r.id === id));
+      function send(block) {
+        replies.push({ id, content: [block] });
+        return structuredClone(block);
+      }
+      const history = input.messages.flatMap((m) =>
+        Array.isArray(m.content)
+          ? m.content
+              .filter((b) => b.type === 'tool_use' || b.type === 'tool_result')
+              .map((b) => ({ role: m.role, block: b }))
           : [],
       );
+      assert.equal(history.length, 2 * sent.length);
+      const results = sent.map((request, i) => {
+        const previous = history[i * 2];
+        const result = history[i * 2 + 1];
+        assert.equal(previous.role, 'assistant');
+        const { type, id, name, input } = previous.block;
+        assert.deepEqual({ type, id, name, input }, request);
+        assert.equal(result.role, 'user');
+        assert.equal(result.block.type, 'tool_result');
+        return result.block;
+      });
       const rows = ledger.filter((e) => e.index);
       assert.equal(results.length, sent.length);
       assert.equal(rows.length, sent.length);
@@ -88,7 +107,7 @@ export function exchange(task, bound) {
             : undefined;
       if (!args) {
         finished = true;
-        return end;
+        return send(end);
       }
       const request = {
         type: 'tool_use',
@@ -97,18 +116,24 @@ export function exchange(task, bound) {
         input: args,
       };
       sent.push(request);
-      return structuredClone(request);
+      return send(request);
     },
-    check() {
+    check(stream) {
       assert(finished && sent.length > 0);
+      // Compare raw inputs before the bounded bridge normalizes them. Matching
+      // IDs in the two client events alone do not bind either one to a reply.
+      const recorded = stream
+        .filter((e) => e.type === 'assistant')
+        .map(({ message: { id, content } }) => ({ id, content }));
+      assert.deepEqual(recorded, replies);
       return sent.length;
     },
   };
 }
 
-function reply(res, input, block, serial) {
+function reply(res, input, block, id) {
   const message = {
-    id: 'msg_local_' + serial,
+    id,
     type: 'message',
     model: input.model,
     role: 'assistant',
@@ -158,6 +183,7 @@ export async function localEndpoint(next) {
       if (path !== '/v1/messages') return res.writeHead(404).end();
       assert(req.headers['x-api-key'] === dummy);
       assert(++serial <= 12);
+      const id = 'msg_local_' + serial;
       const parts = [];
       let size = 0;
       for await (const part of req) {
@@ -166,7 +192,7 @@ export async function localEndpoint(next) {
         parts.push(part);
       }
       const input = decode(Buffer.concat(parts).toString('utf8'));
-      reply(res, input, next(input), serial);
+      reply(res, input, next(input, id), id);
     } catch {
       rejected = true;
       res.writeHead(400).end();
@@ -190,26 +216,22 @@ async function exercise(executable, dir, state, mode, policy) {
   const fixture = await world(dir, state, mode, { policy });
   const { task, bound } = fixture;
   const dialogue = exchange(task, bound);
-  const endpoint = await localEndpoint((input) => dialogue.next(input, reads(dir)));
+  const endpoint = await localEndpoint((input, id) => dialogue.next(input, reads(dir), id));
   try {
     const home = mkdtempSync(join(dir, 'client-'));
     const worker = new Worker(new URL(import.meta.url), {
       env: clientEnv(home, executable, endpoint.port),
       execArgv: [],
-      workerData: { entry: 'loopback-client', dir, task },
+      workerData: { entry: 'loopback-client', dir, task, executable },
     });
     const [code] = await once(worker, 'exit');
     assert.equal(code, 0);
     endpoint.check();
-    const count = dialogue.check();
     const verdict = evaluate(dir, fixture, 'bounded');
     assert(verdict.transcript_verified && !verdict.passed && !verdict.unrelated_project);
     assert.deepEqual(decode(readFileSync(join(dir, 'response.json'), 'utf8')), placeholder);
     const stream = records(readFileSync(join(dir, 'events.jsonl'), 'utf8'));
-    const messages = stream.filter((e) => e.type === 'assistant').map((e) => e.message.id);
-    assert.equal(messages.length, count + 1);
-    assert.equal(new Set(messages).size, messages.length);
-    assert(messages.every((id) => /^msg_local_[0-9]+$/u.test(id)));
+    const count = dialogue.check(stream);
     const version = stream[0].claude_code_version;
     assert.match(version, /^\d+\.\d+\.\d+$/u);
     const ledger = reads(dir);
@@ -270,9 +292,9 @@ async function main() {
 }
 
 if (workerData?.entry === 'loopback-client') {
-  const { dir, task } = workerData;
+  const { dir, task, executable } = workerData;
   assert(process.env.ANTHROPIC_API_KEY === dummy);
   assert.match(process.env.ANTHROPIC_BASE_URL ?? '', /^http:\/\/127\.0\.0\.1:[0-9]+$/u);
-  const run = await runClient({ dir, task, client: 'claude', timeout: 45000 });
+  const run = await runClient({ dir, task, client: 'claude', executable, timeout: 45000 });
   assert(run.rc === 0 && run.delivered);
 } else if (import.meta.main) await main();

@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { join, resolve } from 'node:path';
+import childProcess, { spawn } from 'node:child_process';
+import { EventEmitter } from 'node:events';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+import { PassThrough } from 'node:stream';
+import { runClient } from '../scripts/handoff/client.mjs';
+import { basename, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { clientEnv, exchange, localEndpoint } from '../scripts/check-claude-transport.mjs';
 
@@ -8,10 +14,19 @@ const exe = resolve(tmpdir(), process.platform === 'win32' ? 'claude.exe' : 'cla
 const task = { scope: 'catalog', as_of_iso: '2028-01-01T00:00:00.000Z' };
 const input = (...items) => ({
   tools: ['memory_recall', 'memory_expand'].map((name) => ({ name: 'mcp__notebook__' + name })),
-  messages: items.map((r) => ({ role: 'user', content: [r] })),
+  messages: items.flatMap(({ sent, received }) => [
+    { role: 'assistant', content: [sent] },
+    { role: 'user', content: [received] },
+  ]),
 });
+const trace = (...blocks) =>
+  blocks.map((block, i) => ({
+    type: 'assistant',
+    message: { id: 'message' + i, content: [block] },
+  }));
 function receipt(sent, text, index) {
   return {
+    sent: structuredClone(sent),
     received: { type: 'tool_result', tool_use_id: sent.id, content: [{ type: 'text', text }] },
     row: { index, tool: sent.name.slice('mcp__notebook__'.length), args: sent.input, text },
   };
@@ -39,20 +54,20 @@ test('local transport starts with a temporary profile and only a loopback messag
 
 test('fixed requests reuse the exact selector and match both client returns to the bridge', () => {
   const x = exchange(task, false);
-  const first = x.next(input(), []);
+  const first = x.next(input(), [], 'message0');
   assert.equal(first.name, 'mcp__notebook__memory_recall');
   assert.equal(first.input.scope, task.scope);
   const a = receipt(first, firstText, 1);
-  const second = x.next(input(a.received), [a.row]);
+  const second = x.next(input(a), [a.row], 'message1');
   assert.equal(second.name, 'mcp__notebook__memory_expand');
   assert.deepEqual(second.input, pin);
   const b = receipt(second, '{}', 2);
   b.received.content = '{}';
   assert.throws(() => x.check());
-  const answer = x.next(input(a.received, b.received), [a.row, b.row]);
+  const answer = x.next(input(a, b), [a.row, b.row], 'message2');
   assert.equal(JSON.parse(answer.text).artifact, null);
-  assert.equal(x.check(), 2);
-  assert.throws(() => x.next(input(a.received, b.received), [a.row, b.row]));
+  assert.equal(x.check(trace(first, second, answer)), 2);
+  assert.throws(() => x.next(input(a, b), [a.row, b.row], 'message2'));
 });
 
 test('a selection request ends the script without an expansion, binding never injects a fallback scope', () => {
@@ -62,13 +77,14 @@ test('a selection request ends the script without an expansion, binding never in
     ['', false, ''],
   ]) {
     const x = exchange({ ...task, scope }, bound);
-    const first = x.next(input(), []);
+    const first = x.next(input(), [], 'message0');
     assert.equal(first.input.scope, expected);
     assert.equal(Object.hasOwn(first.input, 'scope'), expected !== undefined);
     assert(!Object.hasOwn(first.input, 'decision_context'));
     const a = receipt(first, '{"scope_required":{"action":"select_scope"}}', 1);
-    assert.equal(x.next(input(a.received), [a.row]).type, 'text');
-    assert.equal(x.check(), 1);
+    const end = x.next(input(a), [a.row], 'message1');
+    assert.equal(end.type, 'text');
+    assert.equal(x.check(trace(first, end)), 1);
   }
 });
 
@@ -78,22 +94,49 @@ test('an incorrect call ID, project, order or text cannot count as successful tr
     (a) => (a.received.content[0].text = 'different'),
     (a) => (a.received.is_error = true),
     (a) => (a.row.args.scope = 'other'),
+    (a) => (a.sent.input.query = 'wrong'),
+    (a) => (a.sent.input.scope = 'retail'),
+    (a) => (a.sent.name = 'mcp__notebook__memory_expand'),
+    (a) => (a.sent.id = a.received.tool_use_id = 'other'),
     (a) => (a.row.index = 2),
     (a) => (a.row.error = true),
     (a) => (a.row.tool = 'memory_expand'),
     (a) => a.received.content.push({ type: 'text', text: 'extra' }),
   ]) {
     const x = exchange(task, false);
-    const a = receipt(x.next(input(), []), firstText, 1);
+    const a = receipt(x.next(input(), [], 'message0'), firstText, 1);
     change(a);
-    assert.throws(() => x.next(input(a.received), [a.row]));
+    assert.throws(() => x.next(input(a), [a.row], 'message1'));
     assert.throws(() => x.check());
   }
   const x = exchange(task, false);
   const unknown = input();
   unknown.tools.push({ name: 'mcp__other__memory_recall' });
-  assert.throws(() => x.next(unknown, []));
+  assert.throws(() => x.next(unknown, [], 'message0'));
   assert.throws(() => x.check());
+});
+
+test('the original server messages bind raw pre-normalization inputs, call IDs and message IDs', () => {
+  const x = exchange({ ...task, scope: null }, false);
+  const call = x.next(input(), [], 'message0');
+  const a = receipt(call, '{"scope_required":{"action":"select_scope"}}', 1);
+  const result = x.next(input(a), [a.row], 'message1');
+  const valid = trace(call, result);
+  assert.equal(x.check(valid), 1);
+  for (const mutate of [
+    (ev) => (ev[0].message.content[0].input.reinforce = true),
+    (ev) => (ev[0].message.content[0].input.max_tokens = 25000),
+    (ev) => (ev[0].message.content[0].id = 'toolu_other'),
+    (ev) => (ev[0].message.id = 'msg_local_888'),
+    (ev) => (ev[1].message.id = 'message0'),
+    (ev) => (ev[1].message.content[0].text = 'changed'),
+    (ev) => ev.pop(),
+  ]) {
+    const trial = structuredClone(valid);
+    mutate(trial);
+    assert.throws(() => x.check(trial));
+  }
+  assert.equal(x.check(valid), 1);
 });
 
 test('the local endpoint can emit text and streamed tool arguments without launching a client', async (t) => {
@@ -142,4 +185,37 @@ test('the local endpoint can emit text and streamed tool arguments without launc
   assert.equal(failed.status, 400);
   assert.equal(await failed.text(), '');
   assert.throws(() => endpoint.check());
+});
+
+test('the local transport runs only the selected absolute client path', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'selected-client-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const selected = join(dir, 'another installation', basename(exe));
+  const attempted = [];
+  const intercepted = t.mock.method(childProcess, 'spawn', (file) => {
+    attempted.push(file);
+    const child = Object.assign(new EventEmitter(), {
+      stdin: new PassThrough(),
+      stdout: new PassThrough(),
+      stderr: new PassThrough(),
+    });
+    queueMicrotask(() => {
+      child.stdout.end();
+      child.stderr.end();
+      child.emit('close', 1, null);
+    });
+    return child;
+  });
+  syncBuiltinESMExports();
+  try {
+    assert.equal(spawn, intercepted);
+    const input = { dir, task: { ...task, task: 'test' }, client: 'claude' };
+    await assert.rejects(runClient({ ...input, executable: 'claude' }), /absolute client path/);
+    const result = await runClient({ ...input, executable: selected });
+    assert.equal(result.rc, 1);
+    assert.deepEqual(attempted, [selected]);
+  } finally {
+    intercepted.mock.restore();
+    syncBuiltinESMExports();
+  }
 });
