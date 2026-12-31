@@ -146,6 +146,7 @@ test('mismatched dates, ambiguous properties, hidden successors and malformed sn
       ['Valid Until', { type: 'date', date: { start: '2027-01-01T24:00:00Z' } }, 'ambiguous'],
       ['Valid Until', { type: 'rich_text', rich_text: [] }, 'ambiguous'],
       ['Valid Until', { type: 'date', date: [] }, 'ambiguous'],
+      ['Valid Until', { type: 'date', date: { start: '2027-01-01T00:00:00.0009Z' } }, 'ambiguous'],
       ['Valid From', undefined, 'missing_column'],
       ['Valid From', { type: 'date', date: { start: '2034-01-01' } }, 'inverted'],
       ['Superseded By', { type: 'relation', relation: [{ id: other.next }] }, 'changed'],
@@ -169,6 +170,29 @@ test('mismatched dates, ambiguous properties, hidden successors and malformed sn
       if (reason === 'disagreement') assert.deepEqual(item.affected, { from: earlier, until: end });
       assert.equal(item.candidate, undefined);
     }
+    // Two different proposals may both have moved away from the last
+    // paired boundary. The period until that boundary also needs review.
+    const newProperties = db
+      .prepare('SELECT raw_properties_json AS raw FROM sources WHERE page_id=?')
+      .get(next).raw;
+    const changeNext = db.prepare('UPDATE sources SET raw_properties_json=? WHERE page_id=?');
+    change(
+      JSON.stringify({
+        ...JSON.parse(original),
+        'Valid Until': { type: 'date', date: { start: earlier } },
+      }),
+    );
+    changeNext.run(
+      JSON.stringify({
+        ...JSON.parse(newProperties),
+        'Valid From': { type: 'date', date: { start: '2028-01-01' } },
+      }),
+      next,
+    );
+    const divergent = await visible();
+    assert.deepEqual(divergent.affected, { from: earlier, until: end });
+    assert.equal(divergent.indexed_boundary, end);
+    changeNext.run(newProperties, next);
     change('PRIVATE invalid JSON');
     assert.equal((await visible()).issues[0].reason, 'invalid_snapshot');
     change(original);
