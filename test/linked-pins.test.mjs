@@ -22,11 +22,14 @@ function note(t, ...sessions) {
     page.source.content_hash = sha(JSON.stringify(page.blocks));
     store.upsertPage(page);
   }
-  async function pin(...chunk_ids) {
-    const input = { chunk_ids, ...filters };
-    const { source_version: expected_version } = decode(await reader.expand(input));
-    return { ...input, expected_version };
-  }
+  const pinWith =
+    (context) =>
+    async (...chunk_ids) => {
+      const input = { chunk_ids, ...context };
+      const { source_version: expected_version } = decode(await reader.expand(input));
+      return { ...input, expected_version };
+    };
+  const pin = pinWith(filters);
   async function read(sources, options = {}, grouped = true) {
     const read_links = {
       question,
@@ -41,7 +44,7 @@ function note(t, ...sessions) {
     assert.equal(data.selection, canonicalHash(read_links));
     return { ...data, bytes: size(result) };
   }
-  return { edit, reader, pin, read, ids, positions };
+  return { edit, reader, pin, pinWith, read, ids, positions };
 }
 
 // Resolve a reference only via the corresponding ordered pin and then
@@ -78,6 +81,7 @@ async function reopen({ reader, pin, positions }, { passages }) {
     assert.equal(chunk.next_text_offset, null);
     for (const key of [
       'source_occurred_at',
+      'edited_after_as_of',
       'page_last_edited_time',
       'epistemic_status',
       'valid_from',
@@ -98,6 +102,22 @@ const turns = (name, n) =>
     { length: n },
     (_, i) => `Cobalt studio ${name} ${String(i).padStart(2, '0')} near "江湾" & 🌱\\`,
   );
+
+test('dated links carry a common instant and edit warning through grouped pins', async (t) => {
+  const fixture = note(t, turns('north', 5));
+  const as_of_iso = '2025-01-02T00:00:00.000Z';
+  fixture.edit(0, ({ source }) => {
+    source.last_edited_time = '2025-02-01T00:00:00.000Z';
+  });
+  const pin = fixture.pinWith({ ...filters, as_of_iso });
+  const source = await pin(fixture.ids[0][0]);
+  const group = await fixture.read([source]);
+  assert.ok(group.passages.some((p) => p.chunk_index > 0));
+  assert.equal(group.passages[0].edited_after_as_of, true);
+  assert.equal(group.passages[0].expand.as_of_iso, as_of_iso);
+  const rows = await reopen({ ...fixture, pin }, group);
+  assert.ok(rows.length > 1);
+});
 
 test('a shared pin reopens its own edition and ordered blocks, including batched quotes', async (t) => {
   const fixture = note(t, turns('north', 6), turns('south', 5), turns('other', 3));

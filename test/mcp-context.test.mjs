@@ -547,7 +547,7 @@ test('a three-argument MCP server defaults to explicit selection even with a cus
   }
 });
 
-test('expansion schemas distinguish standalone page pins, historical block windows and current linked notes', async (t) => {
+test('expansion schemas distinguish standalone page pins, dated block windows and linked notes', async (t) => {
   const calls = [];
   const rpc = await connect(
     t,
@@ -568,7 +568,7 @@ test('expansion schemas distinguish standalone page pins, historical block windo
   const around = props.read_around.properties;
   const source = props.read_links.properties.sources.items;
   assert.equal(source.additionalProperties, false);
-  assert.equal(Object.hasOwn(source.properties, 'as_of_iso'), false);
+  assert.deepEqual(source.properties.as_of_iso, around.expand.properties.as_of_iso);
   assert.equal(source.properties.include_history.const, false);
   assert.equal(source.properties.chunk_ids.minItems, 1);
   assert.equal(source.properties.chunk_ids.maxItems, 16);
@@ -598,7 +598,9 @@ test('expansion schemas distinguish standalone page pins, historical block windo
     { read_around: { expand: dated, secondary: page } },
     { read_around: { expand: dated, secondary: current } },
     linked(page),
-    linked(dated),
+    linked(dated, { ...other, as_of_iso: '2031-08-01T00:00:00.001Z' }),
+    linked({ ...dated, as_of_iso: '2031-08-01' }),
+    linked({ ...dated, include_history: true }),
     linked(current, dated),
     linked({ ...current, include_history: true }),
     linked({ ...current, chunk_ids: ['page:' + randomUUID()] }),
@@ -613,6 +615,8 @@ test('expansion schemas distinguish standalone page pins, historical block windo
   for (const [args, wanted] of [
     [page, selected(page)],
     [window(dated, other), window(selected(dated), selected(other))],
+    [linked(dated), linked(selected(dated))],
+    [linked(dated, other), linked(selected(dated), selected(other))],
     [linked(current, native), linked(selected(current), selected(native))],
   ]) {
     const n = calls.length;

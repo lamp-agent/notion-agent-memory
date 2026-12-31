@@ -89,6 +89,39 @@ test('reopen a newly discovered inflection at exact Unicode offsets with indepen
   await assert.rejects(reader.expand(req), /changed since citation/);
 });
 
+test('dated links search only eligible dialogues and reopen the exact matching quote', async (t) => {
+  const as_of_iso = '2025-02-01T00:00:00.000Z';
+  const sentence = 'Mira: I repaired the glass & brass one. 🔭';
+  const { ids, reader, run, update } = await fixture(t, log(sentence), log(sentence));
+  update(1, ({ source }) => {
+    source.valid_until = as_of_iso;
+  });
+  update(2, ({ source }) => {
+    source.valid_from = as_of_iso;
+    source.valid_until = '2025-02-01T00:00:00.001Z';
+    source.last_edited_time = '2025-04-01T00:00:00.000Z';
+  });
+  const input = { scope: '', as_of_iso, chunk_ids: [ids[0]], decision_context: true };
+  const sources = [
+    { ...input, expected_version: parse(await reader.expand(input)).source_version },
+  ];
+  for (const max_bytes of [3073, 8192]) {
+    const { dialogue_matches } = await run({ sources, max_bytes });
+    assert.equal(dialogue_matches.length, 1);
+    const [m] = dialogue_matches;
+    assert.deepEqual(m.expand.chunk_ids, [ids[2]]);
+    assert.equal(m.expand.as_of_iso, as_of_iso);
+    assert.equal(m.edited_after_as_of, true);
+    const raw = visibleText({ detail_level: 'l2', excerpt: m.text, trust_tier: m.trust_tier });
+    assert.ok(raw.includes(sentence));
+    const checked = parse(
+      await reader.expand({ ...m.expand, text_offset: m.start, verify_quote: raw }),
+    );
+    assert.equal(checked.quote_check.status, 'found');
+    assert.equal(checked.quote_check.start, m.start);
+  }
+});
+
 test('keep whole claims and admit at most one match per new page within actual wire bytes', async (t) => {
   const dialogs = Array.from({ length: 5 }, (_, i) =>
     log('Mira: I repaired the telescope in shed ' + i + ' & checked “' + '🌿'.repeat(52) + '”.'),

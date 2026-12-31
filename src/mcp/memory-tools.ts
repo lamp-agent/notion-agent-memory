@@ -137,7 +137,7 @@ const expandInput = z
     read_links: linkOptions
       .exactOptional()
       .describe(
-        'Use alone for current notes. Copy up to ten native block selectors from recall into sources and pass the question. Exclude page_id, as_of_iso and historical pins. Read dated pins directly or use read_around for their blocks. Never remove a filter to fit. Include clipped blocks in restore_chunk_ids and omit other displayed blocks with skip_chunk_ids. With share_page_metadata set to true, a passage can inherit page_id and all other metadata through same_page_as, the zero-based index of an earlier full passage in passages. Each passage keeps its own expand unless group_page_pins is true and the passage has chunk_index. Then reuse the complete earlier expand and the ID at that zero-based index. The full row uses index 0. Optional overviews can yield one partial excerpt alongside passages. Check its start and end (zero-based Unicode code points, end excluded) and use its own expand to verify in context. A shared term does not prove identity.',
+        'Use alone. Copy up to ten complete native block selectors from recall into sources and pass the question. Keep identical filters. All selectors must use the same as_of_iso instant or all omit it. Exclude page_id and include_history:true. Never remove a filter to fit. If edited_after_as_of is true the wording may have changed since that time. Include clipped blocks in restore_chunk_ids and omit other displayed blocks with skip_chunk_ids. With share_page_metadata set to true, a passage can inherit page_id and all other metadata through same_page_as, the zero-based index of an earlier full passage in passages. Each passage keeps its own expand unless group_page_pins is true and the passage has chunk_index. Then reuse the complete earlier expand and the ID at that zero-based index. The full row uses index 0. Optional overviews can yield one partial excerpt alongside passages. Check its start and end (zero-based Unicode code points, end excluded) and use its own expand to verify in context. A shared term does not prove identity.',
       ),
     read_around: aroundOptions
       .exactOptional()
@@ -314,7 +314,7 @@ export function registerMemoryTools(
     {
       description:
         (explicit
-          ? 'Use this client’s binding or the exact selected scope. Ask the user if neither is available. For a dated decision pass the business time in as_of_iso. Check decision_checks even when hits is empty. Confirm disputed dates before acting. Use short topic keywords. For multilingual notes combine the original terms and their translations in a single query, including English equivalents for Chinese terms. '
+          ? 'Use this client’s binding or the exact selected scope. Ask the user if neither is available. For a task that depends on a recorded decision, check it before acting. For a dated decision pass the business time in as_of_iso. Check decision_checks even when hits is empty. Confirm disputed dates before acting. Use short topic keywords. For multilingual notes combine the original terms and their translations in a single query, including English equivalents for Chinese terms. '
           : '') +
         'Recall valid memories with citations. L0 gives headers, L1 (default) overviews with possible supporting_passages, L2 full detail, auto_budget mixed levels within max_tokens. Use pin_sources for reusable expand arguments. Request history to inspect lineage. Current context_query checks reminders. Reinforcement updates local counters by default.',
       inputSchema: recallInput,
@@ -329,7 +329,7 @@ export function registerMemoryTools(
         (explicit
           ? 'Keep all selectors within one project. Stop disputed changes until the decision is confirmed. '
           : '') +
-        'Pass a complete hit.expand from recall. A page_id pin belongs at the top level. Only block pins with chunk_ids support the nested reading modes. Preserve expected_version and filters when paging. For missing context around a pinned paragraph, use read_around alone. To combine clues from several current notes, use read_links alone. To trace a specific name across pages, use find_mentions alone. For one or more pinned block quotes, use verify_quotes alone with the original selectors. Check each quote_checks entry against its returned chunk. A stale selector fails the whole call. A match alone cannot establish a claim. include_visual_base64 can return vault images or video frames as native MCP image blocks.',
+        'Pass a complete hit.expand from recall. A page_id pin belongs at the top level. Only block pins with chunk_ids support the nested reading modes. Preserve expected_version and filters when paging. For missing context around a pinned paragraph, use read_around alone. To combine clues from notes valid at the same time, use read_links alone. To trace a specific name across pages, use find_mentions alone. For one or more pinned block quotes, use verify_quotes alone with the original selectors. Check each quote_checks entry against its returned chunk. A stale selector fails the whole call. A match alone cannot establish a claim. include_visual_base64 can return vault images or video frames as native MCP image blocks.',
       inputSchema: expandInput,
       annotations: { readOnlyHint: true },
     },

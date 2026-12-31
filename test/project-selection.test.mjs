@@ -594,6 +594,26 @@ test('the default reader retains a single project on every supplemental MCP read
     assert.doesNotMatch(JSON.stringify(result), /Forbidden/);
     assert.match(JSON.stringify(result), /Orchid|matched|passages/);
   }
+  const as_of_iso = '2032-03-01T00:00:00.000Z';
+  const dated = await app.call('memory_recall', {
+    ...request,
+    query: 'Orchid migration',
+    scope: project,
+    as_of_iso,
+  });
+  const selected = dated.hits.find((h) => h.expand.chunk_ids?.includes('block:' + ids[0])).expand;
+  assert.equal(selected.as_of_iso, as_of_iso);
+  const linked = await expand({
+    read_links: { sources: [selected], question: 'When is the Orchid migration?' },
+  });
+  assert.match(JSON.stringify(linked.passages), /Tuesday/);
+  assert.doesNotMatch(JSON.stringify(linked), /Forbidden/);
+  for (const { expand: pin } of linked.passages) {
+    assert.equal(pin.as_of_iso, as_of_iso);
+    assert.equal(pin.scope, project);
+    assert.equal(pin.decision_context, true);
+    assert.equal((await expand(pin)).source_version, pin.expected_version);
+  }
   const { scope: _, ...unscoped } = source;
   for (const args of requests(unscoped)) needs(await expand(args));
   needs(await expand({ verify_quotes: [quote(source, 0), quote(other, 1)] }), 'mixed_scopes');

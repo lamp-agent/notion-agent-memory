@@ -354,7 +354,8 @@ export class MemoryExpansion {
       const { read_links } = linkRequest.parse(input);
       return this.store.retrieval.withSnapshot(() => {
         const now = this.instant();
-        // All sources must still be current, even those ranked below the byte limit.
+        // Check every edition at the same validity instant, including
+        // selectors ranked below the byte limit.
         // Only the first filter drives cross-page retrieval. The other
         // selectors have matching filters and need page-local checks.
         const sources = read_links.sources.map((selector, index) =>

@@ -94,8 +94,58 @@ async function fixture(t, ...sessions) {
     }
     return { base, tight: extended[0], full: extended.at(-1) };
   }
-  return { store, ids, read, checked, hint, compare, sources, positions };
+  return { store, reader, ids, read, checked, hint, compare, sources, positions };
 }
+
+async function datedFixture(t, index, ...sessions) {
+  const data = await fixture(t, ...sessions);
+  const { ids, positions, store, sources, reader } = data;
+  const page = store.getPage(positions.get(ids[index].slice(6)).page_id);
+  const edited = '2025-03-01T00:00:00.000Z';
+  const as_of_iso = '2025-02-01T00:00:00.000Z';
+  page.source.last_edited_time = edited;
+  store.upsertPage(page);
+  for (const [i, id] of ids.entries()) {
+    const input = { chunk_ids: [id], scope: '', as_of_iso };
+    sources[i] = { ...input, expected_version: decode(await reader.expand(input)).source_version };
+  }
+  return { ...data, edited };
+}
+
+test('dated links retain the edit warning and quote offsets on a partial excerpt', async (t) => {
+  const { ids, sources, hint, compare, reader } = await datedFixture(
+    t,
+    0,
+    [note('Gate', 0)],
+    [note('Hill')],
+  );
+  const { base, full } = await compare({
+    restore_chunk_ids: [ids[0]],
+    dialogue_overviews: true,
+    overviews: [hint(0, 'l1')],
+    turn_previews: [hint(1)],
+  });
+  assert.deepEqual(full.excerpt, base.excerpt);
+  const { expand, edited_after_as_of, start, text, trust_tier } = full.excerpt;
+  assert.equal(edited_after_as_of, true);
+  assert.deepEqual(expand, sources[0]);
+  const verify_quote = visibleText({ detail_level: 'l2', excerpt: text, trust_tier });
+  const checked = decode(await reader.expand({ ...expand, text_offset: start, verify_quote }));
+  assert.equal(checked.quote_check.status, 'found');
+  assert.equal(checked.quote_check.start, start);
+});
+
+test('dated links budget the edit warning on a dialogue turn even without a passage', async (t) => {
+  const { ids, hint, compare, edited } = await datedFixture(t, 1, [lead], [note('North', 370)]);
+  const { base, full } = await compare({ turn_previews: [hint(1)] });
+  for (const result of [base, full]) {
+    const [turn] = result.turns;
+    assert.equal(turn.chunk_id, ids[1]);
+    assert.equal(turn.edited_after_as_of, true);
+    assert.equal(turn.page_last_edited_time, edited);
+    assert.equal(result.passages.length, 0);
+  }
+});
 
 test('grow an existing quote by whole lines without changing its pin or splitting an emoji', async (t) => {
   const [opening, center] = note('North', 740).split('\n');

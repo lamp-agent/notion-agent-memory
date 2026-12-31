@@ -167,6 +167,39 @@ test('a partial reschedule pauses only the disputed choice, including a gap or o
     await app.stop();
   }
 });
+test('dated links withhold disputed decisions from both seeds and follow-up searches', async (t) => {
+  const { app, old, next, edit, separate } = await scenario(t);
+  const at = { scope, as_of_iso: between, decision_context: true };
+  async function source(page_id) {
+    const { chunks } = await app.call('memory_expand', { page_id, ...at });
+    const chunk_ids = [chunks.find((c) => c.chunk_id.startsWith('block:')).chunk_id];
+    const { source_version } = await app.call('memory_expand', { chunk_ids, ...at });
+    return { ...at, chunk_ids, expected_version: source_version };
+  }
+  const backup = await source(separate);
+  const earlier = await source(old);
+  const read = (...sources) =>
+    app.call('memory_expand', {
+      read_links: {
+        sources,
+        question: 'Which engine is in production?',
+        max_bytes: 8192,
+        restore_chunk_ids: backup.chunk_ids,
+      },
+    });
+  const baseline = await read(backup);
+  assert.match(JSON.stringify(baseline), /MySQL/);
+  assert.doesNotMatch(JSON.stringify(baseline), /PostgreSQL|SQLite/);
+  // The original selector still has its old edition. The partner page alone changed.
+  edit(next, moved);
+  await app.call('kb_sync', { page_id: next });
+  const safe = await read(backup);
+  assert.match(JSON.stringify(safe), /glacier/);
+  assert.doesNotMatch(JSON.stringify(safe), /MySQL|PostgreSQL|SQLite/);
+  await assert.rejects(read(backup, earlier), /confirm|verify/i);
+  await app.stop();
+});
+
 test('a postponement survives restart, rejects stale pins and labels historical wording separately', async (t) => {
   const { app, f, old, next, edit } = await scenario(t, false, 'legacy');
   const prior = await recall(app, { as_of_iso: '2025-01-01T00:00:00Z' });

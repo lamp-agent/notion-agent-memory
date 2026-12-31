@@ -32,16 +32,16 @@ const previewPins = z
   .max(10)
   .exactOptional();
 
-// Expose the same current-only selection contract in tools/list as in
-// tools/call. A refinement alone leaves historical pins in the JSON schema.
-const currentBlocks = pinnedBlocks.omit({ as_of_iso: true }).extend({
+// One validity instant per request. The lead filter applies to all hops,
+// so no selector may broaden the read to include expired decisions.
+const linkedBlocks = pinnedBlocks.extend({
   chunk_ids: z.array(nativeId).min(1).max(16),
   include_history: z.literal(false).exactOptional(),
 });
 
 export const linkOptions = z
   .strictObject({
-    sources: z.array(currentBlocks).min(1).max(10),
+    sources: z.array(linkedBlocks).min(1).max(10),
     question: mentionQuestion,
     share_page_metadata: z
       .boolean()
@@ -130,7 +130,7 @@ export const linkOptions = z
         sources.every((s, i) => i === 0 || compatibleWindows(sources[0]!, s))
       );
     },
-    'Use distinct current native selectors with identical filters and at most 48 blocks. Restore only selected IDs and skip only other IDs.',
+    'Use distinct native selectors with identical filters and at most 48 blocks. Supply the same as_of_iso instant on every selector or omit it on all. Restore only selected IDs and skip only other IDs.',
   );
 export const linkRequest = z.strictObject({ read_links: linkOptions });
 export type LinkRequest = z.infer<typeof linkRequest>;
@@ -263,6 +263,8 @@ export function readLinks(
     editions,
     dates,
   );
+  const asOf = sources[0]!.as_of_iso;
+  const edition = (row: Row) => editionTime(row.page_edited, asOf, dates.get(row.page_id));
   const selection = canonicalHash(args);
   const passages: LinkedPassage[] = [];
   let packed: PackedPassage[] | undefined;
@@ -281,7 +283,11 @@ export function readLinks(
           limited: excerpt || turns || dialogue_matches ? true : limited,
           passages: replace ? [] : (packed ?? passages),
           excerpt,
-          turns,
+          // A turn can replace all full passages. Account for its own
+          // edition information in the same byte checks as the text.
+          turns: asOf
+            ? turns?.map((turn) => ({ ...turn, ...edition(rows.get(turn.chunk_id)!.row) }))
+            : turns,
           dialogue_matches,
         }),
       },
@@ -290,7 +296,7 @@ export function readLinks(
   function metadata(row: Row) {
     return {
       page_id: row.page_id,
-      ...editionTime(row.page_edited, undefined, dates.get(row.page_id)),
+      ...edition(row),
       trust_tier: row.trust_tier,
       epistemic_status: row.epistemic_status,
       valid_from: row.valid_from,
@@ -459,11 +465,16 @@ export function readLinks(
       )
     : [];
 
-  // No new window could be shorter than an empty quote with a native ID.
-  // L0 was exhausted for the smaller budget if it could replace passages.
+  // An undated window needs at least an empty quote and a native ID.
+  // For a dated search the lead's edit warning or occurrence can be
+  // longer than the next page's, so only test actual windows there.
   const smallestTurn = { chunk_id: first.chunk_id, start: 0, end: 1, text: '' };
   let turns = prior;
-  if (args.dialogue_overviews && prior.length < 8 && fits([...prior, smallestTurn], replace)) {
+  if (
+    args.dialogue_overviews &&
+    prior.length < 8 &&
+    (asOf || fits([...prior, smallestTurn], replace))
+  ) {
     const remaining = mayReplace ? overviews : [...brief, ...overviews];
     const extra = transcriptTurns(
       question,

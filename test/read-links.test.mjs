@@ -256,6 +256,72 @@ test('a clue in a reply can reach a fresh page while identically worded records 
   await assert.rejects(reader.expand(remote.expand), /changed since citation/);
 });
 
+test('dated links use the requested instant for every hop and preserve later edits on reopen', async (t) => {
+  const cutoff = '2025-02-01T00:00:00.000Z';
+  const prior = '2025-01-31T23:59:59.999Z';
+  const same = '2025-02-01T08:00:00+08:00';
+  const { ids, edit, store, pin, page, reader, read } = fixture(
+    t,
+    ['Oriel studio tour?', 'The tour is listed under Bayglass.'],
+    ['Bayglass opens at 08:30.'],
+    ['Bayglass opens at 15:45.'],
+    ['Bayglass opens at 16:55.'],
+    ['Bayglass opens at 17:15.'],
+    ['Where do we meet for Oriel?', 'Meet at the Oriel pier.'],
+  );
+  edit(1, ({ source }) => {
+    source.valid_until = cutoff;
+  });
+  edit(2, ({ source }) => {
+    source.valid_from = cutoff;
+    source.valid_until = '2025-02-01T00:00:00.001Z';
+    source.last_edited_time = '2025-04-30T00:00:00.000Z';
+  });
+  edit(3, ({ source }) => {
+    source.scope = 'unrelated';
+  });
+  store.markArchived(page(4).source.page_id);
+  const filters = (as_of_iso) => ({
+    scope: '',
+    tiers: ['semantic'],
+    decision_context: true,
+    as_of_iso,
+  });
+  const lead = (time) => pin([ids[0][0]], filters(time));
+  for (const [time, expected] of [
+    [prior, 1],
+    [cutoff, 2],
+    [same, 2],
+  ]) {
+    const result = await read([await lead(time)], { max_bytes: 8192 });
+    assert.ok(keys(result).includes(ids[0][1]));
+    assert.deepEqual(
+      keys(result).filter((id) => ids.slice(1, 5).flat().includes(id)),
+      ids[expected],
+    );
+    const remote = result.passages.find((p) => p.page_id === page(expected).source.page_id);
+    const at = new Date(time).toISOString();
+    assert.deepEqual(remote.expand, await pin(ids[expected], filters(at)));
+    assert.equal(remote.edited_after_as_of, expected === 2 ? true : undefined);
+    assert.equal(remote.valid_until, expected === 1 ? cutoff : '2025-02-01T00:00:00.001Z');
+    const quote = page(expected).blocks[0].plain_text;
+    const reopened = decode(await reader.expand({ ...remote.expand, verify_quote: quote }));
+    assert.equal(reopened.quote_check.status, 'found');
+    assert.equal(reopened.chunks[0].edited_after_as_of, remote.edited_after_as_of);
+  }
+  const end = await pin([ids[5][0]], filters(same));
+  const sources = [await lead(cutoff), end];
+  const restored = await read(sources, { restore_chunk_ids: end.chunk_ids, max_bytes: 8192 });
+  const row = restored.passages.find((p) => p.expand.chunk_ids.includes(ids[5][0]));
+  assert.deepEqual(row.expand, await pin(end.chunk_ids, filters(cutoff)));
+  await assert.rejects(read([await lead(prior), end]), /identical filters/);
+  await assert.rejects(read([{ ...sources[0], as_of_iso: prior }]), /changed since citation/);
+  edit(5, ({ blocks }) => {
+    blocks[0].plain_text = blocks[0].markdown_fragment = 'New meeting place for Oriel';
+  });
+  await assert.rejects(read(sources, { max_bytes: 1024 }), /changed since citation/);
+});
+
 test('the visible Markdown cannot clear a flagged original or turn a heading into a seed', async (t) => {
   const { ids, pin, read, edit } = fixture(
     t,
@@ -279,7 +345,7 @@ test('the visible Markdown cannot clear a flagged original or turn a heading int
   assert.deepEqual(keys(result), [ids[0][1]]);
 });
 
-test('linked reads require disjoint, bounded, current pins and cannot mix expansion modes', async (t) => {
+test('linked reads require disjoint, bounded pins from one time and cannot mix expansion modes', async (t) => {
   const { ids, pin, read, reader } = fixture(
     t,
     ...Array.from({ length: 11 }, (_, n) =>
@@ -297,7 +363,7 @@ test('linked reads require disjoint, bounded, current pins and cannot mix expans
     [sources[0], sources[0]],
     [{ chunk_ids: ids[0] }],
     [await pin([ids[0][0]], { include_history: true })],
-    [await pin([ids[0][0]], { as_of_iso: '2025-02-01T00:00:00Z' })],
+    [sources[1], await pin([ids[0][0]], { as_of_iso: '2025-02-01T00:00:00Z' })],
     [sources[0], await pin([ids[1][0]], { scope: '' })],
     [sources[0], await pin([ids[1][0]], { tiers: ['semantic'] })],
   ])
