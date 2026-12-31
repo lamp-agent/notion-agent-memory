@@ -96,7 +96,7 @@ export const recallInput = z
       .boolean()
       .exactOptional()
       .describe(
-        'Use spare budget to look for related passages in the local index. Off by default. Requires pin_sources "compact" or "grouped" and detail_level "auto_budget" without history, as_of_iso or modality. Check related passages before relying on them.',
+        'Use spare budget to look for related passages in the local index. Off by default. Requires pin_sources "compact" or "grouped" and detail_level "auto_budget" without history, as_of_iso or modality. Check related passages before relying on them. In grouped results same_decision_as points to an earlier hits index (zero-based). Reuse only its decision window. Keep each hit’s own expand.',
       ),
     include_history: z.boolean().exactOptional(),
     reinforce: z.boolean().exactOptional(),

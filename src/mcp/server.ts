@@ -605,7 +605,7 @@ function registerMemoryContext(
               turnAdvice +
               matchAdvice +
               (pin_sources === 'grouped'
-                ? 'For grouped_passages use the complete parent selector. The main excerpt uses chunk_ids[0], grouped_passages[i] uses chunk_ids[i+1]. If expanding first, grouped_passages[i] maps to chunks[i+1]. Never infer chronology from that order. '
+                ? 'For same_decision_as copy only the decision window at that earlier zero-based hits index. Each hit keeps its own expand. For grouped_passages use the complete parent selector. The main excerpt uses chunk_ids[0], grouped_passages[i] uses chunk_ids[i+1]. If expanding first, grouped_passages[i] maps to chunks[i+1]. Never infer chronology from that order. '
                 : '') +
               'For a page, expand first and switch to the source block using chunks[i].expand. For a single block you may pass its expand fields and verify_quote. Quote a continuous original phrase. Leave out preview badges, clipping ellipses and XML wrappers. Decode XML escapes once. Cite the returned URL only if the quote is found and its context supports the claim. ' +
               'For a miss, follow quote_check.next_text_offset as text_offset if present. Keep different projects separate using source_scope. ' +

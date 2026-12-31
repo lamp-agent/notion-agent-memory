@@ -194,5 +194,10 @@ export function initialize(db: DatabaseSync): void {
       else migrate(db);
       db.exec('PRAGMA user_version=' + (i + 1));
     }
+    // A derived index only. Older readers and writers maintain it with
+    // ordinary updates. Keep the same cache format for binary rollback.
+    // Rows with a lost successor must be included even without an edge.
+    db.exec(`CREATE INDEX IF NOT EXISTS memory_superseded_scope ON sources(scope)
+      WHERE status='active' AND epistemic_status='superseded'`);
   });
 }

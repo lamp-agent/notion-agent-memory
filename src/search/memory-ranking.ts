@@ -428,7 +428,14 @@ export class MemoryRanking {
       h.memory_score += 0.65 * gain;
     }
     let replacements = false;
-    if (!history) {
+    // Unlinked superseded rows can still hide a disputed change. Check the
+    // source index in this read snapshot, independently of graph edges.
+    const noPrior =
+      !!inspect &&
+      !history &&
+      memory.scope !== undefined &&
+      !this.store.disclosure.decisionWindow.hasPrior(memory.scope);
+    if (!history && !noPrior) {
       // A weak match on a shared word (or any dense result) must not suppress a
       // stronger match on an obsolete name. Prefer live evidence on close calls.
       const live = verified.reduce(
@@ -473,8 +480,9 @@ export class MemoryRanking {
     }
     // A disputed match should not displace another independent page from
     // a small limit. Explicit history can add lineage after ranking.
-    const withheld =
-      inspect && !history
+    const withheld = noPrior
+      ? new Map<string, DecisionCheck>()
+      : inspect && !history
         ? this.store.disclosure.decisionWindow.review(memory, memory.as_of_iso, [
             ...hits.keys(),
             ...inspect,

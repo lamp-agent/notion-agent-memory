@@ -519,21 +519,25 @@ export async function runCommand(
         const score =
           hit.memory_score === undefined ? '' : ' · score ' + hit.memory_score.toFixed(3);
         const grouped = 'grouped_passages' in hit ? hit.grouped_passages : undefined;
+        const decision =
+          'same_decision_as' in hit && hit.same_decision_as !== undefined
+            ? result.hits[hit.same_decision_as]?.decision
+            : hit.decision;
         return [
           `${index + 1}. ${'title' in hit ? hit.title : hit.page_id}${score} · ${hit.matched_via ?? 'retrieval'}`,
-          ...(hit.decision
+          ...(decision
             ? [
                 'Scope ' +
-                  JSON.stringify(hit.decision.scope) +
+                  JSON.stringify(decision.scope) +
                   ' · valid [' +
-                  hit.decision.valid_from +
+                  decision.valid_from +
                   ', ' +
-                  (hit.decision.valid_until ?? 'open') +
+                  (decision.valid_until ?? 'open') +
                   ') · synced ' +
-                  hit.decision.synced_at,
+                  decision.synced_at,
               ]
             : []),
-          ...(hit.decision?.edited_after_as_of
+          ...(decision?.edited_after_as_of
             ? ['Current wording cannot prove historical wording.']
             : []),
           hit.excerpt,

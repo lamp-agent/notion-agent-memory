@@ -271,6 +271,8 @@ export type GroupMember = Pick<
   'detail_level' | 'excerpt' | 'matched_via' | 'warnings'
 >;
 export type CompactHit = CompactPassage & {
+  /** Zero-based reference to the first full, identical decision in this response. */
+  same_decision_as?: number;
   supporting_passages?: CompactPassage[];
   /** Entry i uses the parent selector's chunk_ids[i+1]. */
   grouped_passages?: GroupMember[];
@@ -379,7 +381,37 @@ export function packRecall(
   checks?: DecisionCheck[],
 ) {
   const compact = input.pin_sources === 'compact';
-  const hitBytes = (hit: Passage) => bytes(compact ? compactHit(hit) : hit);
+  // A grouped, single-project clue search can have dozens of observations
+  // from the same snapshot. Repeating the same applicability window for
+  // every page can consume the budget before a single overview fits.
+  const shared =
+    grouping?.focused &&
+    input.decision_context &&
+    input.scope !== undefined &&
+    !input.as_of_iso &&
+    !input.include_history &&
+    !input.include_superseded
+      ? new Map<string, { index: number; page: string }>()
+      : undefined;
+  function decisionKey(hit: Passage) {
+    const d = hit.decision;
+    // Page summaries can change trust tier when upgraded to a full page.
+    // Only use block hits, whose disclosure tier is stable at every level.
+    return shared && hit.block_id && d && !d.edited_after_as_of && !d.historical_only
+      ? JSON.stringify([hit.trust_tier, d])
+      : undefined;
+  }
+  function packed(hit: Passage) {
+    const view = compactHit(hit);
+    const key = decisionKey(hit);
+    const origin = key ? shared?.get(key) : undefined;
+    if (origin && hit.page_id !== origin.page) {
+      delete view.decision;
+      view.same_decision_as = origin.index;
+    }
+    return view;
+  }
+  const hitBytes = (hit: Passage) => bytes(compact ? packed(hit) : hit);
   const level = input.detail_level ?? 'l1';
   const compactBudget = compact && level === 'auto_budget';
   if (!['l0', 'l1', 'l2', 'auto_budget'].includes(level))
@@ -575,6 +607,11 @@ export function packRecall(
           String(count).length;
         if (!admit(delta)) continue;
       }
+      // Only a delivered hit can serve as the reference. Upgrades retain
+      // its position. Never share the actual source pin, text or warnings.
+      const key = decisionKey(view);
+      if (shared && key && !shared.has(key))
+        shared.set(key, { index: result.hits.length, page: view.page_id });
       included.push(h);
       result.hits.push(view);
       result.omitted_hits--;
@@ -686,7 +723,10 @@ export function packRecall(
     for (const id of ranked.readingPlan.order) {
       const i = included.findIndex((h) => h.chunk_id === id);
       if (i >= 0) {
-        if (result.hits[i]!.detail_level === 'l0') upgrade(i, 'l2', 1800);
+        if (result.hits[i]!.detail_level === 'l0' && !upgrade(i, 'l2', 1800) && shared)
+          // A focused overview can anchor the follow-up even if the
+          // participant's complete paragraph is too large for this reply.
+          upgrade(i, 'l1');
         continue;
       }
       const page = supplements.findIndex((items) => items.some((s) => s.hit.chunk_id === id));
@@ -763,7 +803,15 @@ export function packRecall(
         h.block_id &&
         h.excerpt.length >= retrievalExcerptLength;
       if (pair) deferred.push(i);
-      if (i >= leadingPages || pair || !upgrade(i, 'l2')) upgrade(i, 'l1');
+      // For short native paragraphs the complete source can cost less
+      // than an L1 overview repeating a block ID already in the selector.
+      const short = shared && eligibleParagraph(h) && h.excerpt.length < retrievalExcerptLength;
+      if (
+        i >= leadingPages
+          ? !short || !upgrade(i, 'l2', Buffer.byteLength(h.excerpt))
+          : pair || !upgrade(i, 'l2')
+      )
+        upgrade(i, 'l1');
     }
     if (!first || hasSupport(i, first)) continue;
     if (level === 'auto_budget' && first.hit.excerpt.length >= retrievalExcerptLength)
@@ -868,7 +916,7 @@ export function packRecall(
   }
   // Independently verify the final serialization, including any shortened
   // lineage_truncated flag. The placeholder tokens_used is still zero.
-  const output = compact ? { ...result, hits: result.hits.map(compactHit) } : result;
+  const output = compact ? { ...result, hits: result.hits.map(packed) } : result;
   // An empty lexical result may just reflect a language mismatch. Offer
   // generic guidance only, never text from another page or a broader scope.
   // Preserve the exact minimum envelope, priority of alerts and all warnings.

@@ -1,4 +1,4 @@
-import type { DatabaseSync } from 'node:sqlite';
+import type { DatabaseSync, StatementSync } from 'node:sqlite';
 import type { MemoryFilter } from './memory-store.js';
 import { decisionPair, reviewDecision, type Pair } from './decision-review.js';
 import { decisionFields } from './decision-dates.js';
@@ -17,9 +17,14 @@ export type DecisionCheck = {
   affected?: { from: string; until: string };
 };
 
-function scopeLabel(scope: string, id: string, external: boolean) {
+function scopeLabel(scope: string, external: boolean, id?: string) {
+  // An empty scope is the personal selector, with no external text to quote.
+  if (scope === '') return '';
   if (external)
-    return untrustedEnvelope(scope, 'https://www.notion.so/' + id.replaceAll('-', '')).text;
+    return untrustedEnvelope(
+      scope,
+      id ? 'https://www.notion.so/' + id.replaceAll('-', '') : 'project scope',
+    ).text;
   return scope;
 }
 
@@ -47,10 +52,7 @@ function blocked(row: Pair, at: string): DecisionCheck | undefined {
     reason,
     // A project comparison must identify the affected scope without
     // embedding a hidden or expired page's URL in its label.
-    scope:
-      row.prior_trust === 'external_untrusted'
-        ? untrustedEnvelope(String(row.project), 'project scope').text
-        : String(row.project),
+    scope: scopeLabel(String(row.project), row.prior_trust === 'external_untrusted'),
     ...(typeof row.beginning === 'string' &&
     row.beginning <= at &&
     typeof row.cutoff === 'string' &&
@@ -80,35 +82,50 @@ export function checkText(check: DecisionCheck) {
   );
 }
 
+const allowed =
+  decisionPair +
+  `
+      AND old.data_source_id IN (SELECT data_source_id FROM active_data_sources)
+      AND (? IS NULL OR old.scope=?)`;
+const queries = {
+  prior: `SELECT 1 FROM sources WHERE scope=? AND status='active'
+       AND epistemic_status='superseded' LIMIT 1`,
+  byPage:
+    allowed +
+    ` AND old.page_id IN (
+      SELECT value FROM json_each(?)
+      UNION SELECT page_id FROM sources WHERE superseded_by_page_id IN (SELECT value FROM json_each(?))
+    ) ORDER BY old.page_id`,
+  project: allowed + ' ORDER BY old.page_id',
+  core:
+    allowed +
+    " AND (old.memory_tier='core' OR next.memory_tier='core') AND (old.valid_from<=? OR next.valid_from<=?) ORDER BY old.page_id",
+  selected: `SELECT s.scope,s.trust_tier,s.synced_at,s.valid_from,s.valid_until,
+      s.last_edited_time,s.raw_properties_json FROM sources s
+      JOIN active_data_sources d USING(data_source_id) WHERE s.page_id=? AND s.status='active'`,
+};
+
 // Consult only active, visible relationships in the caller's SQLite snapshot.
 // A narrow read follows indexed IDs in both directions. Supplemental searches
 // can instead request all exclusions within their selected project.
 export class DecisionWindow {
-  private readonly byPage;
-  private readonly project;
-  private readonly core;
-  private readonly selected;
-  constructor(db: DatabaseSync) {
-    const allowed =
-      decisionPair +
-      `
-      AND old.data_source_id IN (SELECT data_source_id FROM active_data_sources)
-      AND (? IS NULL OR old.scope=?)`;
-    this.byPage = db.prepare(
-      allowed +
-        ` AND old.page_id IN (
-      SELECT value FROM json_each(?)
-      UNION SELECT page_id FROM sources WHERE superseded_by_page_id IN (SELECT value FROM json_each(?))
-    ) ORDER BY old.page_id`,
-    );
-    this.project = db.prepare(allowed + ' ORDER BY old.page_id');
-    this.core = db.prepare(
-      allowed +
-        " AND (old.memory_tier='core' OR next.memory_tier='core') AND (old.valid_from<=? OR next.valid_from<=?) ORDER BY old.page_id",
-    );
-    this.selected = db.prepare(`SELECT s.scope,s.trust_tier,s.synced_at,s.valid_from,s.valid_until,
-      s.last_edited_time,s.raw_properties_json FROM sources s
-      JOIN active_data_sources d USING(data_source_id) WHERE s.page_id=? AND s.status='active'`);
+  private readonly prepared = new Map<keyof typeof queries, StatementSync>();
+  constructor(private readonly db: DatabaseSync) {}
+
+  private statement(key: keyof typeof queries) {
+    let stmt = this.prepared.get(key);
+    if (!stmt) {
+      stmt = this.db.prepare(queries[key]);
+      this.prepared.set(key, stmt);
+    }
+    return stmt;
+  }
+
+  // Only a negative result is conclusive. This is a superset of both
+  // decisionPair and the historical or scheduled replacement searches.
+  // Cache the statement, never the answer across snapshots.
+  hasPrior(scope: string) {
+    return !!this.statement('prior').get(scope);
   }
 
   review(filter: MemoryFilter, at: string, ids?: readonly string[], coreOnly = false) {
@@ -119,10 +136,10 @@ export class DecisionWindow {
     const args = [scope, scope];
     const list = JSON.stringify(ids);
     const pairs = ids
-      ? this.byPage.iterate(...args, list, list)
+      ? this.statement('byPage').iterate(...args, list, list)
       : coreOnly
-        ? this.core.iterate(...args, at, at)
-        : this.project.iterate(...args);
+        ? this.statement('core').iterate(...args, at, at)
+        : this.statement('project').iterate(...args);
     for (const row of pairs) {
       let item = blocked(row, at);
       if (!item) continue;
@@ -143,19 +160,19 @@ export class DecisionWindow {
   }
 
   scope(id: string) {
-    const row = this.selected.get(id);
+    const row = this.statement('selected').get(id);
     if (!row) throw new Error('Memory changed during the project check');
     return String(row.scope);
   }
 
   // Called only after the normal permission, tier and time filters.
   describe(id: string, at: string) {
-    const page = this.selected.get(id);
+    const page = this.statement('selected').get(id);
     if (!page) throw new Error('Memory changed during the decision check');
     const raw = decisionFields(page.raw_properties_json);
     const scope = String(page.scope);
     return {
-      scope: scopeLabel(scope, id, page.trust_tier === 'external_untrusted'),
+      scope: scopeLabel(scope, page.trust_tier === 'external_untrusted', id),
       as_of_iso: at,
       valid_from: String(page.valid_from),
       valid_until: page.valid_until === null ? null : String(page.valid_until),
