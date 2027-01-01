@@ -42,7 +42,7 @@ For a dated task, [check which decision applies](docs/MEMORY.md#check-an-effecti
 Requires **Node.js 24.22.1+**. The offline demo runs in one process with sample pages and a temporary SQLite index. It removes the index on exit.
 
 ```sh
-git clone --branch v3/quote-replay https://github.com/lamp-agent/notion-agent-memory.git
+git clone --branch v3/handoff-evidence https://github.com/lamp-agent/notion-agent-memory.git
 cd notion-agent-memory
 npm ci --ignore-scripts
 npm run demo
@@ -165,7 +165,7 @@ notion-agent-memory doctor
 | **OpenClaw**                | `notion-agent-memory connect openclaw --apply`           | Local MCP server in `openclaw.json`                                                                         |
 | **Any CLI / Hook / Script** | `notion-agent-memory context --auto-scope`               | Context brief in `markdown`, `json`, `claude-hook`, or `xml`                                                |
 
-See the [companion skill](skills/notion-agent-memory/SKILL.md) for additional guidance.
+The [companion skill](skills/notion-agent-memory/SKILL.md) explains how to check effective dates, preserve the selected version and distinguish a trailing note from the quoted paragraph.
 
 > **Auto-scope detection** Place `{ "scope": "my-project" }` in `.notion-memory.json` at any repo root (or let `--auto-scope` infer it from Git origin / folder name). Check the inferred name with `scope preview --auto-scope`. Request global core preferences with `--include-global-core`.
 

@@ -1,10 +1,10 @@
-# Five Codex handoff trials on simulated Notion data
+# Codex handoff trials on simulated Notion data
 
-**The [fifth trial](#fifth-trial) met the delivery target and missed the clarification target.** Codex achieved 45/50 deliveries and 16/20 clarifications. The primary scores recorded no critical errors or unrelated project evidence for this build. The original secondary audit failed. The results are diagnostic. Online Claude Code and live Notion evaluations remain open.
+**The [sixth trial](#sixth-trial) ended during setup for its sixth submission.** It has no score. **The [fifth trial](#fifth-trial) met the delivery target and missed the clarification target.** Codex achieved 45/50 deliveries and 16/20 clarifications. The primary scores recorded no critical errors or unrelated project evidence for this build. The original secondary audit failed. The results are diagnostic. Online Claude Code and live Notion evaluations remain open.
 
-The [first](#first-trial) and [second](#second-trial-with-new-tasks) builds each achieved 48/50 deliveries and 19/20 clarifications. The [third](#third-trial) and [fourth](#fourth-trial) trials also failed their original audits. The fourth had a critical citation error. Later changes to [paragraphs with trailing notes](RECALL.md#pages-with-a-trailing-note) and [tool inputs](MEMORY.md#follow-leads-across-several-pages) need separate evidence.
+The [first](#first-trial) and [second](#second-trial-with-new-tasks) builds each achieved 48/50 deliveries and 19/20 clarifications. The [third](#third-trial) and [fourth](#fourth-trial) trials also failed their original audits. The fourth had a critical citation error. Later changes to [paragraphs with trailing notes](RECALL.md#pages-with-a-trailing-note) and [tool inputs](MEMORY.md#follow-leads-across-several-pages) are covered by a [separate development comparison](#public-development-comparison).
 
-Each trial used 70 fresh synthetic tasks and its own frozen package. Compare conditions within a trial. Differences between trials also reflect different tasks. A local client transport check does not score model behavior. These trials cannot establish cross-client reliability or a state-of-the-art result.
+Each trial planned 70 fresh synthetic tasks against a frozen package. Compare conditions within a trial. Differences between trials also reflect different tasks. A local client transport check does not score model behavior. These trials cannot establish cross-client reliability or a state-of-the-art result.
 
 ## First trial
 
@@ -307,3 +307,59 @@ The three runs preserved 1,280/1,280 known targets in both builds. The median of
 | Post hoc reconciliation        | `9264d122d09491a5662658b4a1725e3d1a1e0b274fc6cbdd146c5e2d246b5740` |
 | Post hoc failure counts        | `e162f7907acbdb640d9851c89e902531984099e54c90c9467b26f37375243ed3` |
 | Local benchmark                | `41a868c732aa7813929953378befefe806254b9c393395f0f59ea559a02180fc` |
+
+## Public development comparison
+
+We compared [42988c1](https://github.com/lamp-agent/notion-agent-memory/commit/42988c16a78dac7686d58269b3ee7255144d357c) with [9decf5a](https://github.com/lamp-agent/notion-agent-memory/commit/9decf5a3a7ce895bdb8d1e536696ed3b266658d1) on the seven [public cases with literal quotations](HANDOFF.md#check-a-literal-paragraph-after-a-change). Each deployment required the right engine and an exact paragraph including a label, price and Windows path. A conflict or missing project required a specific question and no configuration. The client received the delivery requirements without a reminder to search.
+
+The 28 pairs cover seven cases, two index modes and two request profiles. These are repeated cases. Each row below describes a subset of the same 28 pairs. Each build ran first in 14 pairs. All 56 runs used Codex CLI 0.177.3, `gpt-6.3-astra` at medium reasoning effort, a 130-second client limit and a simulated Notion workspace. There was no initial project binding.
+
+| Matched conditions | 42988c1 | 9decf5a | Only newer passed | Only earlier passed | Both failed |
+| ------------------ | ------: | ------: | ----------------: | ------------------: | ----------: |
+| All                |   16/28 |   26/28 |                10 |                   0 |           2 |
+| Delivery           |    4/16 |   14/16 |                10 |                   0 |           2 |
+| Clarification      |   12/12 |   12/12 |                 0 |                   0 |           0 |
+| Shared index       |    7/14 |   13/14 |                 6 |                   0 |           1 |
+| Rebuilt index      |    9/14 |   13/14 |                 4 |                   0 |           1 |
+| Bounded reads      |    7/14 |   13/14 |                 6 |                   0 |           1 |
+| Default arguments  |    9/14 |   13/14 |                 4 |                   0 |           1 |
+
+Both remaining failures involved a change scheduled for the future. In the shared index with default arguments, the client left a configuration and a citation but exceeded the two-read limit. In the rebuilt index with bounded reads, the client supplied two citations and no configuration. At least one quotation lacked support in the cited text. The second transcript reconciled successfully. Its delivery still failed.
+
+We reopened the saved outputs from all 56 runs, including failed calls. Two earlier outputs and one newer output included unsupported quotations. These checks can overlap with tool failures. No unrelated project page ID was observed by the public check.
+
+| Per build, 28 runs                           |       42988c1 |       9decf5a |
+| -------------------------------------------- | ------------: | ------------: |
+| Read replies including errors                |            48 |            47 |
+| Tool errors within those replies             |            11 |             0 |
+| Additional attempts denied by the read limit |             6 |             1 |
+| First read, bytes shown                      |        28,555 |        25,040 |
+| Second read, bytes shown                     |        13,812 |        53,704 |
+| Total read bytes shown                       |        42,367 |        78,744 |
+| Client elapsed time, median / p95 in seconds | 25.34 / 33.78 | 24.23 / 29.61 |
+| Input tokens including cached input          |     1,971,991 |     1,827,971 |
+| Cached input tokens                          |     1,755,638 |     1,596,827 |
+| Output tokens                                |         9,476 |         8,316 |
+
+The newer build showed more text, especially on the second read. Read bytes exclude the prompt, tool descriptions and denials. The client reported usage for all 56 runs. Caching, errors and generation can all vary. These results cannot isolate the effect of a particular code change or predict a future bill.
+
+### Reproduce one public pair
+
+Build the [newer source](https://github.com/lamp-agent/notion-agent-memory/tree/9decf5a3a7ce895bdb8d1e536696ed3b266658d1) and a separate trusted checkout of [the earlier source](https://github.com/lamp-agent/notion-agent-memory/tree/42988c16a78dac7686d58269b3ee7255144d357c) at `../memory-earlier`. Use the newer checkout for both commands. The [client requirements](HANDOFF.md#run-a-real-client) apply. These commands send synthetic data to the model provider and may incur charges. The displayed model name must be available to your client.
+
+```sh
+node scripts/bench-handoff.mjs --client codex --model gpt-6.3-astra --profile defaults --case scheduled --mode shared --literal --baseline ../memory-earlier
+node scripts/bench-handoff.mjs --client codex --model gpt-6.3-astra --profile defaults --case scheduled --mode shared --literal
+```
+
+For the other failed condition, use `--profile bounded --mode independent` on both sides. Both profiles allow two reads. The bounded one supplies budget instructions and limits each reply to 8,192 bytes. The defaults profile preserves the tool descriptions and request arguments, subject to a 1 MiB transport limit per reply. The earlier server is selected by `--baseline`. Its label in the report reflects how it was invoked. A repeat is a new observation and may differ.
+
+## Sixth trial
+
+**Stopped before completion. No score.** We froze [9decf5a](https://github.com/lamp-agent/notion-agent-memory/commit/9decf5a3a7ce895bdb8d1e536696ed3b266658d1) for a separate set of 70 new tasks with three conditions per task. Five submissions reached the client. On the sixth, the simulated workspace failed to initialize before client launch. All six submissions have terminal records. No request remained pending. We left 204 unstarted, reran none and excluded this trial from release decisions. The underlying cause was not established. The public cases above cannot fill the missing observations.
+
+| Record                | SHA-256                                                            |
+| --------------------- | ------------------------------------------------------------------ |
+| Input manifest        | `8c6f5261fe675824535579cea35e8a4c58e17f2317ff8d19ac34da2640183468` |
+| Submission order      | `719f460a897c3def31e18d2213e0290b8b548cbc2eb63ac97497657d80f8b24b` |
+| Six terminal receipts | `dcbd17e07d6af010c20c679695525ac71689257cfe1c1ee21a9078d031ca40ad` |

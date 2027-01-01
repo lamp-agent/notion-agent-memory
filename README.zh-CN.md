@@ -42,7 +42,7 @@
 使用 **Node.js 24.22.1+** 运行离线演示。演示在同一进程中用示例页面构建临时 SQLite 索引，退出时自动清理，无需 Notion 账号或模型密钥。
 
 ```sh
-git clone --branch v3/quote-replay https://github.com/lamp-agent/notion-agent-memory.git
+git clone --branch v3/handoff-evidence https://github.com/lamp-agent/notion-agent-memory.git
 cd notion-agent-memory
 npm ci --ignore-scripts
 npm run demo
@@ -164,7 +164,7 @@ notion-agent-memory doctor
 | **OpenClaw**                   | `notion-agent-memory connect openclaw --apply`           | `openclaw.json` 中的本地 MCP 服务                                                    |
 | **任意 CLI / 脚本 / 其他工具** | `notion-agent-memory context --auto-scope`               | 输出 `markdown` / `json` / `claude-hook` / `xml` 上下文包                            |
 
-可另行查看[配套技能](skills/notion-agent-memory/SKILL.md)。
+[配套技能](skills/notion-agent-memory/SKILL.md)说明如何检查生效日期、保留原文版本，并把页尾注记和正文分开。可以先用[两条离线命令](docs/QUICKSTART.zh-CN.md#5-换一个客户端核对决定)核对一次改期。
 
 > **自动识别项目作用域**　在仓库根目录放一个 `.notion-memory.json`（写 `{"scope":"你的项目名"}`），或者直接让 `--auto-scope` 自动读取 Git 仓库名。使用目录推断前先验证 `scope preview --auto-scope`。需要全局核心偏好时，加 `--include-global-core` 才会叠加。
 

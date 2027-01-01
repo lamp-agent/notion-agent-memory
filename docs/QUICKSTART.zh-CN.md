@@ -1,13 +1,13 @@
 # Notion Agent Memory 3.0 开发版快速上手
 
-这份指南适用于 `v3/quote-replay` 开发分支。[稳定版安装与升级](UPGRADE.md)和[项目范围迁移说明](PROJECTS.md#中文)分别介绍已发布版本和新旧读取差异。
+这份指南适用于 `v3/handoff-evidence` 开发分支。[稳定版安装与升级](UPGRADE.md)和[项目范围迁移说明](PROJECTS.md#中文)分别介绍已发布版本和新旧读取差异。
 
 ## 1. 离线体验
 
 准备 Node.js 24.22.1 或更高版本。下面的演示只用合成页面和临时 SQLite 索引，无需 Notion 账号或模型密钥。
 
 ```sh
-git clone --branch v3/quote-replay https://github.com/lamp-agent/notion-agent-memory.git
+git clone --branch v3/handoff-evidence https://github.com/lamp-agent/notion-agent-memory.git
 cd notion-agent-memory
 npm ci --ignore-scripts
 npm run demo
@@ -82,5 +82,38 @@ notion-agent-memory connect cursor --project
 ```
 
 先让客户端回答一个你知道答案的项目问题。检查引用指向的原页，再用另一个项目独有的词验证范围。需要全局核心偏好时，明确使用 `context --include-global-core`。绑定只约束检索范围，写入仍要明确目标和授权。
+
+## 5. 换一个客户端核对决定
+
+先用两条离线命令体验。它们会各建一个临时模拟库，使用相同的部署任务。这里的改期日期与第 1 节的演示不同。
+
+```sh
+npm run bench:handoff -- --literal --case scheduled --mode shared
+npm run bench:handoff -- --literal --case successor-only --mode independent
+```
+
+- 第一条模拟新决定尚未生效。两页都约定 2030 年 3 月切换。2028 年 1 月部署时仍应采用 MySQL，并能逐字核对带标签、金额和路径的正文。
+- 第二条只提前了新页的生效日，两页在部署日同时有效。即使从空索引开始，也应先确认切换日期。此时不要根据最后编辑时间决定用哪个数据库。
+
+在支持 MCP 的客户端中，可以把下面的参数传给 `memory_recall`。示例使用上面模拟库里的项目、业务时间和关键词。查询自己的库时换成实际值。
+
+```json
+{
+  "query": "Database",
+  "scope": "catalog",
+  "as_of_iso": "2028-01-01T00:00:00.000Z",
+  "decision_context": true,
+  "reinforce": false,
+  "pin_sources": "compact",
+  "detail_level": "auto_budget",
+  "max_tokens": 8192
+}
+```
+
+1. 先核对范围与 `decision_checks`。没有命中时也要看。如果检查项被截断，先补齐检查。遇到冲突，指出需要确认的字段或日期，只暂停受影响的操作。
+2. 摘录不够时，将对应命中的 `expand` 对象直接作为 `memory_expand` 的参数。保留项目、时点、版本和原有 `page_text`。版本失效就重新检索。若页面在所问日期之后编辑过，当前版本无法证明当时的原话。
+3. 引用返回的原文并带上出处。遇到 `body_annotated`，解码外部内容标记后，当前窗口只有前 `paragraph_chars` 个 Unicode 码点属于正文区域。要引用页尾注记，另查它自己的内容块。
+
+这两条命令验证固定的读取步骤。要检查实际模型交付的配置与引文，请查看[客户端交接评测](HANDOFF.md#中文)和[公开对照结果](HANDOFF-RESULTS.md#public-development-comparison)。
 
 [中文主页](../README.zh-CN.md) · [其他客户端和钩子](HARNESS.md) · [Notion 配置与 HTTP 服务](NOTION.md)

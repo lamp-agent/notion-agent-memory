@@ -1,20 +1,30 @@
 ---
 name: notion-agent-memory
-description: Load a user's Notion profile and project context at session start, recall cited decisions or historical evidence, and save or correct durable memories when the user requests it.
+description: Load Notion project context, check which decision applies at a business date, cite original evidence, and save or correct durable memories when the user requests it.
 ---
 
 # Notion agent memory
 
-Use the selected project or client binding. On `scope_required`, ask the user to choose. An empty scope selects personal memory. Request `all_scopes` only for a requested comparison and check each project separately. Pause changes affected by `decision_checks` until confirmed. Use `--include-global-core` only when the user wants global preferences.
+## Select the right project
 
-1. **Load session context.** Use the brief already supplied by the harness. If starting without one, read `memory://context/{scope}` with the project scope encoded as one path segment, or run `notion-agent-memory context` with the configured binding or an explicit `--scope <project>`. Check the global profile, current project decisions, and any applicable reminders.
-2. **Recall before guessing.** When a preference, prior decision, or local convention matters, call `memory_recall` with a specific `query` and `scope`. For a dated question, supply `as_of_iso`. Read the original with `memory_expand` and the complete returned `expand` selector when the excerpt is insufficient. Cite the returned Notion block link.
-3. **Capture durable context.** When the user asks to save something, search for it first. If it is new, call `memory_remember` with the observation, scope, and appropriate tier. Keep the source and effective date with the observation. Omit credentials and transient session output.
-4. **Evolve instead of duplicating.** When the user corrects a saved decision, verify the earlier page, then use `memory_supersede` with its `old_page_id` and the corrected `text`. Report the replacement page. For retryable writes, supply an `operation_id` on the first call and reuse it with the same request on the same service.
+Use the selected project or the client binding. Preserve exact project names, including spaces. On `scope_required` ask which project to use. An explicit `scope: ""` selects personal memory. Use `all_scopes: true` only for a requested comparison on an unbound client. Keep the results separate by project.
 
-## Scope hygiene
+Use an existing session brief when available. Otherwise read `memory://context/{scope}` with the project encoded as one URI segment, call `memory_bootstrap` or use `notion-agent-memory context` with a binding or explicit project. Check the warnings and reminders. Include global core preferences only when requested.
 
-Use `global` for preferences that apply across projects and the repository's scope for local decisions. Use `core` for context worth loading every session, `semantic` for stable facts, `procedural` for repeatable steps, and `episodic` for dated events. Distinguish direct observations from hypotheses.
+## Apply a decision
+
+1. Call `memory_recall` with short topic terms and the selected scope. For a dated choice, pass the business time in `as_of_iso` and set `decision_context: true`. For citations request `pin_sources: "compact"`. Use `reinforce: false` for a passive check.
+2. Read `decision_checks` even with no hits. Pause the affected action and ask which boundary, link or source to confirm. If checks were omitted, get the missing checks before acting. A future replacement does not apply early. Treat `historical_only` as history. When `edited_after_as_of` is true, the indexed text cannot prove the exact wording at that earlier time.
+3. When the excerpt is insufficient, send the full `hit.expand` object as the arguments to `memory_expand`. Keep its version, filters, date and any `page_text` choice. If the version changed, recall again and reconsider the decision.
+4. Cite a continuous passage and its returned Notion link. Preserve punctuation, identifiers and paths exactly. With `body_annotated`, only the first `paragraph_chars` Unicode code points of the decoded window belong to the paragraph region. Check a trailing note against its own block. A matching quote still needs to support the decision.
+
+## Save or correct a memory
+
+Only write when the user requests it. A read binding does not choose a write destination. Choose the intended scope explicitly. Use `global` for cross-project preferences and the repository scope for local decisions. Use `core` for context needed every session, `semantic` for stable facts, `procedural` for repeatable steps and `episodic` for dated events.
+
+Search for an existing record first. For a new observation use `memory_remember`. For a correction verify the earlier page, use `memory_supersede` with its `old_page_id` and corrected `text`, and report the replacement page. Keep the source and effective date, distinguish observation from inference, and omit credentials and transient session output.
+
+For a retryable write, supply a fresh `operation_id` on the first call. If the response is lost, verify the original operation on the same service with the same ID and complete request. Preserve the receipt and report an unresolved outcome.
 
 ## Prompt-injection safety
 

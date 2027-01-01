@@ -2,7 +2,7 @@
 
 A successful search can still lead to the wrong deployment. This source-only benchmark checks the delivered JSON, its project and business date, and the exact evidence available to the second session. The default command runs locally with synthetic data. No Notion account, model, or client is required.
 
-See [results from five frozen development builds](HANDOFF-RESULTS.md) for a real Codex comparison, including failures and the remaining verification gaps.
+See [Codex trial results](HANDOFF-RESULTS.md) for failures, cost and remaining gaps. The [public comparison](HANDOFF-RESULTS.md#public-development-comparison) covers the seven repeatable cases below.
 
 ## Reproduce the protocol
 
@@ -129,6 +129,8 @@ Record individual failures as well as successes. Compare each client and index m
 6. Record the package digest, client and model versions, index mode, sync completion, conflict state, citations verified, duplicate writes, failures, latency and any human interventions. Keep real identifiers, tokens, logs and page content private. Preserve unresolved writes using the [original receipt procedure](UPGRADE.md#when-a-reply-is-lost).
 
 ## 中文
+
+查看[独立交接记录](HANDOFF-RESULTS.md)和[七个公开案例的配对对照](HANDOFF-RESULTS.md#public-development-comparison)。公开案例分别用两种索引和两种请求配置重复测试，不计入独立验收。
 
 在源码目录构建后运行 `npm run bench:handoff`，会用本机临时模拟库验证两个会话之间的交接。第一轮会话建立决定，模拟编辑者修改日期，第二轮分别沿用原索引和从头同步。默认只检查协议，不会启动模型，也不访问你的 Notion。
 
