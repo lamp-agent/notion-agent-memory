@@ -19,13 +19,24 @@ function pair(t) {
   function sync(
     id,
     at,
-    { editor = 'person', verifiedEdition = true, targets = [next], from = '2022-01-01' } = {},
+    {
+      editor = 'person',
+      verifiedEdition = true,
+      targets = [next],
+      from = '2022-01-01',
+      rangeEnd,
+      withdrawn = false,
+      scope = 'catalog',
+    } = {},
   ) {
     const predecessor = id !== next;
     const properties = {
       Name: { type: 'title', title: [{ plain_text: predecessor ? 'Prior' : 'Current' }] },
-      Scope: { type: 'select', select: { name: 'catalog' } },
-      Status: { type: 'select', select: { name: predecessor ? 'superseded' : 'fact' } },
+      Scope: { type: 'select', select: { name: scope } },
+      Status: {
+        type: 'select',
+        select: { name: withdrawn ? 'archived' : predecessor ? 'superseded' : 'fact' },
+      },
       'Valid From': date(predecessor ? from : at),
       'Valid Until': date(predecessor ? at : null),
       'Superseded By': {
@@ -33,6 +44,7 @@ function pair(t) {
         relation: predecessor ? targets.map((id) => ({ id })) : [],
       },
     };
+    if (rangeEnd) properties['Valid From'].date.end = rangeEnd;
     const last_edited_time = new Date(Date.UTC(2026, 0, 1, 0, 0, ++tick)).toISOString();
     const page = mapPage(
       { id, properties, last_edited_time },
@@ -202,6 +214,354 @@ test('an archived predecessor does not interfere with the active pair', (t) => {
   check(earlier);
 });
 
+test('withdrawing the last predecessor releases the edited start in either sync order', (t) => {
+  for (const date of [earlier, '2032-01-01T00:00:00.000Z']) {
+    for (const first of [old, next]) {
+      const { store, sync, check } = pair(t);
+      if (first === next) {
+        sync(next, date);
+        check(initial);
+      }
+      assert.equal(store.markArchived(old, source), 1);
+      if (first === old) sync(next, date);
+      assert.equal(store.memory.get(next).valid_from, date);
+      assert.equal(store.markArchived(old, source), 0);
+      const saved = store.db
+        .prepare('SELECT status, valid_until, superseded_by_page_id FROM sources WHERE page_id=?')
+        .get(old);
+      assert.deepEqual(
+        { ...saved },
+        { status: 'archived', valid_until: initial, superseded_by_page_id: next },
+      );
+      assert.ok(
+        store.db
+          .prepare(
+            "SELECT 1 FROM knowledge_edges WHERE from_page_id=? AND to_page_id=? AND edge_type='supersedes'",
+          )
+          .get(next, old),
+      );
+    }
+  }
+});
+
+test('withdrawing one of two predecessors cannot settle a disputed cutover', (t) => {
+  const { store, sync, check } = pair(t);
+  const sibling = randomUUID();
+  sync(sibling, initial);
+  sync(next, earlier);
+  store.markArchived(sibling);
+  check(initial);
+  store.markArchived(old);
+  assert.equal(store.memory.get(next).valid_from, earlier);
+});
+
+test('withdrawing a predecessor needs a dated edition, a matching project and no uncertain writes', (t) => {
+  for (const problem of [
+    'unverified',
+    'corrupt',
+    'changed',
+    'project',
+    'source',
+    'edge',
+    'interval',
+    'pending',
+  ]) {
+    const { store, sync, check } = pair(t);
+    sync(next, earlier, { verifiedEdition: problem !== 'unverified' });
+    check(initial);
+    const write = (fragment, value) =>
+      store.db.prepare('UPDATE sources SET ' + fragment + '=? WHERE page_id=?').run(value, next);
+    if (problem === 'corrupt') write('raw_properties_json', '{');
+    if (problem === 'changed') write('content_hash', 'new-edition');
+    if (problem === 'project')
+      store.db.prepare("UPDATE sources SET scope='elsewhere' WHERE page_id=?").run(old);
+    if (problem === 'source') {
+      const other = randomUUID();
+      store.db
+        .prepare("INSERT INTO data_sources(data_source_id,role) VALUES(?,'sources')")
+        .run(other);
+      write('data_source_id', other);
+    }
+    if (problem === 'edge')
+      store.db
+        .prepare("DELETE FROM knowledge_edges WHERE edge_type='supersedes' AND to_page_id=?")
+        .run(old);
+    if (problem === 'interval') write('valid_until', '2026-01-01T00:00:00.000Z');
+    if (problem === 'pending')
+      store.memoryOperations.reserve(
+        randomUUID(),
+        'pending',
+        source,
+        'SUPERSEDE',
+        old,
+        { scope: 'catalog' },
+        () => {},
+      );
+    assert.equal(store.markArchived(old), 1);
+    assert.equal(
+      store.db.prepare('SELECT valid_from FROM sources WHERE page_id=?').get(next).valid_from,
+      initial,
+      problem,
+    );
+  }
+});
+
+test('withdrawing multiple predecessors depends on the held boundary, not retirement order', (t) => {
+  for (const pending of [false, 'unmatched', 'matched']) {
+    for (const first of [true, false]) {
+      const { store, sync, check } = pair(t);
+      const sibling = randomUUID();
+      sync(sibling, pending ? initial : '2032-01-01');
+      sync(next, earlier);
+      if (pending === 'matched') sync(sibling, earlier);
+      check(initial);
+      const op = randomUUID();
+      const read = () => store.memoryOperations.read(op, 'pending', source);
+      if (pending)
+        store.memoryOperations.reserve(
+          op,
+          'pending',
+          source,
+          'SUPERSEDE',
+          old,
+          { scope: 'catalog' },
+          () => {},
+        );
+      const receipt = read();
+      for (const id of first ? [old, sibling] : [sibling, old]) {
+        store.markArchived(id);
+        if (pending) assert.equal(store.memory.get(next).valid_from, initial);
+      }
+      assert.equal(store.memory.get(next).valid_from, pending ? initial : earlier);
+      assert.deepEqual(read(), receipt);
+    }
+  }
+});
+
+test('withdrawing a sibling rechecks the only remaining confirmed pair', (t) => {
+  const { store, sync, check } = pair(t);
+  const sibling = randomUUID();
+  sync(sibling, initial);
+  sync(next, earlier);
+  sync(old, earlier);
+  check(initial);
+  store.markArchived(sibling);
+  check(earlier);
+});
+
+test('withdrawing the first page can unblock the middle page and the following cutover', (t) => {
+  const { store, sync } = pair(t);
+  const first = randomUUID();
+  sync(first, '2022-01-01', { from: '2019-01-01', targets: [old] });
+  sync(next, '2021-01-01');
+  sync(old, '2021-01-01', { from: '2020-01-01' });
+  store.markArchived(first);
+  assert.equal(store.memory.get(old).valid_from, '2020-01-01T00:00:00.000Z');
+  assert.equal(store.memory.get(old).valid_until, '2021-01-01T00:00:00.000Z');
+  assert.equal(store.memory.get(next).valid_from, '2021-01-01T00:00:00.000Z');
+});
+
+test('withdrawing before a delayed middle page gets a valid end cannot invert that page', (t) => {
+  const { store, sync } = pair(t);
+  const first = randomUUID();
+  sync(first, '2022-01-01', { from: '2019-01-01', targets: [old] });
+  sync(old, '2032-01-01', { from: '2031-01-01' });
+  store.markArchived(first);
+  assert.equal(store.memory.get(old).valid_from, '2022-01-01T00:00:00.000Z');
+  sync(next, '2032-01-01');
+  assert.equal(store.memory.get(old).valid_from, '2031-01-01T00:00:00.000Z');
+  assert.equal(store.memory.get(old).valid_until, '2032-01-01T00:00:00.000Z');
+});
+
+test('withdrawing cannot use the start of a range or round an ambiguous instant', (t) => {
+  for (const [at, options] of [
+    [earlier, { rangeEnd: '2029-01-01' }],
+    ['2027-01-01T00:00:00.0009Z', {}],
+    ['2027-01-01T24:00:00.000Z', {}],
+  ]) {
+    for (const archiveFirst of [false, true]) {
+      const { store, sync } = pair(t);
+      if (archiveFirst) store.markArchived(old);
+      sync(next, at, options);
+      if (!archiveFirst) store.markArchived(old);
+      assert.equal(store.memory.get(next).valid_from, initial, at);
+      sync(next, at, options);
+      assert.equal(store.memory.get(next).valid_from, initial, at);
+    }
+  }
+});
+
+test('withdrawing and rereading an unverified change can narrow but never advance a held start', (t) => {
+  const later = '2033-01-01T00:00:00.000Z';
+  for (const at of [earlier, later]) {
+    for (const archiveFirst of [false, true]) {
+      const { store, sync, check } = pair(t);
+      if (archiveFirst) store.markArchived(old);
+      sync(next, at, { verifiedEdition: false });
+      if (!archiveFirst) {
+        check(initial);
+        store.markArchived(old);
+      }
+      assert.equal(store.memory.get(next).valid_from, at === earlier ? initial : later);
+      sync(next, at, { verifiedEdition: false });
+      assert.equal(store.memory.get(next).valid_from, at === earlier ? initial : later);
+      sync(next, at);
+      assert.equal(store.memory.get(next).valid_from, at);
+    }
+  }
+});
+
+test('withdrawing both sides in one sweep retains both tombstones in either order', (t) => {
+  for (const reversed of [false, true]) {
+    const { store, sync } = pair(t);
+    sync(next, earlier);
+    const inventory = [...store.activeInventory(source)];
+    const ordered = new Map(reversed ? inventory.reverse() : inventory);
+    const count = store.finishSync(source, {}, new Set(), ordered);
+    assert.equal(count, 2);
+    assert.equal(store.memory.get(next), null);
+    assert.equal(store.memory.get(old), null);
+  }
+});
+
+test('withdrawing by a page status has the same effect as a fenced tombstone', (t) => {
+  const { store, sync } = pair(t);
+  const stale = store.pageRevision(old);
+  sync(next, earlier);
+  sync(old, initial);
+  assert.equal(store.commitSyncRead(old, stale, null).applied, false);
+  assert.equal(store.memory.get(next).valid_from, initial);
+  sync(old, initial, { withdrawn: true });
+  assert.equal(store.memory.get(next).valid_from, earlier);
+});
+
+test('a withdrawn boundary survives a second edit, missing date, restore and pending writes', (t) => {
+  const later = '2033-01-01T00:00:00.000Z';
+  for (const action of ['edit', 'clear', 'restore', 'status', 'pending']) {
+    const { store, sync } = pair(t);
+    store.markArchived(old);
+    const op = randomUUID();
+    if (action === 'pending')
+      store.memoryOperations.reserve(
+        op,
+        'op',
+        source,
+        'SUPERSEDE',
+        old,
+        { scope: 'catalog' },
+        () => {},
+      );
+    const receipt = store.memoryOperations.read(op, 'op', source);
+    sync(next, later, { verifiedEdition: false });
+    assert.equal(store.memory.get(next).valid_from, later);
+    if (action === 'restore') store.markArchived(next);
+    if (action === 'status') sync(next, earlier, { withdrawn: true, verifiedEdition: false });
+    sync(next, action === 'clear' ? null : earlier, { verifiedEdition: action === 'pending' });
+    assert.equal(store.memory.get(next).valid_from, later, action);
+    assert.deepEqual(store.memoryOperations.read(op, 'op', source), receipt);
+    if (action !== 'pending') {
+      sync(next, earlier);
+      assert.equal(store.memory.get(next).valid_from, earlier);
+    }
+  }
+});
+
+test('a restored page in another project does not inherit the withdrawn project boundary', (t) => {
+  const { store, sync } = pair(t);
+  store.markArchived(old);
+  store.markArchived(next);
+  sync(next, earlier, { verifiedEdition: false, scope: 'billing' });
+  assert.equal(store.memory.get(next).scope, 'billing');
+  assert.equal(store.memory.get(next).valid_from, earlier);
+});
+
+test('restoring a predecessor cannot reopen a postponed successor without verification', (t) => {
+  const later = '2033-01-01T00:00:00.000Z';
+  for (const kind of ['unverified', 'pending', 'verified']) {
+    const { store, sync } = pair(t);
+    store.markArchived(old);
+    sync(next, later, { verifiedEdition: false });
+    sync(old, initial);
+    const op = randomUUID();
+    if (kind === 'pending')
+      store.memoryOperations.reserve(
+        op,
+        'op',
+        source,
+        'SUPERSEDE',
+        old,
+        { scope: 'catalog' },
+        () => {},
+      );
+    const before = store.memoryOperations.read(op, 'op', source);
+    sync(next, earlier, { verifiedEdition: kind !== 'unverified' });
+    assert.equal(store.memory.get(next).valid_from, later, kind);
+    store.markArchived(old);
+    assert.equal(store.memory.get(next).valid_from, kind === 'verified' ? earlier : later, kind);
+    assert.deepEqual(store.memoryOperations.read(op, 'op', source), before);
+  }
+});
+
+test('an adjacent cutover unblocks a second change after the first predecessor disappeared', (t) => {
+  for (const reverse of [false, true]) {
+    const { store, sync } = pair(t);
+    const first = randomUUID();
+    sync(first, '2022-01-01', { from: '2019-01-01', targets: [old] });
+    store.markArchived(first);
+    sync(old, initial, { from: '2023-01-01' });
+    assert.equal(store.memory.get(old).valid_from, '2023-01-01T00:00:00.000Z');
+    const middle = () => sync(old, '2032-01-01', { from: '2031-01-01' });
+    const last = () => sync(next, '2032-01-01');
+    for (const step of reverse ? [last, middle] : [middle, last]) {
+      step();
+      const row = store.memory.get(old);
+      assert.ok(row.valid_from <= row.valid_until);
+    }
+    assert.equal(store.memory.get(old).valid_from, '2031-01-01T00:00:00.000Z');
+    assert.equal(store.memory.get(old).valid_until, '2032-01-01T00:00:00.000Z');
+    assert.equal(store.memory.get(next).valid_from, '2032-01-01T00:00:00.000Z');
+  }
+});
+
+test('withdrawing alone cannot override a later local correction to the successor', (t) => {
+  for (const duplicate of [false, true]) {
+    const { store, sync } = pair(t);
+    const later = '2033-01-01T00:00:00.000Z';
+    const sibling = randomUUID();
+    if (duplicate) sync(sibling, later);
+    store.memory.patch(next, { valid_from: later });
+    store.markArchived(old);
+    if (duplicate) store.markArchived(sibling);
+    assert.equal(store.memory.get(next).valid_from, later);
+  }
+});
+
+test('restoring the first page cannot invert the middle interval in any edit order', (t) => {
+  for (const order of ['abc', 'acb', 'bac', 'bca', 'cab', 'cba']) {
+    const { store, sync } = pair(t);
+    const first = randomUUID();
+    const link = { from: '2019-01-01', targets: [old] };
+    sync(first, '2022-01-01', link);
+    store.markArchived(first);
+    sync(old, initial, { from: '2023-01-01' });
+    sync(first, '2022-01-01', link);
+    const revise = {
+      a: () => sync(first, '2031-01-01', link),
+      b: () => sync(old, '2032-01-01', { from: '2031-01-01' }),
+      c: () => sync(next, '2032-01-01'),
+    };
+    for (const edit of order) {
+      revise[edit]();
+      const middle = store.memory.get(old);
+      assert.ok(middle.valid_from <= middle.valid_until, order + '/' + edit);
+    }
+    assert.equal(store.memory.get(first).valid_until, '2031-01-01T00:00:00.000Z', order);
+    assert.equal(store.memory.get(old).valid_from, '2031-01-01T00:00:00.000Z', order);
+    assert.equal(store.memory.get(old).valid_until, '2032-01-01T00:00:00.000Z', order);
+    assert.equal(store.memory.get(next).valid_from, '2032-01-01T00:00:00.000Z', order);
+  }
+});
+
 test('rereading both unchanged editions repairs a pre-upgrade date conflict', (t) => {
   for (const order of [
     [old, next],
@@ -217,5 +577,18 @@ test('rereading both unchanged editions repairs a pre-upgrade date conflict', (t
     for (const page of pages) store.upsertPage(page);
     check(earlier);
     assert.equal(store.cacheHealth().decision_history.conflicting, 0);
+  }
+});
+
+test('pre-upgrade holds can restrict a date immediately but need a reread to advance', (t) => {
+  const later = '2033-01-01T00:00:00.000Z';
+  for (const date of [earlier, later]) {
+    const { store, sync } = pair(t);
+    const page = sync(next, date);
+    store.db.exec("DELETE FROM sync_state WHERE key GLOB 'decision_held:*'");
+    store.markArchived(old);
+    assert.equal(store.memory.get(next).valid_from, date === later ? later : initial);
+    store.upsertPage(page);
+    assert.equal(store.memory.get(next).valid_from, date);
   }
 });

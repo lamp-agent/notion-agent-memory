@@ -1,5 +1,27 @@
 # Upgrade and rollback
 
+## 2.4.2
+
+The page timestamp and the timestamps of its blocks can differ. A historical read now warns when either is later than the requested time. The business validity interval stays the same. A successful quote check confirms the words currently stored.
+
+Follow the [upgrade and rollback steps](#from-21-to-22) with `notion-memory-mcp-2.4.2.tgz`. Keep the same cache and receipts. No schema change or reindex is required from 2.4.1. Repeat affected reads with `--decisions --as-of` and obtain fresh citations. If `edited_after_as_of` is true, consult a dated original before quoting past wording. Rolling back to 2.4.1 can omit that warning. Upgrading from 2.4.0 or earlier also requires the [date checks below](#241) on affected indexes.
+
+页面和内容块的编辑时间可能不同。按指定时间查询时，只要页面或其中一个已索引的内容块后来改过，就会提示当前版本无法证明历史措辞。决定的生效区间保持不变。原文匹配成功只能证明当前版本中有这句话。
+
+按[升级与回退步骤](#从-21-升级到-22)安装 `notion-memory-mcp-2.4.2.tgz`，保留原缓存和回执。从 2.4.1 升级无需重建索引。用原项目和时间重新检索，遇到 `edited_after_as_of` 时，另查带日期的历史版本。回退到 2.4.1 可能漏掉此提示。若从更早版本升级，还需按[下方步骤](#241)同步受改期影响的索引。
+
+## 2.4.1
+
+If you archived a decision and also moved its replacement's start, an existing index may have kept the earlier schedule. For example, a switch moved from 2030 to 2033 could still appear to apply in 2031.
+
+1. Follow the [upgrade and rollback steps](#from-21-to-22) with `notion-memory-mcp-2.4.1.tgz`. Keep the same cache and write receipts. The schema is unchanged from 2.4.0.
+2. Run `notion-agent-memory sync --mode full` on each affected index. Check the project just before the new start and at the exact start using `recall "Database" --decisions --scope catalog --as-of <timestamp> --json`. Substitute the actual topic, scope and ISO timestamp.
+3. Compare the evidence with the source page. If the date is unclear or a replacement is still pending, resolve that issue before acting. Obtain fresh citations. Rolling back to 2.4.0 can bring back the old behavior on a later sync.
+
+如果归档旧决定时也改了新决定的生效日，已有索引可能保留旧日期。例如切换时间从 2030 年推迟到 2033 年后，2031 年的任务仍可能提前用到新方案。
+
+按[升级和回退步骤](#从-21-升级到-22)安装 `notion-memory-mcp-2.4.1.tgz`，保留原缓存和写入回执。每个受影响的索引都要运行一次 `notion-agent-memory sync --mode full`。指定项目和业务时间，分别检查生效前一毫秒和生效当刻，核对原页并重新取证。日期不明确或原请求仍待确认时，先暂停相关决定。回退到 2.4.0 后，再次同步仍可能遇到旧问题。
+
 ## 2.4
 
 Follow the installation steps below with `notion-memory-mcp-2.4.0.tgz`. Enable [decision checks](MEMORY.md#check-an-effective-decision) per request. Omit `decision_context` and `--decisions` to return to the earlier output. Obtain new citations after switching versions. No cache migration is needed from 2.3.

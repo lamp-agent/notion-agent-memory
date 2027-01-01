@@ -3,7 +3,7 @@ import { paragraphMatcher, quotedPhrase } from '../search/paragraph-match.js';
 import type { MemoryFilter } from '../storage/memory-store.js';
 import type { ExpansionRow } from '../storage/retrieval.js';
 import type { SqliteStore } from '../storage/sqlite-store.js';
-import { editionTime, expansionFor } from './evidence.js';
+import { editionTimes, expansionFor } from './evidence.js';
 import { pinnedBlocks, skipBlocks, separateSkips } from './pinned-selector.js';
 import {
   paragraphBudget,
@@ -127,6 +127,7 @@ export function mentionPool(
     anchor_quote,
   );
   const dates = new Map(selected.occurrences);
+  const edition = editionTimes(store.disclosure, expand.as_of_iso);
   const narrow = expansionFor(
     store.disclosure,
     { ...expand, pin_sources: true },
@@ -141,7 +142,7 @@ export function mentionPool(
       page_id: row.page_id,
       text,
       expand: narrow(row),
-      ...editionTime(row.page_edited, expand.as_of_iso, dates.get(row.page_id)),
+      ...edition(row.page_id, row.page_edited, dates.get(row.page_id)),
       trust_tier: row.trust_tier,
       epistemic_status: row.epistemic_status,
       valid_from: row.valid_from,

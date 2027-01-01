@@ -5,6 +5,17 @@
 - Add a source-only [handoff benchmark](docs/HANDOFF.md) with shared and independent indexes. Model calls require a client, case and mode. Compare a static project brief, an earlier checkout and the candidate.
 - Separate delivered artifacts and visible quotations from protocol coverage, unrelated results, missing clients and calls over budget. No client runs during installation or CI.
 
+## 2.4.2
+
+- Warn about historical wording when a block was edited after the requested time even if the page timestamp is earlier. Recall, expansion and related paragraph reads check the same local edition. The page timestamp, decision dates and write receipts stay unchanged.
+- [Recheck historical quotations](docs/UPGRADE.md#242) after upgrading. A word-for-word match with the current source cannot establish what an earlier edition said.
+
+## 2.4.1
+
+- Fix a stale effective date when a team archives a decision and changes its replacement's start in the same sync. An existing index could omit the replacement after an earlier start or return it too soon after a postponement.
+- Recheck adjacent decisions and pending replacements before accepting an earlier start. Keep the original write receipts. Range dates and instants that lose precision at the millisecond boundary cannot confirm a change.
+- [Sync the affected cache and refresh citations](docs/UPGRADE.md#241) after upgrading. The 2.4 API and opt-in decision checks are unchanged.
+
 ## 2.4.0
 
 - Add opt-in [decision checks](docs/MEMORY.md#check-an-effective-decision) to recall, expansion, session context and the two reading prompts. Check disputed dates even across restarts and independently rebuilt indexes.
