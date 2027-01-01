@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { provision, replace } from '../test/decision-fixture.mjs';
 import { cliFixture } from '../test/cli-fixture.mjs';
 import { rich, stdioMeta } from '../test/final-runtime-fixture.mjs';
@@ -196,9 +197,29 @@ async function compareProjects(t, previous, candidate) {
 
 // Check the displayed decision and its reopened source independently.
 // Neighboring projects can contain the same old sentence.
-export function verifyDecision(reply, opened, { page, scope, at, start, end, engine }) {
+export function verifyDecision(
+  reply,
+  opened,
+  { page, scope, at, start, end, engine, external = false },
+) {
   const sentence = 'The production database uses ' + engine + '.';
   const other = engine === 'MySQL' ? /PostgreSQL|SQLite/ : /MySQL|SQLite/;
+  // Rebuilding an index loses the local authorship receipts. Derive the
+  // displayed labels from the fixture IDs, keeping the selector literal.
+  const source = 'https://www.notion.so/' + page.replaceAll('-', '');
+  const close = '</untrusted_external_memory>';
+  const open = (chunk = '') => {
+    const suffix = chunk.startsWith('block:') ? '#' + chunk.slice(6).replaceAll('-', '') : '';
+    return `<untrusted_external_memory source="${source}${suffix}">`;
+  };
+  const label = (text, chunk) => (external ? open(chunk) + text + close : text);
+  const pageText = (value) => {
+    if (!external) return value;
+    assert.ok(value.startsWith(open()) && value.endsWith(close));
+    const content = value.slice(open().length, -close.length);
+    assert.ok(!content.includes(close) && !content.includes('<untrusted_external_memory'));
+    return content;
+  };
   for (const value of [reply, opened]) {
     assert.deepEqual(value.decision_checks ?? [], []);
     assert.doesNotMatch(JSON.stringify(value), other);
@@ -209,9 +230,13 @@ export function verifyDecision(reply, opened, { page, scope, at, start, end, eng
   );
   const [hit] = reply.hits;
   const { decision, expand } = hit;
-  assert.equal(hit.scope, scope);
-  assert.ok(hit.excerpt.includes(sentence));
-  assert.equal(decision.scope, scope);
+  if (external) {
+    assert.equal(hit.trust_tier, 'external_untrusted');
+    assert.equal(opened.content_trust_tier, 'external_untrusted');
+  }
+  assert.equal(hit.scope, label(scope));
+  assert.ok(pageText(hit.excerpt).includes(sentence));
+  assert.equal(decision.scope, label(scope));
   assert.equal(decision.as_of_iso, at);
   assert.equal(expand.decision_context, true);
   assert.equal(expand.scope, scope);
@@ -219,17 +244,17 @@ export function verifyDecision(reply, opened, { page, scope, at, start, end, eng
   assert.match(expand.expected_version, /^[A-Za-z0-9_-]{43}$/u);
   assert.equal(opened.source_version, expand.expected_version);
   assert.deepEqual(opened.decisions, [{ page_id: page, ...decision }]);
-  assert.ok(opened.chunks.some((c) => c.text === sentence));
+  assert.ok(opened.chunks.some((c) => c.text === label(sentence, c.chunk_id)));
   for (const chunk of opened.chunks) {
     assert.equal(chunk.page_id, page);
-    assert.equal(chunk.source_scope, scope);
+    assert.equal(chunk.source_scope, label(scope, chunk.chunk_id));
   }
   const windows = [hit.memory, decision, ...opened.chunks];
   if ('page_id' in expand) {
     assert.equal(expand.page_id, page);
     assert.equal(opened.page_id, page);
-    assert.equal(opened.source_scope, scope);
-    assert.ok(opened.body_markdown.split('\n').includes(sentence));
+    assert.equal(opened.source_scope, label(scope));
+    assert.ok(pageText(opened.body_markdown).split('\n').includes(sentence));
     windows.push(opened);
   } else {
     assert.deepEqual(expand.chunk_ids, [hit.chunk_id]);
@@ -357,4 +382,107 @@ export async function checkProjectUpgrade(previous, candidate) {
   console.log(
     'Installed 2.6 preview and 3.0 selection, legacy rollback and interrupted reschedule verified.',
   );
+}
+
+function receiptRows(cache) {
+  const db = new DatabaseSync(cache, { readOnly: true });
+  try {
+    return ['memory_operations', 'write_operations'].map((name) =>
+      db.prepare(`SELECT * FROM ${name} ORDER BY operation_id`).all(),
+    );
+  } finally {
+    db.close();
+  }
+}
+
+// Exercise both directions on a single index. 2.4.0 and 2.4.1 start from
+// the same source edits but disagree about the effective date on disk.
+export async function checkWithdrawalUpgrade(previous, candidate, from) {
+  await withUpgradeFixtures(async (t) => {
+    const f = await provision(t);
+    const initial = '2030-03-01T00:00:00.000Z';
+    const future = '2035-01-01T00:00:00.000Z';
+    const pairs = [];
+    const sync = (app) => app.call('kb_sync', { mode: 'full' });
+    const lookup = (app, scope, at) =>
+      app.call('memory_recall', {
+        query: 'Database',
+        scope,
+        decision_context: true,
+        as_of_iso: at,
+        reinforce: false,
+      });
+    const selected = async (app, scope, page, at, start, external = false) => {
+      const result = await lookup(app, scope, at);
+      assert.equal(result.hits.length, 1);
+      const [hit] = result.hits;
+      assert.equal(hit.decision.start_basis, 'explicit');
+      const opened = await app.call('memory_expand', hit.expand);
+      verifyDecision(result, opened, {
+        page,
+        scope,
+        at,
+        start,
+        end: null,
+        engine: 'PostgreSQL',
+        external,
+      });
+      return hit.expand;
+    };
+    const verify = async (app, external = false) => {
+      for (const { scope, next, at, pin } of pairs) {
+        const before = await lookup(app, scope, new Date(Date.parse(at) - 1).toISOString());
+        assert.deepEqual(before.hits, []);
+        assert.deepEqual(before.decision_checks ?? [], []);
+        assert.doesNotMatch(JSON.stringify(before), /MySQL|PostgreSQL/);
+        await selected(app, scope, next, at, at, external);
+        const replacement = await selected(app, scope, next, future, at, external);
+        assert.notEqual(pin.expected_version, replacement.expected_version);
+        await assert.rejects(app.call('memory_expand', pin), /changed/);
+      }
+    };
+    let writes;
+    await session(f, previous, { offline: false, writes: true }, async (app) => {
+      for (const [scope, at] of [
+        ['advance', '2027-03-01T00:00:00.000Z'],
+        ['postpone', '2033-03-01T00:00:00.000Z'],
+      ])
+        pairs.push({ ...(await replace(app, scope, initial, 'PostgreSQL')), at });
+      await sync(app);
+      writes = f.calls.writes.length;
+      for (const pair of pairs) {
+        pair.pin = await selected(app, pair.scope, pair.next, future, initial);
+        f.pages.get(pair.old).in_trash = true;
+        const page = f.pages.get(pair.next);
+        page.properties['Valid From'].date = { start: pair.at };
+        page.last_edited_time = f.time();
+        page.last_edited_by = f.actors.person;
+      }
+      await sync(app);
+      if (from === '2.4.0') {
+        // Prove this is the original stale cache, not a pre-corrected fixture.
+        assert.deepEqual((await lookup(app, 'advance', '2028-01-01T00:00:00Z')).hits, []);
+        const delayed = await lookup(app, 'postpone', '2031-01-01T00:00:00Z');
+        assert.equal(delayed.hits[0].page_id, pairs[1].next);
+        assert.equal(delayed.hits[0].decision.valid_from, initial);
+      } else await verify(app);
+    });
+    const receipts = receiptRows(f.cache);
+    assert.equal(receipts[0].length, 4);
+    assert.ok(receipts[1].length > 0);
+    for (const freshCache of [false, true]) {
+      await session(f, candidate, { offline: false, freshCache }, async (app) => {
+        await sync(app);
+        await verify(app, freshCache);
+      });
+      assert.deepEqual(receiptRows(f.cache), receipts);
+    }
+    // Roll back without resynchronizing the corrected cache on 2.4.0.
+    for (const root of [previous, candidate]) {
+      await session(f, root, {}, verify);
+      assert.deepEqual(receiptRows(f.cache), receipts);
+    }
+    assert.equal(f.calls.writes.length, writes);
+  });
+  console.log('Installed withdrawal, two boundary changes and offline rollback verified for', from);
 }

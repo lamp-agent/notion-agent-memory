@@ -83,6 +83,56 @@ test('a page ID or a matching word alone cannot verify a decision after upgrade'
   }
 });
 
+test('a rebuilt decision must carry the exact source and time on every displayed passage', () => {
+  const expected = {
+    scope,
+    at,
+    page,
+    start: moved,
+    end: null,
+    engine: 'PostgreSQL',
+    external: true,
+  };
+  const encode = (value, suffix = '') =>
+    `<untrusted_external_memory source="https://www.notion.so/selectedpage${suffix}">${value}</untrusted_external_memory>`;
+  const wrapped = () => {
+    const { reply, opened } = example();
+    const hit = reply.hits[0];
+    const [chunk] = opened.chunks;
+    hit.trust_tier = opened.content_trust_tier = 'external_untrusted';
+    hit.excerpt = opened.body_markdown = encode(text);
+    hit.scope =
+      hit.decision.scope =
+      opened.decisions[0].scope =
+      opened.source_scope =
+        encode(scope);
+    chunk.source_scope = encode(scope, '#chosen');
+    chunk.text = encode(text, '#chosen');
+    return { reply, opened };
+  };
+  const check = ({ reply, opened }) => verifyDecision(reply, opened, expected);
+  check(wrapped());
+  assert.throws(() => check(example()), assert.AssertionError);
+  for (const change of [
+    (h, o) => (h.memory.valid_from = o.valid_from = o.chunks[0].valid_from = initial),
+    (h, o) => (h.decision.valid_until = o.decisions[0].valid_until = initial),
+    (h, o) => (o.chunks[0].source_scope = encode('billing', '#chosen')),
+    (h, o) => (o.chunks[0].text = encode(text, '#other')),
+    (h, o) => (o.source_scope = scope),
+    (h, o) => (o.body_markdown = text),
+    (h, o) => (o.body_markdown = encode('Other') + '\n' + encode(text)),
+    (h) => (h.excerpt = encode('Other') + text + encode('Duplicate')),
+    (h, o) => {
+      delete h.expand.expected_version;
+      delete o.source_version;
+    },
+  ]) {
+    const sample = wrapped();
+    change(sample.reply.hits[0], sample.opened);
+    assert.throws(() => check(sample), assert.AssertionError);
+  }
+});
+
 test('the dispute must describe the original project, date and two conflicting boundaries', () => {
   const check = {
     action: 'confirm_before_use',

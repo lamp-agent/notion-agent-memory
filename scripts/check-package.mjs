@@ -5,7 +5,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { checkHandoff } from './check-handoff.mjs';
-import { checkProjectUpgrade } from './check-project-upgrade.mjs';
+import { checkProjectUpgrade, checkWithdrawalUpgrade } from './check-project-upgrade.mjs';
 import { pathToFileURL } from 'node:url';
 
 // Exercise the actual tarball outside the checkout. Pass built older checkouts
@@ -194,8 +194,10 @@ try {
       await open(previous, 'rollback', db);
       await open(root, 'reopen', db);
       await checkHandoff(previous, root);
-      if (checkout && json(join(previous, 'package.json')).version === '2.6.0')
-        await checkProjectUpgrade(previous, root);
+      const from = json(join(previous, 'package.json')).version;
+      if (checkout && ['2.4.0', '2.4.1'].includes(from))
+        await checkWithdrawalUpgrade(previous, root, from);
+      if (checkout && from === '2.6.0') await checkProjectUpgrade(previous, root);
     } finally {
       rmSync(scratch, { recursive: true, force: true, maxRetries: 4 });
     }

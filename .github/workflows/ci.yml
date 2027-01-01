@@ -60,6 +60,16 @@ jobs:
         working-directory: .tools/previous24
       - run: npm run build
         working-directory: .tools/previous24
+      - name: Check out the v2.4.1 upgrade fixture
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 4d6954a16b3ca35624393283d26d86bd546714f5
+          path: .tools/previous241
+          persist-credentials: false
+      - run: npm ci --ignore-scripts
+        working-directory: .tools/previous241
+      - run: npm run build
+        working-directory: .tools/previous241
       - name: Check out the v2.6.0 preview upgrade fixture
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -70,4 +80,4 @@ jobs:
         working-directory: .tools/previous26
       - run: npm run build
         working-directory: .tools/previous26
-      - run: npm run check:package -- .tools/previous .tools/previous22 .tools/previous24 .tools/previous26
+      - run: npm run check:package -- .tools/previous .tools/previous22 .tools/previous24 .tools/previous241 .tools/previous26
