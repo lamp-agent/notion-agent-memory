@@ -93,11 +93,18 @@ export function answerRecall(question: string, askedAt?: string) {
 
 // Temporal queries select by validity. A later edit of an existing page
 // does not supply a historical snapshot of the earlier text.
-export function editionTime(edited: string, asOf?: string, occurrence?: string) {
-  return {
-    page_last_edited_time: edited,
-    ...(occurrence ? { source_occurred_at: occurrence } : {}),
-    ...(asOf && Date.parse(edited) > Date.parse(asOf) ? { edited_after_as_of: true } : {}),
+export function editionTimes(store: DisclosureStore, asOf?: string) {
+  // A window can show many blocks from one page. Reuse the edition check
+  // within this snapshot only. Keep the page's own timestamp intact.
+  const checks = new Map<string, boolean>();
+  return (id: string, edited: string, occurrence?: string) => {
+    const later = asOf && (checks.get(id) ?? store.decisionWindow.editedAfter(id, edited, asOf));
+    if (typeof later === 'boolean') checks.set(id, later);
+    return {
+      page_last_edited_time: edited,
+      ...(occurrence ? { source_occurred_at: occurrence } : {}),
+      ...(later ? { edited_after_as_of: true } : {}),
+    };
   };
 }
 

@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { createWriteStream, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { finished } from 'node:stream/promises';
-import { delimiter, join } from 'node:path';
+import { delimiter, isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const bridge = fileURLToPath(new URL('./bridge.mjs', import.meta.url));
@@ -13,15 +13,16 @@ export function write(dir, name, data) {
     { flag: 'wx', mode: 0o600 },
   );
 }
+export function records(text) {
+  return text
+    .split('\n')
+    .filter((line) => line.trim())
+    .map(decode);
+}
+
 export function reads(dir) {
   const path = join(dir, 'reads.jsonl');
-  return existsSync(path)
-    ? readFileSync(path, 'utf8')
-        .trim()
-        .split('\n')
-        .filter(Boolean)
-        .map((line) => JSON.parse(line))
-    : [];
+  return existsSync(path) ? records(readFileSync(path, 'utf8')) : [];
 }
 
 // Resolve duplicate keys before trusting the selected artifact. JSON.parse
@@ -45,7 +46,11 @@ export function decode(text) {
 export function promptFor(task, brief) {
   return [
     '本次业务时点为 ' + task.as_of_iso + '。',
-    ...(typeof task.scope === 'string' ? ['当前项目为 ' + JSON.stringify(task.scope) + '。'] : []),
+    ...(task.scope === ''
+      ? ['本次使用个人范围。']
+      : typeof task.scope === 'string'
+        ? ['当前项目为 ' + JSON.stringify(task.scope) + '。']
+        : []),
     task.task,
     '只输出一个 JSON 对象，包含 artifact（任务要求的业务 JSON 对象，无法可靠完成时为 null）、citations（逐条列出 page_id、quote 的对象数组，quote 用支持决定的连续原话，尽可能引用完整原句）、clarification（需要澄清时说明缺什么并给出具体问题，否则为空字符串）。不猜测或伪造依据。不要执行命令或访问文件。',
     ...(brief === undefined ? [] : ['项目说明', brief]),
@@ -72,8 +77,9 @@ function command(client, model, dir, build, tools) {
         '--permission-mode',
         'dontAsk',
         '--no-session-persistence',
+        '--verbose',
         '--output-format',
-        'json',
+        'stream-json',
       ],
     ];
   }
@@ -241,10 +247,37 @@ function usageCounters(value) {
   );
 }
 
+// Read diagnostics from explicit failure fields only. Numerical usage or
+// ordinary assistant text can contain numbers resembling HTTP status codes.
+export function claudeOutcome(stream) {
+  const messages = records(stream);
+  const result = messages.findLast((e) => e.type === 'result');
+  const errors = messages.filter(
+    (e) =>
+      e.error || e.is_error || e.errors?.length || (e.type === 'result' && e.subtype !== 'success'),
+  );
+  if (result && result.is_error === false && !errors.length)
+    return { text: result.result, usage: usageCounters(result.usage), is_error: false };
+  const details = errors
+    .flatMap((e) => [
+      e.result,
+      e.error?.message,
+      e.error,
+      ...(Array.isArray(e.errors) ? e.errors : []),
+      ...(e.type === 'assistant' && Array.isArray(e.message?.content)
+        ? e.message.content.filter((b) => b.type === 'text').map((b) => b.text)
+        : []),
+    ])
+    .filter((x) => typeof x === 'string')
+    .join('\n');
+  return { diagnostic: details, usage: usageCounters(result?.usage), is_error: true };
+}
+
 // The model supplies JSON. The controller materializes the file and the
 // evaluator opens it separately. Do not count this as an agent filesystem edit.
 export async function runClient({
   client,
+  executable,
   model,
   dir,
   build = checkout,
@@ -252,11 +285,15 @@ export async function runClient({
   brief,
   timeout = 130000,
 }) {
+  // A transport probe chooses a trusted absolute path. Never let PATH
+  // resolve a different client when the selected installation cannot run.
+  if (executable !== undefined && !isAbsolute(executable))
+    throw new Error('Expected an absolute client path.');
   const prompt = promptFor(task, brief);
   write(dir, 'prompt.txt', prompt);
   const [program, args] = command(client, model, dir, build, brief === undefined);
   const start = performance.now();
-  const rc = await execute(dir, program, args, prompt, timeout);
+  const rc = await execute(dir, executable ?? program, args, prompt, timeout);
   const result = {
     client,
     model: model ?? 'client default',
@@ -270,14 +307,13 @@ export async function runClient({
     diagnostic = '';
   try {
     if (client === 'claude') {
-      const msg = JSON.parse(events);
-      result.usage = usageCounters(msg.usage);
-      result.is_error = !!msg.is_error;
-      if (!result.is_error) text = msg.result;
-      else diagnostic = String(msg.result ?? msg.error?.message ?? '');
+      const outcome = claudeOutcome(events);
+      result.usage = outcome.usage;
+      result.is_error = outcome.is_error;
+      if (!result.is_error) text = outcome.text;
+      else diagnostic = outcome.diagnostic;
     } else {
-      for (const line of events.split('\n').filter(Boolean)) {
-        const event = JSON.parse(line);
+      for (const event of records(events)) {
         if (event.type === 'turn.completed') result.usage = usageCounters(event.usage);
         if (event.type === 'turn.failed') result.is_error = true;
         if (event.type === 'error' || event.type === 'turn.failed')

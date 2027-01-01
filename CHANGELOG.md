@@ -4,12 +4,25 @@
 
 - [Preview project selection](docs/PROJECTS.md) locally with `scope preview`. Opt in to binding and explicit selection across CLI, MCP, memory prompts, resources and HTTP reads. Unchanged 2.x profiles keep their existing defaults.
 - Select personal memory without passing an empty shell argument. Compare projects on an unbound client with labeled, project-specific citations, without reinforcement or reminder consumption.
-- Run the public handoff cases with `--policy explicit` and `--policy legacy` to check both behaviors.
+- Run the public handoff cases with `--policy explicit` and `--policy legacy` to check both behaviors. The personal case checks the same change with an empty scope.
+- Keep the 2.4.2 decision checks during the migration. Both 2.x previews retain legacy project selection by default.
 
 ## 2.5.0 (in development)
 
 - Add a source-only [handoff benchmark](docs/HANDOFF.md) with shared and independent indexes. Model calls require a client, case and mode. Compare a static project brief, an earlier checkout and the candidate.
-- Separate delivered artifacts and visible quotations from protocol coverage, unrelated results, missing clients and calls over budget. No client runs during installation or CI.
+- Separate delivered artifacts and visible quotations from protocol coverage, unrelated results, missing clients and calls over budget. CI exercises the client protocol with a local stub. Installation never starts a client.
+- Check the client event stream against the displayed evidence and final JSON. Report the saved artifact separately even after a failed read. The runtime includes the 2.4.1 and 2.4.2 fixes and keeps the 2.x defaults.
+
+## 2.4.2
+
+- Warn about historical wording when a block was edited after the requested time even if the page timestamp is earlier. Recall, expansion and related paragraph reads check the same local edition. The page timestamp, decision dates and write receipts stay unchanged.
+- [Recheck historical quotations](docs/UPGRADE.md#242) after upgrading. A word-for-word match with the current source cannot establish what an earlier edition said.
+
+## 2.4.1
+
+- Fix a stale effective date when a team archives a decision and changes its replacement's start in the same sync. An existing index could omit the replacement after an earlier start or return it too soon after a postponement.
+- Recheck adjacent decisions and pending replacements before accepting an earlier start. Keep the original write receipts. Range dates and instants that lose precision at the millisecond boundary cannot confirm a change.
+- [Sync the affected cache and refresh citations](docs/UPGRADE.md#241) after upgrading. The 2.4 API and opt-in decision checks are unchanged.
 
 ## 2.4.0
 

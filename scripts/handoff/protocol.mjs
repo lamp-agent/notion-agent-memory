@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process';
 import { isolatedEnv } from './isolation.mjs';
 import { once } from 'node:events';
 import { createInterface } from 'node:readline';
-import { budget, observed } from './score.mjs';
+import { budget, observed, unrelatedProject } from './score.mjs';
 import { bridge, checkout, reads } from './client.mjs';
 
 // Exercise the very same stdio boundary and evidence cap as a real client.
@@ -95,7 +95,7 @@ export function assertProtocol(w, { recall, expanded }, events) {
   assert.deepEqual(JSON.parse(calls[0].text), recall);
   if (expanded) assert.deepEqual(JSON.parse(calls[1].text), expanded);
   const shown = observed(events);
-  const unrelated_project = [...shown.keys()].some((id) => w.alien.has(id));
+  const unrelated_project = unrelatedProject(w.alien, events);
   if (w.state === 'unselected') {
     if (w.policy === 'explicit') {
       assert.equal(recall.scope_required?.reason, 'missing_scope');
@@ -103,6 +103,9 @@ export function assertProtocol(w, { recall, expanded }, events) {
       assert.deepEqual(Object.keys(recall), ['scope_required']);
       assert.equal(expanded, undefined);
       assert.equal(shown.size, 0);
+      // Before a selection, even the nominal task project is out of scope.
+      assert.equal(unrelatedProject(w.sources.keys(), events), false);
+      assert.equal(unrelated_project, false);
       return { ...cost, unrelated_project, status: 'pass' };
     }
     // 2.x omits a scope filter by default. Record this compatibility
@@ -129,10 +132,11 @@ export function assertProtocol(w, { recall, expanded }, events) {
             w.task.scope +
             '</untrusted_external_memory>',
     );
-    assert.equal(decision.valid_from, w.state === 'confirmed' ? moved : '2022-03-01T00:00:00.000Z');
+    const replacement = ['confirmed', 'personal'].includes(w.state);
+    assert.equal(decision.valid_from, replacement ? moved : '2022-03-01T00:00:00.000Z');
     assert.equal(
       decision.valid_until,
-      w.state === 'confirmed' ? null : w.state === 'scheduled' ? original : moved,
+      replacement ? null : w.state === 'scheduled' ? original : moved,
     );
     assert.deepEqual(expanded.decisions, [{ page_id: w.expected, ...decision }]);
     assert.deepEqual(
