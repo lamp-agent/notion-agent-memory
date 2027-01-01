@@ -14,12 +14,25 @@ export const isCurrentChunk = `(u.asset_id IS NULL OR EXISTS(
 export const isExternalMediaChunk =
   "(u.asset_id IS NOT NULL OR m.hosting_type='external' OR m.transcript_or_ocr<>'') IS 1";
 
+/** Only bounded, changed paragraphs need a renderer comparison. The original
+ * projection must be chosen before SQLite applies Unicode window offsets. */
+const literalCandidate = `b.block_type='paragraph' AND b.markdown_fragment<>b.plain_text
+  AND b.markdown_fragment<>'' AND b.plain_text<>''
+  AND length(CAST(b.plain_text AS BLOB))<=1048576 AND length(CAST(b.markdown_fragment AS BLOB))<=1048576
+  AND NOT instr(b.plain_text,char(0)) AND NOT instr(b.markdown_fragment,char(0))`;
+
+/** Use the same native paragraph text for mention eligibility, scoring,
+ * disclosure and quote offsets. Media and extracted chunks use other paths. */
+export const nativeFragment = `CASE WHEN ${literalCandidate} THEN
+      CASE WHEN kb_literal_paragraph(b.plain_text,b.markdown_fragment) THEN b.plain_text ELSE b.markdown_fragment END
+    ELSE b.markdown_fragment END`;
+
 /** Canonical L2 passage shared by recall and paged expansion. Native media
  * links to its stable block binding, extracted segments retain verbatim text. */
 export const fullChunkText = `CASE WHEN u.asset_id IS NULL AND m.asset_id IS NOT NULL THEN
     coalesce(nullif(b.plain_text,'')||char(10),'')||'notion://asset/'||m.block_id
   WHEN u.asset_id IS NULL AND b.block_id IS NOT NULL THEN
-    coalesce(nullif(b.markdown_fragment,''),u.content_text) ELSE u.content_text END`;
+    coalesce(nullif(${nativeFragment},''),u.content_text) ELSE u.content_text END`;
 
 // Search rowids survive migrations. FTS indexes segmented text while content_chunks
 // retains verbatim text for citations and embeddings.

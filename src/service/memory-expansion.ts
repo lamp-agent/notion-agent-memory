@@ -6,7 +6,7 @@ import type { MediaToolOptions } from '../ai/media-tools.js';
 import type { AssetVault } from '../assets/vault.js';
 import { visualContent } from '../assets/visual-content.js';
 import { canonicalHash, normalizeId } from '../domain/types.js';
-import { renderMemoryMarkdown } from '../notion/markdown-codec.js';
+import { literalParagraphs, renderMemoryMarkdown } from '../notion/markdown-codec.js';
 import { isUntrustedPassage, untrustedEnvelope } from '../security/memory-trust.js';
 import { checkText } from '../storage/decision-window.js';
 import type { MemoryFilter } from '../storage/memory-store.js';
@@ -54,13 +54,15 @@ function integer(value: number, min: number, max: number) {
 // SQLite substr indexes Unicode code points. Share that unit with page-body cursors.
 function textWindow(text: string, offset: number, limit: number) {
   let count = 0,
+    skipped = 0,
     result = '';
   for (const char of text) {
-    if (count === offset + limit) return { text: result, next_text_offset: count };
+    if (count === offset + limit) return { text: result, skipped, next_text_offset: count };
     if (count >= offset) result += char;
+    else skipped += char.length;
     count++;
   }
-  return { text: result, next_text_offset: null };
+  return { text: result, skipped, next_text_offset: null };
 }
 
 export class MemoryExpansion {
@@ -95,6 +97,8 @@ export class MemoryExpansion {
         new Set(ids).size !== ids.length)
     )
       throw new Error('Expected 1 to 16 unique chunk IDs');
+    if (input.page_text !== undefined && (input.page_text !== 'plain' || !pageId || ids))
+      throw new Error('Use page_text only with a page ID and no chunk IDs');
     if (!pageId && !ids) throw new Error('Supply a page ID or chunk IDs');
     const offset = integer(input.offset ?? 0, 0, 2147483647),
       limit = integer(input.limit ?? 8, 1, 16);
@@ -216,13 +220,32 @@ export class MemoryExpansion {
         const page = this.store.getPage(id);
         if (!page || page.source.content_hash !== hash || page.source.last_edited_time !== edited)
           throw new Error('Memory changed during expansion; retry');
-        return textWindow(renderMemoryMarkdown(page.blocks), textOffset, textLimit);
+        const markdown = renderMemoryMarkdown(page.blocks);
+        if (input.page_text !== 'plain') return textWindow(markdown, textOffset, textLimit);
+        const paragraphs = literalParagraphs(page.blocks, markdown);
+        if (paragraphs === undefined)
+          throw new Error(
+            'Page has formatting or nested blocks. Recall again for a Markdown or block selection.',
+          );
+        const window = textWindow(paragraphs.join('\n\n'), textOffset, textLimit);
+        // The empty line between blocks is presentation. A visible match
+        // crossing it cannot borrow proof from a later, undisclosed block.
+        if (!requested || paragraphs.length === 1) return window;
+        const ranges: [number, number][] = [];
+        let i = -window.skipped;
+        for (const part of paragraphs) {
+          if (i >= window.text.length) break;
+          if (i + part.length > 0)
+            ranges.push([Math.max(0, i), Math.min(i + part.length, window.text.length)]);
+          i += part.length + 2;
+        }
+        return { ...window, ranges };
       };
       const label = (value: string) => textWindow(value, 0, 256).text;
       let pageBody;
       let quoteCheck: ReturnType<typeof checkQuote> | undefined;
       const locateQuote = (
-        window: { text: string; next_text_offset: number | null },
+        window: Parameters<typeof checkQuote>[0],
         url: string,
         pageId: string,
         blockId: string | null,
@@ -251,7 +274,9 @@ export class MemoryExpansion {
           valid_until: selected.page.valid_until,
           title: protect(label(title), external, url),
           source_scope: protect(label(selected.page.scope), external, url),
-          body_markdown: protect(window.text, selected.page.external, url),
+          ...(input.page_text === 'plain'
+            ? { body_text: protect(window.text, external, url) }
+            : { body_markdown: protect(window.text, external, url) }),
           next_text_offset: window.next_text_offset,
           url,
         };

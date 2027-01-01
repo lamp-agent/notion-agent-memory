@@ -75,7 +75,7 @@ export const linkOptions = z
       .literal(true)
       .exactOptional()
       .describe(
-        'With extend_dialogue, look beyond the selected pages for complete dialogue lines about the question. Up to three dialogue_matches have their own expand and original start and end offsets.',
+        'Omit for ordinary notes. Requires extend_dialogue:true, max_bytes above 3072 and clipped dialogue previews. Search other pages for up to three complete lines with their own expand and original offsets.',
       ),
     overviews: previewPins.describe(
       'Request at most one additional excerpt using spare bytes. For clipped, selected L1 blocks supply the SHA-256 of the UTF-8 JSON string of the decoded preview, retaining clipping marks but excluding badge and block locator.',
@@ -93,13 +93,17 @@ export const linkOptions = z
         !args.search_dialogues),
     'Use group_page_pins only with share_page_metadata enabled and without dialogue options.',
   )
+  .refine((args) => !args.search_dialogues || !!args.extend_dialogue, {
+    path: ['search_dialogues'],
+    message:
+      'Omit search_dialogues for ordinary notes. Dialogue search requires extend_dialogue:true with clipped dialogue previews.',
+  })
   .refine(
     ({
       sources,
       overviews = [],
       dialogue_overviews,
       extend_dialogue,
-      search_dialogues,
       max_bytes,
       turn_previews: turns = [],
       restore_chunk_ids: restore = [],
@@ -107,7 +111,6 @@ export const linkOptions = z
     }) => {
       const ids = sources.flatMap((s) => s.chunk_ids);
       return (
-        (!search_dialogues || !!extend_dialogue) &&
         (!extend_dialogue ||
           ((max_bytes ?? 3072) > 3072 && (turns.length > 0 || !!dialogue_overviews))) &&
         ids.length <= 48 &&

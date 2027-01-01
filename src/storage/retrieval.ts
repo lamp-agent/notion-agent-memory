@@ -1,9 +1,15 @@
 import type { DatabaseSync, SQLInputValue, StatementSync, SQLOutputValue } from 'node:sqlite';
 import { mentionScore, mentionTopics, type MentionTopics } from '../search/mention-rank.js';
+import { literalParagraph } from '../notion/markdown-codec.js';
 import { paragraphMatcher } from '../search/paragraph-match.js';
 import { untrustedEnvelope, type TrustTier } from '../security/memory-trust.js';
 import { formatTimeRange } from '../ai/segments.js';
-import { fullChunkText, isCurrentChunk, isExternalMediaChunk } from './content-chunks.js';
+import {
+  fullChunkText,
+  nativeFragment,
+  isCurrentChunk,
+  isExternalMediaChunk,
+} from './content-chunks.js';
 import { memoryWhere, type MemoryFilter } from './memory-store.js';
 import { recallQuery } from './recall-query.js';
 import { PprGraph } from '../search/ppr-graph.js';
@@ -247,6 +253,16 @@ export class RetrievalStore {
   private readonly statements = new Map<string, StatementSync>();
   constructor(private readonly db: DatabaseSync) {
     this.ppr = new PprGraph(db);
+    db.function(
+      'kb_literal_paragraph',
+      { deterministic: true, directOnly: true },
+      (plain, markdown) =>
+        Number(
+          typeof plain === 'string' &&
+            typeof markdown === 'string' &&
+            literalParagraph(plain, markdown),
+        ),
+    );
     // SQLite tokenization ignores punctuation. Resolve literal identifiers against
     // native text before the recall cutoff, even when many candidates share postings.
     let previous: string | undefined, pattern: RegExp | undefined;
@@ -425,6 +441,7 @@ export class RetrievalStore {
     const filter = memoryWhere(memory);
     const topics = mentionTopics(question, phrase, anchorQuote);
     const context = Array.isArray(topics) && !topics.length ? null : JSON.stringify(topics);
+    const shown = `coalesce(nullif(${nativeFragment},''),b.plain_text)`;
     const hits = this.stmt(
       `WITH visible AS MATERIALIZED (
          SELECT s.page_id FROM sources s JOIN active_data_sources d USING(data_source_id)
@@ -434,12 +451,13 @@ export class RetrievalStore {
        ), matched AS MATERIALIZED (
          SELECT b.block_id,b.page_id,b.position,
            CASE WHEN ? IS NULL THEN 0 ELSE kb_mention_score(?,b.plain_text,
-             coalesce(nullif(b.markdown_fragment,''),b.plain_text)) END AS relevance
+             ${shown}) END AS relevance
          FROM visible v JOIN blocks b ON b.page_id=v.page_id
          WHERE b.block_type='paragraph'
            AND CASE WHEN NOT instr(b.plain_text,char(0)) AND NOT instr(b.markdown_fragment,char(0))
-             AND length(b.plain_text)<=8192 AND length(b.markdown_fragment)<=8192
-             THEN kb_mention(?,b.plain_text,coalesce(nullif(b.markdown_fragment,''),b.plain_text)) END
+             AND length(b.plain_text)<=8192
+             AND (length(b.markdown_fragment)<=8192 OR length(${shown})<=8192)
+             THEN kb_mention(?,b.plain_text,${shown}) END
        ), ranked AS (
          SELECT u.chunk_id,u.page_id,b.relevance,n.key AS proximity,
            row_number() OVER (PARTITION BY u.page_id

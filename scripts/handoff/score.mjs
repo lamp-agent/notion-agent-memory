@@ -48,6 +48,17 @@ export function observed(events) {
     }
     if (e.tool === 'memory_expand') {
       add(body.page_id, body.body_markdown);
+      // A plain page window is evidence only when that representation
+      // was requested from the same page and the pin was preserved.
+      if (
+        e.args?.page_text === 'plain' &&
+        body.page_id === e.args.page_id &&
+        body.body_markdown === undefined &&
+        typeof body.source_version === 'string' &&
+        (!Object.hasOwn(e.args, 'expected_version') ||
+          e.args.expected_version === body.source_version)
+      )
+        add(body.page_id, body.body_text);
       for (const c of body.chunks ?? []) chunk(c, body.anchor_chunk_id ? body.page_id : undefined);
       for (const c of body.restored ?? []) chunk(c, body.page_id);
       for (const c of body.mentions ?? []) chunk(c);

@@ -126,10 +126,20 @@ export class DisclosureStore {
        WHERE m.page_id=? ORDER BY m.block_id`,
     ).all(id);
     // A local correction can invalidate an explicit date without a sync.
-    // Preserve the original version for pages with no disclosed occurrence.
     const occurrence = this.sourceOccurrence(id);
     occurrences?.set(id, occurrence);
-    return canonicalHash(occurrence === undefined ? [page, media] : [page, media, occurrence]);
+    // Old pins for rendered paragraphs must not resume partway into the
+    // new literal text. Re-pin conservatively on any rendered difference,
+    // even a rich paragraph that will continue to use Markdown.
+    const parts: unknown[] = occurrence === undefined ? [page, media] : [page, media, occurrence];
+    if (
+      this.stmt(
+        `SELECT 1 FROM blocks WHERE page_id=? AND block_type='paragraph'
+           AND markdown_fragment<>plain_text LIMIT 1`,
+      ).get(id)
+    )
+      parts.push('literal-paragraphs-v1');
+    return canonicalHash(parts);
   }
 
   /** For an already visible native page or block, exclude generated Markdown
@@ -210,11 +220,13 @@ export class DisclosureStore {
       const sizes = this.stmt(
         `SELECT coalesce(sum(length(CAST(rich_metadata_json AS BLOB))
         +length(CAST(plain_text AS BLOB))+length(CAST(markdown_fragment AS BLOB))+256),0) AS bytes,
-        coalesce(sum(length(CAST(markdown_fragment AS BLOB))),0) AS body_bytes
+        coalesce(sum(min(length(CAST(markdown_fragment AS BLOB)),
+          length(CAST(plain_text AS BLOB)))),0) AS body_bytes
         FROM blocks WHERE page_id=?`,
       ).get(hit.page_id)!;
       // Rich Notion JSON duplicates plain text and carries structural fields. Bound
-      // that intermediate allocation separately from the actual emitted Markdown.
+      // that allocation separately. Either the original or the rendered body
+      // may be smaller. Price the selected representation again below.
       if (
         Number(sizes.bytes) > 1024 * 1024 ||
         Number(sizes.body_bytes) > maxBytes ||
@@ -223,8 +235,8 @@ export class DisclosureStore {
         return null;
       const blocks = this.pageBlocks(hit.page_id);
       if (blocks.length) {
-        const markdown = render(blocks);
-        return Buffer.byteLength(markdown) <= maxBytes ? markdown : null;
+        const body = render(blocks);
+        return Buffer.byteLength(body) <= maxBytes ? body : null;
       }
     }
     const row = this.stmt(

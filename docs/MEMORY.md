@@ -93,9 +93,25 @@ Without prompt support, call `memory_recall` directly. For example, to check whe
 const args = { ...passage.expand, verify_quote: 'Fail over after 15 minutes' };
 ```
 
-- **Check the wording.** `verify_quote` looks for the exact original text in the current window of one page body or one chunk. For a single chunk, leave `offset` at zero. When `quote_check.status` is `found`, `quote_check` gives the first match's URL and zero-based Unicode code point offsets `[start, end)` from the start of that body. Offsets refer to the displayed Markdown or extracted text before XML wrapping. For native content, the quote must also exist in the plain text of a single source block. Formatting can interrupt an otherwise continuous phrase. A page title alone is insufficient. `not_found_in_window` says nothing about other windows or sources. Follow `quote_check.next_text_offset` as `text_offset` if present. The overlap catches a phrase across a page break.
+- **Check the wording.** `verify_quote` looks for the exact original text in the current window of one page body or one chunk. For a single chunk, leave `offset` at zero. When `quote_check.status` is `found`, `quote_check` gives the first match's URL and zero-based Unicode code point offsets `[start, end)` from the start of that body. Offsets refer to the selected `body_text`, `body_markdown` or chunk text before XML wrapping. For native content, the quote must also exist in the plain text of a single source block. Formatting can interrupt an otherwise continuous phrase. A page title alone is insufficient. `not_found_in_window` says nothing about other windows or sources. Follow `quote_check.next_text_offset` as `text_offset` if present. The overlap catches a phrase across a page break.
 - **Continue reading.** Keep the same selection and pass `source_version` back as `expected_version`. Use `next_offset` as `offset` for more chunks, or the relevant body's `next_text_offset` as `text_offset` for more text. To cite one block from a page or batch, switch to that block's `chunks[i].expand`, which has its own version. If a version check fails, repeat the pinned recall with the original filters. The version includes the ordered selection, normalized time, history, scope, tiers, local page revision, validity, trust and media bindings. A resync can conservatively invalidate a version. Reading a page never bypasses the current registry and visibility checks.
 - **Check the meaning.** Read the surrounding text before citing `quote_check.url`. An exact match alone cannot establish a claim. If only the delay is documented, cite it and say the approver is unknown. Cite both sides of unresolved conflicts and report read failures separately.
+
+### Copy an exact quote
+
+A field guide might say `C:\birds\field_notes`. Markdown adds backslashes to preserve punctuation. Blindly deleting them would also destroy the path.
+
+- For a literal paragraph, copy the original phrase from L2. In JSON, each real backslash is written twice. Decode an external XML envelope once and keep its warnings.
+- When `hit.expand.page_text` is `"plain"`, pass the entire selector. Read `body_text`. This view is available for flat pages of plain paragraphs. Its offsets apply only to that view. A blank line between paragraphs cannot establish a quote across two blocks.
+- Other page reads use `body_markdown`. Keep the formatting of links, struck-out instructions, nested lists and other rich content in view. Use `chunks[i].expand` to check one source block. A Markdown escape, a link destination or a preview badge alone cannot support a claim. If formatting interrupts a phrase, verify a shorter continuous passage or cite separate passages.
+
+```js
+const args = { ...hit.expand, verify_quote: 'C:\\birds\\field_notes' };
+```
+
+Keep the page selector separate from `read_links.sources`. For ordinary notes, start with the pinned block selectors and the question. `search_dialogues` requires `extend_dialogue` and valid dialogue previews. Omitting it disables the extra search for dialogue lines. Ordinary reads may still find whole paragraphs on other eligible pages.
+
+The editable `kb_get_page.body_markdown` and Notion blocks are unchanged. For an edit, fetch the editable body again. A plain quote cannot preserve a formatted document.
 
 ### Verify multiple quotes
 
@@ -172,7 +188,7 @@ For a current question in one scope, grouped clue results can share an identical
 
 Use `--grouped --follow-clues` or pass `follow_clues: true` with grouped recall to follow indirect links. The `answer-from-memory` prompt accepts `follow_clues: "true"` as a string. Leave this off for historical lookups. When the question omits a code or nickname, a neighboring line may be the only place that explains it. Suppose one person writes “Q72 means a glass harmonica” and another writes “Use Q72 for the opening chime.” Asking about the opening instrument can bring back both statements. After direct matches and replies, at most two of the six extra paragraphs can come from repeated terms, a definition, or the reason for a changed decision. A second step that depends on a connecting paragraph is skipped if that paragraph didn't fit. These passages are marked `nearby`. Check both passages before joining the facts. A repeated word alone can refer to different things.
 
-With both grouping and clue following enabled, the server can spend leftover bytes on a clipped primary paragraph. For example, a preview may show a flower festival and directions but omit the name of the park. After choosing all replies and related passages, the server can replace that preview with the full paragraph under the same selector. It checks that the preview was generated in this request with one cut and that the original text matches the Markdown exactly. It skips headings, warnings and previews shortened a second time. Ellipses in the original are preserved. This step cannot trigger another clue lookup. An optional subsequent read can use the newly visible text.
+With both grouping and clue following enabled, the server can spend leftover bytes on a clipped primary paragraph. For example, a preview may show a flower festival and directions but omit the name of the park. After choosing all replies and related passages, the server can replace that preview with the full paragraph under the same selector. It checks that the preview was generated in this request with one cut and that the original text matches the full L2 passage exactly. It skips headings, warnings and previews shortened a second time. Ellipses in the original are preserved. This step cannot trigger another clue lookup. An optional subsequent read can use the newly visible text.
 
 In a multiline note, an L0 match can begin halfway through a speaker's reply. With the same options, the server can spend the remaining space to show the complete lines overlapping that preview. If they do not fit together, it can finish one edge of a multiline selection. The preview stays L0 and keeps the same version and source. A newline can now separate speakers inside the preview. This applies to focused lexical matches in plain paragraphs longer than the L1 window and up to 8,192 UTF-16 code units. It skips ambiguous cuts, warnings, reranked results and differences between the original and rendered paragraph. Reopen the source before attributing a statement to a person.
 
@@ -478,7 +494,7 @@ const args = {
 };
 ```
 
-Copy the entire versioned selector for native paragraphs on one page. The phrase must occur in both the native and displayed text of at least one complete, unflagged selected paragraph. The same [literal matching rules](#find-a-repeated-name-or-phrase) apply. For aliases, paraphrases or a clue present only in the question, issue a new `memory_recall` with the original filters.
+Copy the entire versioned selector for native paragraphs on one page. The phrase must occur in both the native and displayed text of at least one complete, unflagged selected paragraph. For a plain paragraph, search for the original `field_notes` even if Markdown shows `field\_notes`. For a formatted paragraph, the phrase must also survive the formatting. The same [literal matching rules](#find-a-repeated-name-or-phrase) apply. For aliases, paraphrases or a clue present only in the question, issue a new `memory_recall` with the original filters.
 
 The search stays within the source paragraph’s **scope, data source and trust tier**, even when recall searched all projects. It applies the original validity and tier filters. It can return independent paragraphs in another section or on another page. Selected blocks, media, flagged text, incomplete blocks and paragraphs over 8,192 code points are excluded. To stay within one section or read a reply that omits the name, use `read_around`.
 

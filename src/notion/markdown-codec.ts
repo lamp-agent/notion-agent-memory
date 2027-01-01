@@ -263,6 +263,40 @@ export function renderBlockFragment(node: AstBlock): string {
   return renderNode(node, false);
 }
 
+/** A plain paragraph has no links, annotations or other structure to lose.
+ * Compare in the forward direction: a real backslash may itself be quoted. */
+export function literalParagraph(original: string, markdown: string) {
+  return (
+    original === markdown ||
+    renderBlockFragment({
+      type: 'paragraph',
+      rich_text: [{ type: 'text', text: original }],
+      children: [],
+    }) === markdown
+  );
+}
+
+/** Only a flat sequence of plain paragraphs can use a literal page window.
+ * Keep rich and nested documents on the lossless Markdown path. */
+export function literalParagraphs(blocks: Block[], markdown: string) {
+  if (
+    !blocks.length ||
+    blocks.some(
+      (b) =>
+        b.parent_block_id !== null ||
+        b.block_type !== 'paragraph' ||
+        b.plain_text.includes('\0') ||
+        !literalParagraph(b.plain_text, b.markdown_fragment),
+    )
+  )
+    return;
+  const ordered = [...blocks].sort(
+    (a, b) => a.position - b.position || a.block_id.localeCompare(b.block_id),
+  );
+  if (ordered.map((b) => b.markdown_fragment).join('\n\n') !== markdown) return;
+  return ordered.map((b) => b.plain_text);
+}
+
 export function renderMarkdown(blocks: readonly AstBlock[]): string {
   return blocks.map((block) => renderNode(block, true)).join('\n\n');
 }

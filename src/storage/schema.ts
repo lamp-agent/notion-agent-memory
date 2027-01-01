@@ -199,5 +199,9 @@ export function initialize(db: DatabaseSync): void {
     // Rows with a lost successor must be included even without an edge.
     db.exec(`CREATE INDEX IF NOT EXISTS memory_superseded_scope ON sources(scope)
       WHERE status='active' AND epistemic_status='superseded'`);
+    // Versioning a short preview must not read every paragraph of a long
+    // page. Store only page IDs for paragraphs that may change projection.
+    db.exec(`CREATE INDEX IF NOT EXISTS memory_rendered_paragraphs ON blocks(page_id)
+      WHERE block_type='paragraph' AND markdown_fragment<>plain_text`);
   });
 }

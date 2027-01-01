@@ -22,6 +22,12 @@ This branch changes what an omitted project means. Try it on a test client first
 
 If a client parses grouped results with `follow_clues`, support [`same_decision_as`](MEMORY.md#group-passages-by-page) before relying on validity dates. For a simple parser, select compact pins or omit clue following to keep a complete decision on each hit.
 
+### Reopen a quotation after upgrading
+
+Refresh old read selectors when a page has Markdown formatting or escaped punctuation. A cached cursor may refer to the rendered view. Recall again with the same project, time and filters, then copy the complete new `expand`. If it includes `page_text: "plain"`, the response contains `body_text`. Other page reads retain `body_markdown`. After rolling back, obtain fresh selectors from the older client. [See the path example](MEMORY.md#copy-an-exact-quote).
+
+The first open adds a local index of page IDs for paragraphs whose text differs from their Markdown. Building it reads the block table once. It uses ordinary SQLite comparisons, leaves the cache format version intact and requires no Notion sync. The change concerns read selectors only. Keep existing write receipts and operation IDs.
+
 ### When a reply is lost
 
 If the service completed a write and the client lost the reply, use the same service, cache, operation UUID and full original request to recover its receipt. If the remote accepted a write but the service never got its reply, a pending operation may stay unresolved. Inspect the remote and your original ledger before taking any further action. A pending result prevents automatic replay. Do not change the operation ID, delete receipts or infer failure from an interrupted connection. A second cache has a separate ledger.
@@ -37,6 +43,8 @@ If the service completed a write and the client lost the reply, use the same ser
 - 先关闭写入，验证生效日前后、其他项目和原文引用。切回旧模式可运行 `scope unbind --legacy --apply` 并重启。使用自定义配置时附加同一 `--env-file`。回退程序时恢复旧配置，用旧程序重新打开包含最新回执的同一数据库，再重新取得引用。
 - 旧版 CLI 的 `remember` 会去掉项目名首尾空格。3.0 显式模式保留手填和本地配置中的原名。若原操作使用了这类名称，请用原程序与原配置核对回执，保留同一操作标识。旧命令没写范围时，重试也不要添加 `--personal`。先检查原页的 Scope 再决定是否需要另行修正。
 - 客户端漏收回执时，用同一服务、缓存、操作标识和原请求核对。远端已写入但确认丢失时，操作可能继续待确认。核对原账本与远端状态，保留待确认项，禁止换标识重发。
+
+如果旧引文来自含有格式或转义符的页面，升级或回退后请用原来的项目、日期和筛选条件重新召回。原样传递 `expand`。带有 `page_text: "plain"` 的页面读取返回 `body_text`，其他页面仍返回 `body_markdown`。路径中原有的反斜杠要保留。编辑时仍从 `kb_get_page` 读取 Markdown。首次打开会扫描一次本地段落表，给原文与 Markdown 有差别的段落按页面标识建立索引，无需重新同步 Notion。写入回执和操作标识照常保留。
 
 ## 2.6 preview
 

@@ -20,6 +20,7 @@ export interface EvidenceFilter {
 }
 
 export interface EvidenceSelection extends EvidenceFilter {
+  page_text?: 'plain';
   page_id?: string;
   chunk_ids?: string[];
 }
@@ -29,6 +30,7 @@ export interface EvidenceSelection extends EvidenceFilter {
 export function sourceVersion(selection: EvidenceSelection, editions: readonly string[]) {
   const hash = canonicalHash([
     selection.decision_context ? 'memory-expansion-decisions-v1' : 'memory-expansion-v1',
+    ...(selection.page_text === undefined ? [] : ['plain-page-v1']),
     selection.page_id ?? null,
     selection.chunk_ids ?? null,
     selection.scope ?? null,
@@ -61,9 +63,13 @@ export function expansionFor(
     ...(input.include_history || input.include_superseded ? { include_history: true } : {}),
     ...(input.tiers ? { tiers: [...new Set(input.tiers)] } : {}),
   };
-  return (hit: { page_id: string; block_id: string | null; chunk_id: string }) => {
+  return (
+    hit: { page_id: string; block_id: string | null; chunk_id: string },
+    plainPage = false,
+  ) => {
     const selection = {
       ...(hit.block_id === null ? { page_id: hit.page_id } : { chunk_ids: [hit.chunk_id] }),
+      ...(plainPage ? { page_text: 'plain' as const } : {}),
       ...filters,
       // Cross-project results issue single-project citations. Reusing one
       // selector must never authorize an unscoped expansion.
@@ -113,14 +119,21 @@ export function validQuote(value: string) {
 /** Only compare original text in the disclosed window, never the XML
  * envelope, metadata, a neighboring block, or a different edition. */
 export function checkQuote(
-  window: { text: string; next_text_offset: number | null },
+  window: { text: string; next_text_offset: number | null; ranges?: [number, number][] },
   quote: string,
   offset: number,
   url: string,
   inSource: () => boolean,
 ) {
   const { text, next_text_offset: next } = window;
-  const index = text.indexOf(quote);
+  let index = -1;
+  for (const [from, to] of window.ranges ?? [[0, text.length]]) {
+    const at = text.slice(from, to).indexOf(quote);
+    if (at >= 0) {
+      index = from + at;
+      break;
+    }
+  }
   // Carry the longest possible partial match into the next window. Even the
   // smallest expansion window exceeds the maximum accepted quote length.
   if (index < 0 || !inSource())

@@ -113,6 +113,12 @@ const offset = z.number().int().min(0).max(2_147_483_647).exactOptional();
 const expandInput = z
   .strictObject({
     page_id: id.exactOptional(),
+    page_text: z
+      .literal('plain')
+      .exactOptional()
+      .describe(
+        'Only on a page selector from recall. Preserve this field with the pin to receive body_text and offsets in the original plain paragraphs instead of body_markdown.',
+      ),
     chunk_ids: z
       .array(z.string().min(1).max(512))
       .min(1)
@@ -137,7 +143,7 @@ const expandInput = z
     read_links: linkOptions
       .exactOptional()
       .describe(
-        'Use alone. Copy up to ten complete native block selectors from recall into sources and pass the question. Keep identical filters. All selectors must use the same as_of_iso instant or all omit it. Exclude page_id and include_history:true. Never remove a filter to fit. If edited_after_as_of is true the wording may have changed since that time. Include clipped blocks in restore_chunk_ids and omit other displayed blocks with skip_chunk_ids. With share_page_metadata set to true, a passage can inherit page_id and all other metadata through same_page_as, the zero-based index of an earlier full passage in passages. Each passage keeps its own expand unless group_page_pins is true and the passage has chunk_index. Then reuse the complete earlier expand and the ID at that zero-based index. The full row uses index 0. Optional overviews can yield one partial excerpt alongside passages. Check its start and end (zero-based Unicode code points, end excluded) and use its own expand to verify in context. A shared term does not prove identity.',
+        'Use alone. Copy up to ten complete native block selectors from recall into sources and pass the question. For ordinary notes send just sources and question. Omit dialogue options. Keep identical filters. All selectors must use the same as_of_iso instant or all omit it. Exclude page_id and include_history:true. Never remove a filter to fit. If edited_after_as_of is true the wording may have changed since that time. Include clipped blocks in restore_chunk_ids and omit other displayed blocks with skip_chunk_ids. With share_page_metadata set to true, a passage can inherit page_id and all other metadata through same_page_as, the zero-based index of an earlier full passage in passages. Each passage keeps its own expand unless group_page_pins is true and the passage has chunk_index. Then reuse the complete earlier expand and the ID at that zero-based index. The full row uses index 0. Optional overviews can yield one partial excerpt alongside passages. Check its start and end (zero-based Unicode code points, end excluded) and use its own expand to verify in context. A shared term does not prove identity.',
       ),
     read_around: aroundOptions
       .exactOptional()
@@ -170,6 +176,12 @@ const expandInput = z
         ? input.page_id !== undefined || input.chunk_ids !== undefined
         : Object.keys(input).length === 1,
     'Provide a page ID or one or more chunk IDs, or use verify_quotes, read_around, read_links or find_mentions alone',
+  )
+  .refine(
+    (input) =>
+      input.page_text === undefined ||
+      (input.page_id !== undefined && input.chunk_ids === undefined),
+    'Use page_text only with a page ID and no chunk IDs.',
   )
   .refine(
     (input) =>

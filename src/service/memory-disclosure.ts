@@ -14,7 +14,7 @@ import { recallQuery } from '../storage/recall-query.js';
 import { createFocusLocator, retrievalExcerptLength } from '../storage/segmenter.js';
 import { focusPreview, headerPreview, isLineText, type LinePreview } from './line-preview.js';
 import type { ConsumeAlerts, TriggeredAlert } from './prospective-memory.js';
-import { renderMemoryMarkdown } from '../notion/markdown-codec.js';
+import { literalParagraphs, renderMemoryMarkdown } from '../notion/markdown-codec.js';
 import { expansionFor, type EvidenceFilter, type SourcePins } from './evidence.js';
 
 export type DetailLevel = 'l0' | 'l1' | 'l2' | 'auto_budget';
@@ -524,10 +524,19 @@ export function packRecall(
       );
     }
     if (!rows.has(h.chunk_id)) return null;
-    const body = store.full(h, Math.min(fullLimit, remainingFull), renderMemoryMarkdown);
-    return body === null ? null : fullView(h, body);
+    let plainPage = false;
+    const body = store.full(h, Math.min(fullLimit, remainingFull), (blocks) => {
+      const markdown = renderMemoryMarkdown(blocks);
+      const plain = literalParagraphs(blocks, markdown)?.join('\n\n');
+      if (plain && plain !== markdown) {
+        plainPage = true;
+        return plain;
+      }
+      return markdown;
+    });
+    return body === null ? null : fullView(h, body, plainPage);
   }
-  function fullView(h: MemoryHit, body: string) {
+  function fullView(h: MemoryHit, body: string, plainPage = false) {
     return display(
       h,
       'l2',
@@ -539,7 +548,7 @@ export function packRecall(
       },
       false,
       input.include_compact_scores,
-      input.pin_sources ? expand(h) : undefined,
+      input.pin_sources ? expand(h, plainPage) : undefined,
       occurrence(h.page_id),
     );
   }
@@ -595,6 +604,16 @@ export function packRecall(
   for (const h of ranked.hits) {
     const choices: Level[] =
       level === 'auto_budget' ? ['l0'] : level === 'l2' ? ['l2', 'l1', 'l0'] : [level];
+    // A short complete paragraph can be smaller than its abstract with
+    // a badge and locator. Try it only if the preview failed admission.
+    if (
+      level === 'auto_budget' &&
+      budget &&
+      eligibleParagraph(h) &&
+      h.excerpt.length < retrievalExcerptLength &&
+      !priority
+    )
+      choices.push('l2');
     for (const detail of choices) {
       const view = viewOf(h, detail, level === 'l2' && detail !== 'l2');
       if (!view) continue;

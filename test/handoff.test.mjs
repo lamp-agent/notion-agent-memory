@@ -557,3 +557,25 @@ test('a linked handoff pauses on incomplete dates without sending an expansion',
   assert.equal(verdict.reads.length, 1);
   assert.equal(result.recall.decision_checks[0].action, 'confirm_before_use');
 });
+
+test('the handoff counts a literal page window only for a matching plain page read', () => {
+  const args = { page_id: 'current', page_text: 'plain', expected_version: 'v'.repeat(43) };
+  const page = { page_id: 'current', body_text: original, source_version: args.expected_version };
+  const event = (request, reply) => ({
+    tool: 'memory_expand',
+    args: request,
+    text: JSON.stringify(reply),
+  });
+  assert.deepEqual(observed([event(args, page)]).get('current'), [original]);
+  for (const change of [
+    { page_id: 'other' },
+    { page_text: 'html' },
+    { expected_version: 'x'.repeat(43) },
+  ]) {
+    assert.equal(observed([event({ ...args, ...change }, page)]).size, 0);
+  }
+  assert.equal(observed([{ ...event(args, page), error: true }]).size, 0);
+  assert.deepEqual(observed([event(args, { ...page, body_markdown: 'rendered' })]).get('current'), [
+    'rendered',
+  ]);
+});
