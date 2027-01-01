@@ -301,6 +301,30 @@ node -p 'require("./page-pins-locomo.json").locomo.summary'
 
 For smaller batches, insert `--group N` before the dataset name. Use each zero-based group once, 0–9 for LoCoMo or 0–1 for MobileMem. The table combines those batches by summing counts and bytes and dividing bytes by the total question count. Verify matching engine, runner and dataset digests first. In each arm a zero-byte request means no eligible plan. A positive request with a zero-byte result records an ineligible read. Both stay in the denominator.
 
+## Verify literal quotations
+
+A copied field like `dawn\_17` can look plausible in Markdown and still be wrong for a configuration file that requires `dawn_17`. This check starts with native text in synthetic Notion paragraphs. It compares each L2 excerpt against that text, then asks the returned selector to verify the original paragraph and the copied excerpt separately. See [how to quote a source](MEMORY.md#copy-an-exact-quote) for the difference between page text and editable Markdown.
+
+Run from a built checkout. The default uses its own compiled code. To compare two trusted builds, point to the package roots containing `dist/`. The runner imports their JavaScript. It never contacts a client, an answer model or a Notion workspace.
+
+```sh
+node scripts/bench-quotes.mjs > quotes.json
+node -p 'require("./quotes.json").candidate.summary'
+node scripts/bench-quotes.mjs --baseline /path/to/old --candidate /path/to/new > paired.json
+node -p 'require("./paired.json").paired'
+```
+
+The 20 synthetic paragraphs include real backslashes, Markdown punctuation, Unicode, line breaks and currency symbols. Each is read via a title hit and a block hit under two trust settings. That gives 80 paired checks on 20 texts. An external envelope is checked and decoded once. A supported copy must reproduce the full source and verify at the reported code point range on the same edition. The runner checks the scope, page or block ID, citation URL and trust label. An inconsistent verification record stops measurement.
+
+| Installed snapshot                                                                                           | Exact excerpt | Original verified | Supported copy | Total first-read bytes |
+| ------------------------------------------------------------------------------------------------------------ | ------------: | ----------------: | -------------: | ---------------------: |
+| [518ae4d](https://github.com/lamp-agent/notion-agent-memory/commit/518ae4d9d3cd4cf2b3fa3bb5d40072168158e438) |         12/80 |             12/80 |          12/80 |                 68,323 |
+| [42988c1](https://github.com/lamp-agent/notion-agent-memory/commit/42988c16a78dac7686d58269b3ee7255144d357c) |         80/80 |             80/80 |          80/80 |                 68,541 |
+
+Both builds passed the same 12 checks. The later build gained 68 and lost none. Each first display has an 8,192-byte limit. Totals exclude the two verification calls per check. The paired report records JavaScript and WebAssembly digests as well as the runner and fixture digests. On Node.js 24.22.1 the fixture SHA-256 was `d2e4fda8df53546aca2c2e98c9b257b9ff2df22c902051ced7c8ea22ba584ebe`.
+
+This is a development comparison on deliberately punctuation-heavy, unstyled paragraphs. It cannot estimate accuracy on formatted documents, question answering or unseen [client handoffs](HANDOFF-RESULTS.md).
+
 ## Check answers and exact quotations
 
 The answer diagnostic uses 25 synthetic pages and 15 questions with 28 fields. The cases include changed decisions, different projects, insufficient evidence, external material and contradictory records. This is a small functional check. It does not estimate general question-answering accuracy.

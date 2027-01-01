@@ -42,7 +42,7 @@ For a dated task, [check which decision applies](docs/MEMORY.md#check-an-effecti
 Requires **Node.js 24.22.1+**. The offline demo runs in one process with sample pages and a temporary SQLite index. It removes the index on exit.
 
 ```sh
-git clone --branch v3/evidence-budget https://github.com/lamp-agent/notion-agent-memory.git
+git clone --branch v3/quote-replay https://github.com/lamp-agent/notion-agent-memory.git
 cd notion-agent-memory
 npm ci --ignore-scripts
 npm run demo
@@ -253,6 +253,8 @@ To [follow clues across notes](docs/MEMORY.md#follow-clues-across-notes), set `f
 ## Measured Benchmarks
 
 [Measure a session handoff](docs/HANDOFF.md) with a disposable Notion fixture. Check whether the next session delivers the right configuration and can support it with a visible quotation. The default run is local. Real clients require an explicit option. See [four Codex trials](docs/HANDOFF-RESULTS.md) for delivery scores, costs and pending checks. The two latest trials failed their original audits. One fourth-trial citation also differed from the original text.
+
+[Check exact quotes](docs/RECALL.md#verify-literal-quotations) offline. Test paths, identifiers and currency symbols against the original paragraph and its pinned edition.
 
 [Run the offline recall benchmarks](docs/RECALL.md) to check page coverage and measure how often complete supporting passages reach the agent within 8 KiB on LongMemEval_S and LoCoMo10. The [time-bounded MobileMem check](docs/RECALL.md#check-earlier-evidence-at-the-time-of-a-question) measures whether earlier sessions still contribute evidence when the newest message also matches.
 

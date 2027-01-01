@@ -1,13 +1,13 @@
 # Notion Agent Memory 3.0 开发版快速上手
 
-这份指南适用于 `v3/evidence-budget` 开发分支。[稳定版安装与升级](UPGRADE.md)和[项目范围迁移说明](PROJECTS.md#中文)分别介绍已发布版本和新旧读取差异。
+这份指南适用于 `v3/quote-replay` 开发分支。[稳定版安装与升级](UPGRADE.md)和[项目范围迁移说明](PROJECTS.md#中文)分别介绍已发布版本和新旧读取差异。
 
 ## 1. 离线体验
 
 准备 Node.js 24.22.1 或更高版本。下面的演示只用合成页面和临时 SQLite 索引，无需 Notion 账号或模型密钥。
 
 ```sh
-git clone --branch v3/evidence-budget https://github.com/lamp-agent/notion-agent-memory.git
+git clone --branch v3/quote-replay https://github.com/lamp-agent/notion-agent-memory.git
 cd notion-agent-memory
 npm ci --ignore-scripts
 npm run demo
@@ -26,6 +26,8 @@ npm run demo
 npm run build
 npm link
 ```
+
+想检查文件路径中的反斜杠是否被原样保留，可以在本目录执行 `npm run build` 和 `node scripts/bench-quotes.mjs`。查看 `candidate.summary.supported`。这项[原文引用检查](RECALL.md#verify-literal-quotations)覆盖 20 段合成文字的 80 种读取组合。
 
 ## 2. 选择接入方式
 

@@ -42,7 +42,7 @@
 使用 **Node.js 24.22.1+** 运行离线演示。演示在同一进程中用示例页面构建临时 SQLite 索引，退出时自动清理，无需 Notion 账号或模型密钥。
 
 ```sh
-git clone --branch v3/evidence-budget https://github.com/lamp-agent/notion-agent-memory.git
+git clone --branch v3/quote-replay https://github.com/lamp-agent/notion-agent-memory.git
 cd notion-agent-memory
 npm ci --ignore-scripts
 npm run demo
@@ -250,6 +250,8 @@ notion-agent-memory doctor
 ## 实测性能指标
 
 用[跨会话交接评测](docs/HANDOFF.md#中文)检查另一个客户端能否根据改过日期的决定交付正确配置，并引用它实际看到的原文。默认只跑本地模拟库，真实客户端需要显式选用。[四轮 Codex 实测](docs/HANDOFF-RESULTS.md)列出了各版本的正确交付率、成本和待验项。第三、四轮未通过原定审计。第四轮还有一处引文与原文不符。
+
+[离线核对原文引用](docs/RECALL.md#verify-literal-quotations)。用路径、标识符和金额检查摘录与原文是否相同，并按原版本验证引文。
 
 [离线记忆召回评测](docs/RECALL.md)分别统计前 5 条、前 10 条结果找齐证据会话的比例，并在 LongMemEval_S 和 LoCoMo10 上检查 8 KiB 预算内实际返回了多少完整证据。 [MobileMem 时序评测](docs/RECALL.md#check-earlier-evidence-at-the-time-of-a-question)按提问时间截断记录，检查最新消息也匹配时，能否找回更早会话中的原文。
 
