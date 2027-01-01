@@ -96,6 +96,31 @@ We ran the [benchmark](https://github.com/lamp-agent/notion-agent-memory/commit/
 
 These are small differences on a known dataset. For All@10, exploratory two-sided exact sign tests give `p = 0.0525` and `p = 0.4807` respectively, without adjustment for multiple comparisons. The controls only rank text. They do not perform the project's access checks or render evidence. This comparison measures neither answer quality nor latency.
 
+### Can an existing hit move to first?
+
+A user who opens only the first result may miss an answer that is already in the list. The [offline replay](../scripts/bench-session-order.mjs) uses the three ranked lists from the previous comparison. It does not retrieve more pages or change how the server sorts results.
+
+```sh
+node scripts/bench-session-order.mjs lexical.json > order.json
+```
+
+Use the complete report, including all 470 questions and both controls. The script checks the corpus digest recorded there, the reader settings, row IDs, position ranges and scores, and the original paired totals. It cannot establish where a file came from. The output includes the digest of the input file and grouped counts, with no question IDs or text.
+
+Each variant can promote a single page from the reader's first five. The other pages retain their relative order. The two fusion variants sum `1 / (60 + rank)` for the reader and one BM25 list, counting from 1 and adding zero for a missing rank. Ties favor reader order. The agreement variant moves the controls' common first choice if both have one and it is eligible. None of these choices uses the answer labels.
+
+In an exploratory replay of [42988c1](https://github.com/lamp-agent/notion-agent-memory/commit/42988c16a78dac7686d58269b3ee7255144d357c), the Porter variant improved Hit@1 on 14 questions and lost two. It also changed which questions had all their evidence by the third result. The net difference at three was zero. Wins and losses below are for the variant against the original reader.
+
+| Variant             | First hit changed | Hit@1 | Hit@1 wins / losses | All@3 | All@3 wins / losses |
+| ------------------- | ----------------: | ----: | ------------------: | ----: | ------------------: |
+| Original reader     |                 0 |   410 |               0 / 0 |   367 |               0 / 0 |
+| With Unicode BM25   |                22 |   418 |              10 / 2 |   367 |               0 / 0 |
+| With Porter BM25    |                38 |   422 |              14 / 2 |   367 |               1 / 1 |
+| Both controls agree |                51 |   421 |              13 / 2 |   367 |               0 / 0 |
+
+With Porter, Hit@1 went from 139 to 147 on the 170 questions requiring one session and from 271 to 275 on the 300 requiring several. A first hit can still leave other required sessions missing. All@5 (398) and All@10 (435) stay constant by construction. This is one known dataset with multiple variants. The controls require full session indexes. The replay cannot predict their cost, the effect of a byte limit, citation accuracy or performance on fresh handoffs.
+
+**中文**　首条命中表示第一项的会话 ID 属于标准答案列出的证据会话。完整覆盖表示所需会话 ID 已找齐。这两项都无法判断返回的摘录是否展示了关键原文。用上面的两条命令先生成 `lexical.json`，再统计 `order.json`。在 470 道已知题上，把原本排在前五的一项提到首位，Porter 方案多命中 14 题，少命中 2 题。前三项找齐证据的题数虽然仍是 367，但新增和丢失各 1 题。此实验不改变默认排序。
+
 ## Check the actual words in long overviews
 
 For multi-line conversation notes, use the [session transcript benchmark](TRANSCRIPTS.md). It follows each marked turn to its exact position inside the merged paragraph and reports which turns are lost or recovered between two runs.
