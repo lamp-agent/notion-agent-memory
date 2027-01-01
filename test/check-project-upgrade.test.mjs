@@ -83,6 +83,40 @@ test('a page ID or a matching word alone cannot verify a decision after upgrade'
   }
 });
 
+test('only a scheduled preview pin gains the prior-window marker on upgrade', () => {
+  const expected = { scope, at, page, start: moved, end: initial, engine: 'PostgreSQL' };
+  function scheduled() {
+    const { reply, opened } = example();
+    const hit = reply.hits[0];
+    for (const item of [hit.memory, hit.decision, opened, opened.decisions[0], opened.chunks[0]])
+      item.valid_until = initial;
+    opened.decisions[0].within_prior_window = true;
+    return { reply, opened };
+  }
+  const check = ({ reply, opened }) =>
+    verifyDecision(reply, opened, { ...expected, previewPin: true });
+  check(scheduled());
+  const { reply, opened } = scheduled();
+  assert.throws(() => verifyDecision(reply, opened, expected), assert.AssertionError);
+  reply.hits[0].decision.within_prior_window = true;
+  verifyDecision(reply, opened, expected);
+  assert.throws(() => check({ reply, opened }), assert.AssertionError);
+  for (const change of [
+    (d) => delete d.within_prior_window,
+    (d) => (d.within_prior_window = false),
+    (d) => (d.scope = 'other'),
+    (d) => (d.as_of_iso = initial),
+    (d) => (d.valid_until = null),
+    (d) => (d.historical_only = true),
+    (d) => (d.page_id = 'other'),
+    (d, o) => (o.source_version = 'B'.repeat(43)),
+  ]) {
+    const sample = scheduled();
+    change(sample.opened.decisions[0], sample.opened);
+    assert.throws(() => check(sample), assert.AssertionError);
+  }
+});
+
 test('a rebuilt decision must carry the exact source and time on every displayed passage', () => {
   const expected = {
     scope,

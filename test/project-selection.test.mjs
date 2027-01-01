@@ -685,6 +685,8 @@ test('a scoped miss can suggest one bilingual query without revealing evidence o
     assert.deepEqual(empty.hits, []);
     assert.equal(empty.omitted_hits, 0);
     assert.match(empty.retry_hint, /英文译词/);
+    assert.match(empty.retry_hint, /暂停.*询问.*项目.*日期/);
+    assert.match(empty.retry_hint, /仅在有新线索/);
     assert.ok(!JSON.stringify(empty).includes(en));
     const size = Buffer.byteLength(JSON.stringify(empty));
     assert.equal(empty.tokens_used, size);
@@ -700,7 +702,10 @@ test('a scoped miss can suggest one bilingual query without revealing evidence o
     assert.doesNotMatch(JSON.stringify(found), /must not show/);
     assert.ok(JSON.stringify(found).includes(body));
   }
-  assert.match((await lookup('unrecordedtopic')).retry_hint, /translations/);
+  const english = (await lookup('unrecordedtopic')).retry_hint;
+  assert.match(english, /translations/);
+  assert.match(english, /Pause.*ask which rule or value.*project/);
+  assert.match(english, /Retry only for a new lead/);
   const all = await app.call('memory_recall', { query: 'unrecordedtopic', all_scopes: true });
   assert.equal(all.retry_hint, undefined);
   assert.match(await runCommand('recall', ['航班', '--scope', project], options), /英文译词/);

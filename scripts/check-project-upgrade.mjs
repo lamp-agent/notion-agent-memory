@@ -201,7 +201,7 @@ async function compareProjects(t, previous, candidate) {
 export function verifyDecision(
   reply,
   opened,
-  { page, scope, at, start, end, engine, external = false },
+  { page, scope, at, start, end, engine, external = false, previewPin = false },
 ) {
   const sentence = 'The production database uses ' + engine + '.';
   const other = engine === 'MySQL' ? /PostgreSQL|SQLite/ : /MySQL|SQLite/;
@@ -244,7 +244,16 @@ export function verifyDecision(
   assert.equal(expand.as_of_iso, at);
   assert.match(expand.expected_version, /^[A-Za-z0-9_-]{43}$/u);
   assert.equal(opened.source_version, expand.expected_version);
-  assert.deepEqual(opened.decisions, [{ page_id: page, ...decision }]);
+  // Only the 2.6 scheduled pin crosses versions here. Its 3.0 expansion
+  // must add the prior-window marker and retain every original field.
+  if (previewPin) {
+    assert.ok(start <= at && at < end);
+    assert.ok(!('within_prior_window' in decision));
+    assert.ok(!decision.edited_after_as_of && !decision.historical_only);
+  }
+  assert.deepEqual(opened.decisions, [
+    { page_id: page, ...decision, ...(previewPin ? { within_prior_window: true } : {}) },
+  ]);
   assert.ok(opened.chunks.some((c) => c.text === label(sentence, c.chunk_id)));
   for (const chunk of opened.chunks) {
     assert.equal(chunk.page_id, page);
@@ -325,12 +334,13 @@ async function compareDates(t, previous, candidate) {
       start: origin,
       end: initial,
       engine: 'MySQL',
+      previewPin: true,
     });
     edit(pair.old, 'Valid Until');
     await app.call('kb_sync', { page_id: pair.old });
     await paused(app);
   });
-  const confirmed = async (app) => {
+  const confirmed = async (app, upgraded) => {
     for (const [at, page, start, end, engine] of [
       [before, pair.old, origin, moved, 'MySQL'],
       [moved, pair.next, moved, null, 'PostgreSQL'],
@@ -338,6 +348,10 @@ async function compareDates(t, previous, candidate) {
     ]) {
       const reply = await lookup(app, at);
       const opened = await app.call('memory_expand', reply.hits[0].expand);
+      assert.equal(
+        reply.hits[0].decision.within_prior_window,
+        upgraded && page === pair.old ? true : undefined,
+      );
       verifyDecision(reply, opened, { page, scope, at, start, end, engine });
     }
     await assert.rejects(app.call('memory_expand', pin), /unavailable|changed since citation/);
@@ -346,9 +360,9 @@ async function compareDates(t, previous, candidate) {
     await paused(app);
     edit(pair.next, 'Valid From');
     await app.call('kb_sync', { page_id: pair.next });
-    await confirmed(app);
+    await confirmed(app, false);
   });
-  await session(f, candidate, {}, confirmed);
+  await session(f, candidate, {}, (app) => confirmed(app, true));
   assert.equal(f.calls.writes.length, writes);
 }
 

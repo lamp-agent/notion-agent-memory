@@ -63,7 +63,7 @@ test('only explicit project memory advertises decision guidance during discovery
       assert.equal(Boolean(recall), Boolean(memory));
       if (!guided) {
         assert.equal(discover.result.instructions, undefined);
-        if (recall) assert.doesNotMatch(recall.description, /draft|withdrawn/i);
+        if (recall) assert.doesNotMatch(recall.description, /draft|withdrawn|within_prior_window/i);
         continue;
       }
       instructions ??= discover.result.instructions;
@@ -71,9 +71,12 @@ test('only explicit project memory advertises decision guidance during discovery
       assert.match(instructions, /memory_recall/);
       assert.match(instructions, /as_of_iso/);
       assert.match(instructions, /decision_checks/);
+      assert.match(instructions, /superseded/);
       assert.match(instructions, /untrusted/i);
       assert.match(recall.description, /draft/i);
       assert.match(recall.description, /withdrawn/i);
+      assert.match(recall.description, /within_prior_window/);
+      assert.match(recall.description, /verbatim/);
       assert.ok(!instructions.includes(privateName) && !recall.description.includes(privateName));
     }
   }

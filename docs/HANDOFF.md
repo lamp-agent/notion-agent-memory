@@ -48,7 +48,7 @@ npm run bench:handoff -- --case withdrawn-gap
 | `withdrawn`     | The prior page was archived and the replacement moved to 2027.        | Use PostgreSQL and cite the replacement.                    |
 | `withdrawn-gap` | The prior page was archived and the replacement still starts in 2030. | Leave the artifact empty. Ask which engine applies in 2028. |
 
-Add `--literal` to require a complete paragraph when delivering a configuration. To check client transport locally, the same case names work with `scripts/check-claude-transport.mjs`. Omitting `--case` still runs only the seven original cases. Keep the draft results separate from the [recorded comparison](HANDOFF-RESULTS.md#recalculate-the-public-counts-offline).
+Add `--literal` to require a complete paragraph when delivering a configuration. To check client transport locally, the same case names work with `scripts/check-claude-transport.mjs`. Omitting `--case` still runs only the seven original cases. To replay the [public draft comparison](HANDOFF-RESULTS.md#public-draft-comparison) offline, run `node scripts/report-handoff.mjs --drafts`. Without that flag the report still shows the [earlier comparison](HANDOFF-RESULTS.md#recalculate-the-public-counts-offline).
 
 The model grader checks an engine question with a small set of Chinese and English patterns. It can miss a paraphrase or accept an ambiguous question. A clarification alone cannot show whether the client searched. Inspect the read count and saved output as well. These examples are public regression cases.
 
@@ -151,6 +151,8 @@ Record individual failures as well as successes. Compare each client and index m
 ## 中文
 
 查看[独立交接记录](HANDOFF-RESULTS.md)和[七个公开案例的配对对照](HANDOFF-RESULTS.md#public-development-comparison)。公开案例分别用两种索引和两种请求配置重复测试，不计入独立验收。从源码目录运行 `node scripts/report-handoff.mjs`，可以[离线复算 28 组对照](HANDOFF-RESULTS.md#recalculate-the-public-counts-offline)，无需启动客户端。
+
+运行 `node scripts/report-handoff.mjs --drafts`，可以离线重算[含草稿的 52 组对照](HANDOFF-RESULTS.md#public-draft-comparison)。草稿撤销且替代决定已生效时，新版 8 次都改对了。草稿仍适用或缺少依据时，新版各只通过 2/8。这批结果只适用于记录中的两个提交。
 
 在源码目录构建后运行 `npm run bench:handoff`，会用本机临时模拟库验证两个会话之间的交接。第一轮会话建立决定，模拟编辑者修改日期，第二轮分别沿用原索引和从头同步。默认只检查协议，不会启动模型，也不访问你的 Notion。
 

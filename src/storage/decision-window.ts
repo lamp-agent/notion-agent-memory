@@ -104,7 +104,7 @@ const queries = {
   core:
     allowed +
     " AND (old.memory_tier='core' OR next.memory_tier='core') AND (old.valid_from<=? OR next.valid_from<=?) ORDER BY old.page_id",
-  selected: `SELECT s.scope,s.trust_tier,s.synced_at,s.valid_from,s.valid_until,
+  selected: `SELECT s.scope,s.trust_tier,s.synced_at,s.valid_from,s.valid_until,s.epistemic_status,
       s.last_edited_time,s.raw_properties_json FROM sources s
       JOIN active_data_sources d USING(data_source_id) WHERE s.page_id=? AND s.status='active'`,
 };
@@ -187,19 +187,32 @@ export class DecisionWindow {
     if (!page) throw new Error('Memory changed during the decision check');
     const raw = decisionFields(page.raw_properties_json);
     const scope = String(page.scope);
+    const edited = this.editedAfter(id, String(page.last_edited_time), at);
+    // Supersession records the relation immediately, even for a future
+    // switch. Describe only this visible edition's interval. A missing or
+    // stale declaration must never turn an indexed date into confirmation.
+    const withinPriorWindow =
+      !edited &&
+      page.epistemic_status === 'superseded' &&
+      raw.epistemic_status === 'superseded' &&
+      typeof page.valid_from === 'string' &&
+      raw.valid_from === page.valid_from &&
+      page.valid_from <= at &&
+      typeof page.valid_until === 'string' &&
+      raw.valid_until === page.valid_until &&
+      at < page.valid_until;
     return {
       scope: scopeLabel(scope, page.trust_tier === 'external_untrusted', id),
       as_of_iso: at,
       valid_from: String(page.valid_from),
       valid_until: page.valid_until === null ? null : String(page.valid_until),
+      ...(withinPriorWindow ? { within_prior_window: true } : {}),
       start_basis: raw.valid_from === page.valid_from ? 'explicit' : 'indexed',
       synced_at: String(page.synced_at),
       ...(typeof page.valid_until === 'string' && at >= page.valid_until
         ? { historical_only: true }
         : {}),
-      ...(this.editedAfter(id, String(page.last_edited_time), at)
-        ? { edited_after_as_of: true, historical_wording: 'unverified' }
-        : {}),
+      ...(edited ? { edited_after_as_of: true, historical_wording: 'unverified' } : {}),
     };
   }
 }

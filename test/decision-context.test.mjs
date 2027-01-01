@@ -67,6 +67,56 @@ function paused(result, previous) {
   return hits;
 }
 
+test('a scheduled replacement distinguishes the prior interval from an expired or unrelated page', async (t) => {
+  const { app, f, old, next, other, separate, options } = await scenario(t);
+  const writes = f.calls.writes.length;
+  // The offset spelling of the instant must not change which side is returned.
+  const last = '2030-03-01T07:59:59.999+08:00';
+  for (const pin_sources of [true, 'compact']) {
+    const prev = await recall(app, { as_of_iso: last, pin_sources });
+    const chosen = prev.hits.find((h) => h.page_id === old);
+    assert.equal(chosen.decision.within_prior_window, true);
+    assert.equal(chosen.decision.historical_only, undefined);
+    assert.equal(chosen.decision.valid_until, future);
+    if (pin_sources === true) assert.equal(chosen.memory.epistemic_status, 'superseded');
+    assert.equal(
+      prev.hits.find((h) => h.page_id === separate).decision.within_prior_window,
+      undefined,
+    );
+    assert.equal(prev.tokens_used, Buffer.byteLength(JSON.stringify(prev)));
+    const prior = await app.call('memory_expand', chosen.expand);
+    assert.deepEqual(prior.decisions, [{ page_id: old, ...chosen.decision }]);
+    // The visible Notion page itself contains a link to its successor.
+    // Preserve that text without promoting the linked page to evidence.
+    assert.equal(prior.page_id, old);
+    assert.ok(JSON.stringify(prior).includes('notion://page/' + next));
+    assert.ok(prior.chunks.every((chunk) => chunk.page_id === old));
+    assert.ok(
+      !JSON.stringify(chosen.decision).replaceAll('-', '').includes(next.replaceAll('-', '')),
+    );
+    for (const id of [other.old, other.next])
+      assert.ok(
+        !JSON.stringify([prev, prior]).replaceAll('-', '').includes(id.replaceAll('-', '')),
+      );
+    assert.doesNotMatch(JSON.stringify([prev, prior]), /PostgreSQL|SQLite/);
+    const after = await recall(app, { as_of_iso: future, pin_sources });
+    assert.ok(after.hits.some((h) => h.page_id === next));
+    assert.ok(after.hits.every((h) => h.page_id !== old && !('within_prior_window' in h.decision)));
+    const past = await recall(app, { include_history: true, as_of_iso: future, pin_sources });
+    const history = past.hits.find((h) => h.page_id === old);
+    assert.equal(history.decision.historical_only, true);
+    assert.equal(history.decision.within_prior_window, undefined);
+    const expanded = await app.call('memory_expand', history.expand);
+    assert.equal(expanded.decisions[0].within_prior_window, undefined);
+  }
+  const rendered = (at) =>
+    runCommand('recall', ['Database', '--scope', scope, '--as-of', at, '--decisions'], options);
+  assert.match(await rendered(between), /within .* window before replacement/);
+  assert.doesNotMatch(await rendered(future), /window before replacement/);
+  assert.equal(f.calls.writes.length, writes);
+  await app.stop();
+});
+
 test('a partial reschedule pauses only the disputed choice, including a gap or overlap on a new index', async (t) => {
   for (const first of ['prior', 'successor']) {
     const { app, f, old, next, other, edit, separate, options } = await scenario(
@@ -109,7 +159,7 @@ test('a partial reschedule pauses only the disputed choice, including a gap or o
       decision_context: true,
     });
     assert.equal(blocked.decision_checks[0].action, 'confirm_before_use');
-    assert.doesNotMatch(JSON.stringify(blocked), /MySQL|PostgreSQL/);
+    assert.doesNotMatch(JSON.stringify(blocked), /MySQL|PostgreSQL|within_prior_window/);
     const reader = await f.launch({ models: false, writes: false, freshCache: true });
     await sync(reader);
     const cold = await recall(reader);
@@ -206,9 +256,11 @@ test('a postponement survives restart, rejects stale pins and labels historical 
   const current = prior.hits.find((h) => h.page_id === old);
   assert.equal(current.decision.edited_after_as_of, true);
   assert.equal(current.decision.historical_wording, 'unverified');
+  assert.equal(current.decision.within_prior_window, undefined);
   assert.match(current.warnings.join(' '), /wording/);
   const historical = await app.call('memory_expand', current.expand);
   assert.equal(historical.decisions[0].historical_wording, 'unverified');
+  assert.equal(historical.decisions[0].within_prior_window, undefined);
   await assert.rejects(
     app.call('memory_expand', { ...current.expand, scope: 'billing' }),
     /unavailable|changed/,

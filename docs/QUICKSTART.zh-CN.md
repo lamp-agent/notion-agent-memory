@@ -111,8 +111,9 @@ npm run bench:handoff -- --literal --case successor-only --mode independent
 ```
 
 1. 先核对范围与 `decision_checks`。没有命中时也要看。如果检查项被截断，先补齐检查。遇到冲突，指出需要确认的字段或日期，只暂停受影响的操作。
-2. 摘录不够时，将对应命中的 `expand` 对象直接作为 `memory_expand` 的参数。保留项目、时点、版本和原有 `page_text`。版本失效就重新检索。若页面在所问日期之后编辑过，当前版本无法证明当时的原话。
-3. 引用返回的原文并带上出处。遇到 `body_annotated`，解码外部内容标记后，当前窗口只有前 `paragraph_chars` 个 Unicode 码点属于正文区域。要引用页尾注记，另查它自己的内容块。
+2. 如果计划在 2030 年切换，旧页可能已经标成 `superseded`。查询 2028 年时，`decision.within_prior_window: true` 表示所问日期仍在旧页的有效期内。到切换时刻就不再显示。这个字段缺失时仍需核对日期。若页面在所问日期之后编辑过，当前版本无法证明当时的原话。
+3. 摘录不够时，将对应命中的 `expand` 对象直接作为 `memory_expand` 的参数。保留项目、时点、版本和原有 `page_text`。版本失效就重新检索。有新线索时可以按 `retry_hint` 合并中英文关键词，但不要扩大项目范围或更改业务日期。仍缺依据时，先询问指定日期适用哪个取值，别照抄草稿。
+4. 引用返回的原文并带上出处。遇到 `body_annotated`，解码外部内容标记后，当前窗口只有前 `paragraph_chars` 个 Unicode 码点属于正文区域。要引用页尾注记，另查它自己的内容块。
 
 这两条命令验证固定的读取步骤。要检查实际模型交付的配置与引文，请查看[客户端交接评测](HANDOFF.md#中文)和[公开对照结果](HANDOFF-RESULTS.md#public-development-comparison)。
 

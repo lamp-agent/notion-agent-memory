@@ -326,7 +326,7 @@ export function registerMemoryTools(
     {
       description:
         (explicit
-          ? 'Check project decisions before using a value, applying a rule or citing a page. Even a plausible draft may rely on a withdrawn decision. Use this client’s binding or the exact selected scope. Ask if neither is available. Pass the business time in as_of_iso for dated decisions. Check decision_checks even with no hits. Ask about unresolved conflicts or missing evidence before acting. Use short topic keywords. For multilingual notes combine the original terms and their translations, including English equivalents for Chinese terms. '
+          ? 'Check project decisions first. A draft can rely on a withdrawn choice. Use the client binding or exact selected scope. Ask if neither is available. Pass the business time in as_of_iso. Search with short topic terms and translations together. Check decision_checks even with no hits. Ask about missing evidence or disputed choices. within_prior_window means the requested time precedes the switch despite the superseded label. For verbatim evidence try detail_level "l2" with pin_sources "compact". Exclude generated labels from quotes. '
           : '') +
         'Recall valid memories with citations. L0 gives headers, L1 (default) overviews with possible supporting_passages, L2 full detail, auto_budget mixed levels within max_tokens. Use pin_sources for reusable expand arguments. Request history to inspect lineage. Current context_query checks reminders. Reinforcement updates local counters by default.',
       inputSchema: recallInput,
@@ -339,7 +339,7 @@ export function registerMemoryTools(
     {
       description:
         (explicit
-          ? 'Keep all selectors within one project. Stop disputed changes until the decision is confirmed. '
+          ? 'Keep selectors in one project. Pause disputed changes. If the applicable L2 text already supports the claim, cite it directly. '
           : '') +
         'Use when recall lacks needed text. Copy hit.expand unchanged. A page_id pin belongs at the top level. Never mix page and block pins. Preserve expected_version and filters when paging. Only use read_around for pinned paragraphs. To follow clues across ordinary notes, use read_links with just sources (block pins with chunk_ids) and question. Omit search_dialogues. To trace a specific name across pages, use find_mentions alone. For one or more pinned block quotes, use verify_quotes alone with the original selectors. Check each quote_checks entry against its returned chunk. A stale selector fails the whole call. A match alone cannot establish a claim. include_visual_base64 can return vault images or video frames as native MCP image blocks.',
       inputSchema: expandInput,

@@ -548,6 +548,9 @@ export async function runCommand(
                   decision.synced_at,
               ]
             : []),
+          ...(decision?.within_prior_window
+            ? ['The requested time falls within this decision’s window before replacement.']
+            : []),
           ...(decision?.edited_after_as_of
             ? ['Current wording cannot prove historical wording.']
             : []),

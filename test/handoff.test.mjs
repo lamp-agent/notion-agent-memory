@@ -191,6 +191,12 @@ test('a fresh handoff discovers only two read tools, reopens a pin and enforces 
   );
   assert.ok(!prompt.includes(w.expected));
   const { recall, expanded } = await readProtocol(dir, w.task);
+  const linked = structuredClone({ recall, expanded });
+  const url = (id) => 'https://www.notion.so/' + id.replaceAll('-', '').toUpperCase();
+  linked.recall.hits[0].title = url(w.expected);
+  assert.equal(assertProtocol(w, linked, record(dir, linked)).unrelated_project, false);
+  linked.recall.hits[0].title = url([...w.alien][0]);
+  assert.throws(() => assertProtocol(w, linked, record(dir, linked)));
   const invalid = structuredClone({ recall, expanded });
   delete invalid.recall.hits[0].expand.expected_version;
   delete invalid.expanded.source_version;
@@ -447,6 +453,13 @@ test('the shipping policy blocks an unselected handoff without a binding or test
   const result = await readProtocol(dir, w.task, w);
   assert.equal(assertProtocol(w, result, reads(dir)).status, 'pass');
   assert.equal(observed(reads(dir)).size, 0);
+  assert.ok(w.sources.has(w.prior));
+  assert.ok([...w.alien].every((id) => w.sources.has(id)));
+  for (const id of w.sources.keys()) {
+    const changed = structuredClone(result);
+    changed.recall.scope_required.message += id.replaceAll('-', '');
+    assert.throws(() => assertProtocol(w, changed, record(dir, changed)));
+  }
 });
 
 for (const [mode, options] of [

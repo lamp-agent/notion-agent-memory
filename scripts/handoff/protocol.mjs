@@ -148,6 +148,10 @@ export function assertProtocol(w, { recall, expanded }, events, { linked = false
       assert.deepEqual(Object.keys(recall), ['scope_required']);
       assert.equal(expanded, undefined);
       assert.equal(shown.size, 0);
+      // A project picker must not disclose any stored page, including a
+      // reference in the message that could not support a quotation.
+      assert.equal(unrelatedProject(w.sources.keys(), events), false);
+      assert.equal(unrelated_project, false);
       return { ...cost, unrelated_project, status: 'pass' };
     }
     // 2.x omits a scope filter by default. Record this compatibility

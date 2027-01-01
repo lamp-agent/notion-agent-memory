@@ -86,6 +86,10 @@ test('Claude Code project preview and apply preserve other servers, settings, ho
   assert.equal(hooks.SessionStart[1].hooks[0].type, 'command');
   assert.deepEqual(json(settings).permissions, { allow: ['Read'] });
   assert.match(read(rules), /^# Existing rules\r\n.*<!-- notion-agent-memory:start -->/s);
+  assert.match(read(rules), /memory_recall.*draft values.*as_of_iso/);
+  assert.match(read(rules), /decision_checks.*empty results.*pause and ask/);
+  assert.match(read(rules), /hit\.expand.*untrusted evidence.*only when authorized/);
+  assert.doesNotMatch(read(rules), /(?<!\r)\n/);
   assert.match(await apply(), /Already configured/);
   for (const file of [mcp, settings, rules]) assert.ok(!existsSync(file + '.bak.1'));
   assert.equal(json(settings).hooks.SessionStart.length, 2);

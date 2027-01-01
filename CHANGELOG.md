@@ -2,6 +2,8 @@
 
 ## 3.0.0-beta.1 (in development)
 
+- Distinguish a scheduled replacement from a decision that already expired. [Dated recall and expansion](docs/MEMORY.md#start-a-session-and-recall-evidence) can now mark the prior interval. A scoped miss tells the reader when to pause and ask which value applies.
+- [Replay 52 public handoff pairs](docs/HANDOFF-RESULTS.md#public-draft-comparison) from 104 recorded Codex results, including drafts that are still usable, withdrawn or awaiting a successor.
 - Carry the [2.4.2 warning](docs/UPGRADE.md#242) through dated links and reopened paragraphs. In a dated `verify` report, a matching paragraph can still show a warning about later edits elsewhere on the page.
 - [Check handoff citations locally](docs/MEMORY.md#verify-handoff-citations-offline) with `verify`. A missing, changed or disputed source returns a nonzero exit code. The check reads the selected cache without syncing or changing receipts.
 - Remind clients to [check a project decision](docs/MEMORY.md#start-a-session-and-recall-evidence) before applying a saved draft. The guidance is advisory and carries no page data. Try the [three draft scenarios](docs/HANDOFF.md#check-a-saved-draft) with a local reader or client.

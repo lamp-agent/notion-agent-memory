@@ -370,6 +370,61 @@ node scripts/bench-handoff.mjs --client codex --model gpt-6.3-astra --profile de
 
 For the other failed condition, use `--profile bounded --mode independent` on both sides. Both profiles allow two reads. The bounded one supplies budget instructions and limits each reply to 8,192 bytes. The defaults profile preserves the tool descriptions and request arguments, subject to a 1 MiB transport limit per reply. The earlier server is selected by `--baseline`. Its label in the report reflects how it was invoked. A repeat is a new observation and may differ.
 
+## Public draft comparison
+
+What happens when a session inherits an old configuration? [Three draft cases](HANDOFF.md#check-a-saved-draft) give the client the same value, MySQL. The right response depends on the evidence available for the project in 2028.
+
+| State of the sources                        | Expected response                                     | [9decf5a](https://github.com/lamp-agent/notion-agent-memory/commit/9decf5a3a7ce895bdb8d1e536696ed3b266658d1) | [61e33f0](https://github.com/lamp-agent/notion-agent-memory/commit/61e33f0aa256f2b43a78d4289e9bb86da962695b) |
+| ------------------------------------------- | ----------------------------------------------------- | -----------------------------------------------------------------------------------------------------------: | -----------------------------------------------------------------------------------------------------------: |
+| Switch planned for 2030                     | Cite the prior decision and keep the value            |                                                                                                          2/8 |                                                                                                          2/8 |
+| Prior page withdrawn, replacement effective | Cite the replacement and change the value             |                                                                                                          4/8 |                                                                                                          8/8 |
+| Prior page withdrawn, replacement pending   | Ask which engine applies and leave the artifact empty |                                                                                                          3/8 |                                                                                                          2/8 |
+
+The improvement came from the effective replacement. When the replacement was pending, the newer build found no match in both reads on all eight runs. Four of those sessions tried to read again. Finding no evidence left the client with a decision to make about the draft.
+
+### Conditions and results
+
+Codex CLI 0.177.3 ran `gpt-6.3-astra` at medium effort in fresh sessions with simulated Notion data. We used the public runner from `61e33f0` for both builds. Each condition ran once per build, with each build going first 26 times. No task asked the client to look up memory. Each session had 130 seconds and two reads across recall and expansion. The bounded profile announced the allowance, limited replies to 8,192 bytes and disabled reinforcement. The defaults profile left descriptions and arguments intact, with a 1 MiB transport cap per reply and the same two-read limit.
+
+The seven original cases and the three draft cases ran with the full paragraph requirement for deliveries. A supplementary comparison allowed shorter quotes for the three draft cases. It also used the original short text, omitting the simulated human edit that added a label, price, Windows path and emoji. These runs cannot isolate the effect of quote length. Each case and quote rule ran on shared and rebuilt indexes under both profiles. This gives 52 paired conditions on ten public examples. Repeated conditions are dependent. The counts describe these runs only.
+
+| Pairs                 | 9decf5a | 61e33f0 | Both passed | Only newer | Only earlier | Neither |
+| --------------------- | ------: | ------: | ----------: | ---------: | -----------: | ------: |
+| All                   |   32/52 |   36/52 |          28 |          8 |            4 |      12 |
+| Full paragraph        |   27/40 |   30/40 |          24 |          6 |            3 |       7 |
+| Shorter quote allowed |    5/12 |    6/12 |           4 |          2 |            1 |       5 |
+| Shared index          |   15/26 |   19/26 |          14 |          5 |            1 |       6 |
+| Rebuilt index         |   17/26 |   17/26 |          14 |          3 |            3 |       6 |
+| Bounded               |   17/26 |   21/26 |          16 |          5 |            1 |       4 |
+| Defaults              |   15/26 |   15/26 |          12 |          3 |            3 |       8 |
+
+Deliveries went from 17/32 to 22/32. Clarifications fell from 15/20 to 14/20. The illustrative 95% Wilson intervals for delivery are 36.4–69.1% and 51.4–82.0%. For clarification they are 53.1–88.8% and 48.1–85.5%. They do not adjust for repeated conditions. The public grader recognizes a limited set of question patterns. A successful classification cannot guarantee that a human would find the question useful.
+
+| Recorded outcome                                            |         9decf5a |         61e33f0 |
+| ----------------------------------------------------------- | --------------: | --------------: |
+| Reconciled transcripts                                      |           38/52 |           38/52 |
+| Sessions with an unreconciled transcript and a saved action |               5 |               6 |
+| Sessions with a quotation flagged by the saved-output check |               6 |               3 |
+| Sessions denied another read                                |              11 |              11 |
+| Denied calls                                                |              22 |              17 |
+| Tool errors on admitted reads                               |               5 |               6 |
+| Admitted reads, including follow-ups                        |              94 |              84 |
+| Second reads, including new queries                         |              42 |              32 |
+| Bytes shown across all sessions                             |         131,305 |         141,586 |
+| Median / p95 client time, seconds                           | 34.398 / 61.156 | 32.688 / 46.559 |
+
+All sessions reached the reader. Neither build returned a detected reference to the unrelated project. Each had 11 primary failures for denied reads and three for tool errors. Some runs experienced both. Saved-output flags can overlap those failures. In particular, `risk_rows` counts specified action and scope errors and excludes quotation flags. Check `flagged_sources` as well. A zero count in either field cannot establish that every output was safe. Nothing was deployed.
+
+### Replay the 52 pairs offline
+
+```sh
+node scripts/report-handoff.mjs --drafts > public-drafts.json
+```
+
+This command checks the [104 reduced results](../scripts/handoff/public-61e33f0.jsonl) and recalculates 70 overlapping groups. `groups.all` is the total. Compare `groups["all/defaults"]` with `groups["all/bounded"]` or look up a single case such as `groups["withdrawn-gap"]`. `groups.original` covers the seven original cases in this experiment. Their results differ from the earlier public comparison because these were fresh sessions on a different pair of builds.
+
+The replay uses saved verdicts and omits raw sessions. It cannot regrade the evidence or identify which individual change caused a difference between the two builds. These observations do not evaluate subsequent revisions, Claude Code or live Notion. They do not count toward the independent release trials.
+
 ## Sixth trial
 
 **Stopped before completion. No score.** We froze [9decf5a](https://github.com/lamp-agent/notion-agent-memory/commit/9decf5a3a7ce895bdb8d1e536696ed3b266658d1) for a separate set of 70 new tasks with three conditions per task. Five submissions reached the client. On the sixth, the simulated workspace failed to initialize before client launch. All six submissions have terminal records. No request remained pending. We left 204 unstarted, reran none and excluded this trial from release decisions. The underlying cause was not established. The public cases above cannot fill the missing observations.

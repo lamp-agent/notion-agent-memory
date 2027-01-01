@@ -76,6 +76,34 @@ function pair(t) {
   return { store, sync, check };
 }
 
+test('the prior-window hint requires matching explicit dates and an unedited visible edition', (t) => {
+  const { store } = pair(t);
+  const describe = (at = earlier) => store.disclosure.decisionWindow.describe(old, at);
+  assert.equal(describe().within_prior_window, true);
+  assert.equal(describe(initial).within_prior_window, undefined);
+  assert.equal(describe('2021-12-31T23:59:59.999Z').within_prior_window, undefined);
+  const beforeEdit = describe('2024-03-01T00:00:00.000Z');
+  assert.equal(beforeEdit.edited_after_as_of, true);
+  assert.equal(beforeEdit.within_prior_window, undefined);
+  const { raw_properties_json } = store.db
+    .prepare('SELECT raw_properties_json FROM sources WHERE page_id=?')
+    .get(old);
+  const write = store.db.prepare('UPDATE sources SET raw_properties_json=? WHERE page_id=?');
+  const changed = (fields) => JSON.stringify({ ...JSON.parse(raw_properties_json), ...fields });
+  for (const raw of [
+    '{',
+    changed({ 'Valid From': date(null) }),
+    changed({ 'Valid From': date('2028-01-01') }),
+    changed({ 'Valid Until': date('2029-03-01') }),
+    changed({ Status: { type: 'select', select: { name: 'fact' } } }),
+  ]) {
+    assert.equal(write.run(raw, old).changes, 1);
+    assert.equal(describe().within_prior_window, undefined);
+  }
+  write.run(raw_properties_json, old);
+  assert.equal(describe().within_prior_window, true);
+});
+
 test('a verified date on only one side cannot move a confirmed cutover', (t) => {
   for (const [first, second] of [
     [old, next],

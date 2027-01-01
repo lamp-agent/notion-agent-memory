@@ -957,8 +957,8 @@ export function packRecall(
   ) {
     const retry_hint =
       /\p{Script=Han}/u.test(input.query ?? '') && !/[a-z]/i.test(input.query ?? '')
-        ? '未找到匹配证据。可将简短的中文主题词和英文译词放进同一次查询，保留原项目和业务日期。不要据此猜测决定。'
-        : 'No matching evidence. If another search is needed, combine short topic keywords and their translations in one query. Keep the same project and business time. Do not infer a decision from a miss.';
+        ? '未找到匹配证据。请先暂停受影响的操作，询问该项目在指定日期适用哪项规则或取值。不要沿用未经核实的草稿。仅在有新线索时用简短主题词和英文译词合查一次，保留原项目和业务日期。'
+        : 'No matching evidence. Pause the affected change and ask which rule or value applies to this project at that time. Do not assume a draft is valid. Retry only for a new lead, combining short terms and translations in one query with the same scope and date.';
     const hinted = { ...output, retry_hint };
     hinted.tokens_used = wireSize(bytes(hinted) - 1);
     if (hinted.tokens_used <= (budget ?? Infinity)) return hinted;
