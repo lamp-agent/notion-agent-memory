@@ -115,7 +115,21 @@ For an annotated page, `paragraph_chars` counts the Unicode code points in the d
 
 The reader selects this view only when a page starts with plain paragraphs, ends with one or more callouts, has no nested content, and the original text differs from its Markdown. A heading, link or strike-through in a body paragraph, or a paragraph after a callout, keeps the page in Markdown. Editing a note invalidates the old versioned selector too. [Try the handoff check](HANDOFF.md#check-a-literal-paragraph-after-a-change).
 
-Keep the page selector separate from `read_links.sources`. For ordinary notes, start with the pinned block selectors and the question. `search_dialogues` requires `extend_dialogue` and valid dialogue previews. Omitting it disables the extra search for dialogue lines. Ordinary reads may still find whole paragraphs on other eligible pages.
+Use the complete selector as returned. Keep `page_text` absent if the pin omitted it. Adding or changing the view can invalidate `expected_version` even when the page is unchanged.
+
+- For a page, pass `hit.expand` directly to `memory_expand`. Keep `page_id` out of `read_links.sources`.
+- For ordinary notes, `read_links` already follows clues across eligible pages. Start with only `sources` and `question`. All selectors must refer to native paragraph blocks and use matching filters.
+- For clipped dialogues, `search_dialogues` requires `extend_dialogue` and its [preview inputs and byte allowance](#follow-leads-across-several-pages). Clients that check the JSON Schema returned by `tools/list` can catch missing options before making a call. The server still checks the selected blocks, filters, dates and versions.
+
+```js
+// Both hits have compatible, pinned block selectors.
+const args = {
+  read_links: {
+    sources: [first.expand, second.expand],
+    question: 'Which meeting moved to Thursday?',
+  },
+};
+```
 
 The editable `kb_get_page.body_markdown` and Notion blocks are unchanged. For an edit, fetch the editable body again. A plain quote cannot preserve a formatted document.
 

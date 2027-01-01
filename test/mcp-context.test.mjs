@@ -626,3 +626,86 @@ test('expansion schemas distinguish standalone page pins, dated block windows an
     assert.deepEqual(calls.at(-1), wanted);
   }
 });
+
+test('tools/list exposes prerequisites for dialogue and grouped reads before dispatch', async (t) => {
+  let calls = 0;
+  const rpc = await connect(
+    t,
+    createMcpServer(
+      {},
+      false,
+      {
+        expand() {
+          calls++;
+          return { content: [{ type: 'text', text: '{}' }] };
+        },
+      },
+      { toolset: 'memory' },
+    ),
+  );
+  const catalog = (await rpc('tools/list')).result.tools;
+  const tool = catalog.find((tool) => tool.name === 'memory_expand');
+  const { read_links, page_text } = tool.inputSchema.properties;
+  assert.match(read_links.properties.search_dialogues.description, /up to three other pages/);
+  assert.match(page_text.description, /If absent, omit/);
+  assert.match(tool.description, /ordinary notes.*sources.*question.*Omit search_dialogues/);
+  assert.deepEqual(read_links.dependentRequired, {
+    search_dialogues: ['extend_dialogue'],
+    dialogue_overviews: ['overviews'],
+  });
+  const { extend_dialogue, group_page_pins } = read_links.dependentSchemas;
+  assert.deepEqual(extend_dialogue.required, ['max_bytes']);
+  assert.deepEqual(extend_dialogue.properties.max_bytes, { type: 'integer', minimum: 3073 });
+  assert.deepEqual(extend_dialogue.anyOf, [
+    { properties: { turn_previews: true }, required: ['turn_previews'] },
+    { properties: { dialogue_overviews: true }, required: ['dialogue_overviews'] },
+  ]);
+  assert.deepEqual(group_page_pins.required, ['share_page_metadata']);
+  assert.deepEqual(group_page_pins.properties, {
+    share_page_metadata: { const: true },
+    turn_previews: false,
+    dialogue_overviews: false,
+    extend_dialogue: false,
+    search_dialogues: false,
+  });
+
+  const chunk_id = 'block:' + randomUUID();
+  const source = { chunk_ids: [chunk_id], expected_version: 'v'.repeat(43), scope: 'route' };
+  const preview = [{ chunk_id, digest: 'a'.repeat(64) }];
+  const read = (options) =>
+    rpc('tools/call', {
+      name: tool.name,
+      arguments: { read_links: { sources: [source], question: 'Which gate?', ...options } },
+    });
+  const dialogue = { search_dialogues: true, extend_dialogue: true, max_bytes: 3073 };
+  const grouped = { group_page_pins: true, share_page_metadata: true };
+  for (const bad of [
+    { search_dialogues: true },
+    { search_dialogues: false },
+    dialogue,
+    { ...dialogue, turn_previews: preview, max_bytes: 3072 },
+    { ...dialogue, dialogue_overviews: true },
+    { ...dialogue, overviews: preview },
+    { group_page_pins: true },
+    { ...grouped, share_page_metadata: false },
+    { ...grouped, turn_previews: preview },
+    { ...grouped, dialogue_overviews: true, overviews: preview },
+  ]) {
+    const reply = await read(bad);
+    assert.ok(reply.error || reply.result?.isError);
+    assert.equal(calls, 0);
+  }
+  for (const good of [
+    {},
+    grouped,
+    { ...grouped, overviews: preview },
+    { ...dialogue, turn_previews: preview },
+    { ...dialogue, overviews: preview, dialogue_overviews: true },
+    { ...dialogue, turn_previews: preview, max_bytes: 8192 },
+  ]) {
+    const before = calls;
+    const reply = await read(good);
+    assert.ok(!reply.error && !reply.result.isError);
+    assert.equal(calls, before + 1);
+  }
+});

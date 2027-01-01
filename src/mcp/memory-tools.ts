@@ -117,7 +117,7 @@ const expandInput = z
       .enum(['plain', 'annotated', 'auto'])
       .exactOptional()
       .describe(
-        'Only on a page selector from recall. Preserve the pin. Auto selects the original view when possible and otherwise keeps body_markdown. Use body_text for plain or body_annotated for original paragraphs followed by rendered notes. Quote a single original paragraph. Use a block selector for a note.',
+        'Copy from hit.expand only. If absent, omit it. Changing the view invalidates the pin. Auto selects the original view when possible and otherwise keeps body_markdown. Use body_text for plain or body_annotated for original paragraphs followed by rendered notes. Quote a single original paragraph. Use a block selector for a note.',
       ),
     chunk_ids: z
       .array(z.string().min(1).max(512))
@@ -143,7 +143,7 @@ const expandInput = z
     read_links: linkOptions
       .exactOptional()
       .describe(
-        'Use alone. Copy up to ten complete native block selectors from recall into sources and pass the question. For ordinary notes send just sources and question. Omit dialogue options. Keep identical filters. All selectors must use the same as_of_iso instant or all omit it. Exclude page_id and include_history:true. Never remove a filter to fit. If edited_after_as_of is true the wording may have changed since that time. Include clipped blocks in restore_chunk_ids and omit other displayed blocks with skip_chunk_ids. With share_page_metadata set to true, a passage can inherit page_id and all other metadata through same_page_as, the zero-based index of an earlier full passage in passages. Each passage keeps its own expand unless group_page_pins is true and the passage has chunk_index. Then reuse the complete earlier expand and the ID at that zero-based index. The full row uses index 0. Optional overviews can yield one partial excerpt alongside passages. Check its start and end (zero-based Unicode code points, end excluded) and use its own expand to verify in context. A shared term does not prove identity.',
+        'Use alone. For ordinary notes pass only sources and question. Ordinary search already follows leads across pages. Omit search_dialogues. Copy up to ten complete block: selectors from recall with identical filters. Keep the same as_of_iso instant on all or omit it on all. Exclude page_id and include_history:true. Never remove a filter to fit. If edited_after_as_of is true the wording may have changed since that time. Include clipped blocks in restore_chunk_ids and omit other displayed blocks with skip_chunk_ids. With share_page_metadata set to true, a passage can inherit page_id and all other metadata through same_page_as, the zero-based index of an earlier full passage in passages. Each passage keeps its own expand unless group_page_pins is true and the passage has chunk_index. Then reuse the complete earlier expand and the ID at that zero-based index. The full row uses index 0. Optional overviews can yield one partial excerpt alongside passages. Check its start and end (zero-based Unicode code points, end excluded) and use its own expand to verify in context. A shared term does not prove identity.',
       ),
     read_around: aroundOptions
       .exactOptional()
@@ -326,7 +326,7 @@ export function registerMemoryTools(
     {
       description:
         (explicit
-          ? 'Use this client’s binding or the exact selected scope. Ask the user if neither is available. For a task that depends on a recorded decision, check it before acting. For a dated decision pass the business time in as_of_iso. Check decision_checks even when hits is empty. Confirm disputed dates before acting. Use short topic keywords. For multilingual notes combine the original terms and their translations in a single query, including English equivalents for Chinese terms. '
+          ? 'Look up recorded decisions before choosing a value, applying a rule or citing a page. Use this client’s binding or the exact selected scope. Ask if neither is available. Pass the business time in as_of_iso for dated decisions. Check decision_checks even with no hits. Ask about unresolved conflicts or missing evidence before acting. Use short topic keywords. For multilingual notes combine the original terms and their translations, including English equivalents for Chinese terms. '
           : '') +
         'Recall valid memories with citations. L0 gives headers, L1 (default) overviews with possible supporting_passages, L2 full detail, auto_budget mixed levels within max_tokens. Use pin_sources for reusable expand arguments. Request history to inspect lineage. Current context_query checks reminders. Reinforcement updates local counters by default.',
       inputSchema: recallInput,
@@ -341,7 +341,7 @@ export function registerMemoryTools(
         (explicit
           ? 'Keep all selectors within one project. Stop disputed changes until the decision is confirmed. '
           : '') +
-        'Pass a complete hit.expand from recall. A page_id pin belongs at the top level. Only block pins with chunk_ids support the nested reading modes. Preserve expected_version and filters when paging. For missing context around a pinned paragraph, use read_around alone. To combine clues from notes valid at the same time, use read_links alone. To trace a specific name across pages, use find_mentions alone. For one or more pinned block quotes, use verify_quotes alone with the original selectors. Check each quote_checks entry against its returned chunk. A stale selector fails the whole call. A match alone cannot establish a claim. include_visual_base64 can return vault images or video frames as native MCP image blocks.',
+        'Use when recall lacks needed text. Copy hit.expand unchanged. A page_id pin belongs at the top level. Never mix page and block pins. Preserve expected_version and filters when paging. Only use read_around for pinned paragraphs. To follow clues across ordinary notes, use read_links with just sources (block pins with chunk_ids) and question. Omit search_dialogues. To trace a specific name across pages, use find_mentions alone. For one or more pinned block quotes, use verify_quotes alone with the original selectors. Check each quote_checks entry against its returned chunk. A stale selector fails the whole call. A match alone cannot establish a claim. include_visual_base64 can return vault images or video frames as native MCP image blocks.',
       inputSchema: expandInput,
       annotations: { readOnlyHint: true },
     },

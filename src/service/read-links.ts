@@ -69,13 +69,13 @@ export const linkOptions = z
       .literal(true)
       .exactOptional()
       .describe(
-        'For max_bytes above 3072, keep the original read and spend extra bytes on complete lines from the supplied single-block dialogue previews. May mix turns with other passages.',
+        'Requires max_bytes 3073–8192 and either turn_previews or dialogue_overviews with overviews. Keep the ordinary read and add complete dialogue lines.',
       ),
     search_dialogues: z
       .literal(true)
       .exactOptional()
       .describe(
-        'Omit for ordinary notes. Requires extend_dialogue:true, max_bytes above 3072 and clipped dialogue previews. Search other pages for up to three complete lines with their own expand and original offsets.',
+        'Only for clipped dialogue previews with extend_dialogue:true. Return excerpts from up to three other pages, each with its own expand and offsets. Omit for ordinary notes.',
       ),
     overviews: previewPins.describe(
       'Request at most one additional excerpt using spare bytes. For clipped, selected L1 blocks supply the SHA-256 of the UTF-8 JSON string of the decoded preview, retaining clipping marks but excluding badge and block locator.',
@@ -134,7 +134,36 @@ export const linkOptions = z
       );
     },
     'Use distinct native selectors with identical filters and at most 48 blocks. Supply the same as_of_iso instant on every selector or omit it on all. Restore only selected IDs and skip only other IDs.',
-  );
+  )
+  // Zod refinements run on the server but do not appear in tools/list.
+  // Expose the structural prerequisites to clients before a read is spent.
+  // Matching preview IDs, filters and versions still require the server.
+  .meta({
+    dependentRequired: {
+      search_dialogues: ['extend_dialogue'],
+      dialogue_overviews: ['overviews'],
+    },
+    dependentSchemas: {
+      extend_dialogue: {
+        required: ['max_bytes'],
+        properties: { max_bytes: { type: 'integer', minimum: 3073 } },
+        anyOf: [
+          { properties: { turn_previews: true }, required: ['turn_previews'] },
+          { properties: { dialogue_overviews: true }, required: ['dialogue_overviews'] },
+        ],
+      },
+      group_page_pins: {
+        required: ['share_page_metadata'],
+        properties: {
+          share_page_metadata: { const: true },
+          turn_previews: false,
+          dialogue_overviews: false,
+          extend_dialogue: false,
+          search_dialogues: false,
+        },
+      },
+    },
+  });
 export const linkRequest = z.strictObject({ read_links: linkOptions });
 export type LinkRequest = z.infer<typeof linkRequest>;
 
