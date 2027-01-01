@@ -2,6 +2,7 @@
 
 ## 3.0.0-beta.1 (in development)
 
+- Carry the [2.4.2 warning](docs/UPGRADE.md#242) through dated links and reopened paragraphs. In a dated `verify` report, a matching paragraph can still show a warning about later edits elsewhere on the page.
 - [Check handoff citations locally](docs/MEMORY.md#verify-handoff-citations-offline) with `verify`. A missing, changed or disputed source returns a nonzero exit code. The check reads the selected cache without syncing or changing receipts.
 - Remind clients to [check a project decision](docs/MEMORY.md#start-a-session-and-recall-evidence) before applying a saved draft. The guidance is advisory and carries no page data. Try the [three draft scenarios](docs/HANDOFF.md#check-a-saved-draft) with a local reader or client.
 - [Recalculate 28 public handoff pairs](docs/HANDOFF-RESULTS.md#recalculate-the-public-counts-offline) from recorded summaries and inspect the [separate Codex trial](docs/HANDOFF-RESULTS.md#seventh-trial) for `9decf5a`. Both reports use simulated Notion data.
@@ -35,6 +36,11 @@
 
 - Add a source-only [handoff benchmark](docs/HANDOFF.md) with shared and independent indexes. Model calls require a client, case and mode. Compare a static project brief, an earlier checkout and the candidate.
 - Separate delivered artifacts and visible quotations from protocol coverage, unrelated results, missing clients and calls over budget. No client runs during installation or CI.
+
+## 2.4.2
+
+- Warn about historical wording when a block was edited after the requested time even if the page timestamp is earlier. Recall, expansion and related paragraph reads check the same local edition. The page timestamp, decision dates and write receipts stay unchanged.
+- [Recheck historical quotations](docs/UPGRADE.md#242) after upgrading. A word-for-word match with the current source cannot establish what an earlier edition said.
 
 ## 2.4.1
 

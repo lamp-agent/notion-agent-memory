@@ -88,6 +88,10 @@ const allowed =
       AND old.data_source_id IN (SELECT data_source_id FROM active_data_sources)
       AND (? IS NULL OR old.scope=?)`;
 const queries = {
+  // Keep older rows in SQLite on long pages. Pass later and unparseable
+  // candidates to the same millisecond comparison as page metadata.
+  blockEdits: `SELECT last_edited_time FROM blocks WHERE page_id=?
+      AND (julianday(last_edited_time)<=julianday(?)) IS NOT TRUE`,
   prior: `SELECT 1 FROM sources WHERE scope=? AND status='active'
        AND epistemic_status='superseded' LIMIT 1`,
   byPage:
@@ -165,6 +169,18 @@ export class DecisionWindow {
     return String(row.scope);
   }
 
+  // Only for a visible page in the current read snapshot. Page metadata and
+  // child blocks can come from different moments in a paginated sync. Compare
+  // instants rather than ordering strings with different UTC offsets.
+  editedAfter(id: string, edited: string, at: string) {
+    const limit = Date.parse(at);
+    if (Date.parse(edited) > limit) return true;
+    for (const row of this.statement('blockEdits').iterate(id, new Date(limit).toISOString())) {
+      if (Date.parse(String(row.last_edited_time)) > limit) return true;
+    }
+    return false;
+  }
+
   // Called only after the normal permission, tier and time filters.
   describe(id: string, at: string) {
     const page = this.statement('selected').get(id);
@@ -181,7 +197,7 @@ export class DecisionWindow {
       ...(typeof page.valid_until === 'string' && at >= page.valid_until
         ? { historical_only: true }
         : {}),
-      ...(String(page.last_edited_time) > at
+      ...(this.editedAfter(id, String(page.last_edited_time), at)
         ? { edited_after_as_of: true, historical_wording: 'unverified' }
         : {}),
     };

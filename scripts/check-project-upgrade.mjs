@@ -396,7 +396,7 @@ function receiptRows(cache) {
   }
 }
 
-// Exercise both directions on a single index. 2.4.0 and 2.4.1 start from
+// Exercise both directions on a single index. 2.4.0 and later 2.4 patches start from
 // the same source edits but disagree about the effective date on disk.
 export async function checkWithdrawalUpgrade(previous, candidate, from) {
   await withUpgradeFixtures(async (t) => {

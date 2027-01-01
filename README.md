@@ -44,7 +44,7 @@ Before accepting a handoff, [check the submitted quotes offline](docs/MEMORY.md#
 Requires **Node.js 24.22.1+**. The offline demo runs in one process with sample pages and a temporary SQLite index. It removes the index on exit.
 
 ```sh
-git clone --branch v3/verify-citations https://github.com/lamp-agent/notion-agent-memory.git
+git clone --branch v3/historical-editions https://github.com/lamp-agent/notion-agent-memory.git
 cd notion-agent-memory
 npm ci --ignore-scripts
 npm run demo

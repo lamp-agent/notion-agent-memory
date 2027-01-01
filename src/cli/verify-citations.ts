@@ -99,7 +99,12 @@ function checker(db: DatabaseSync, scope: string, at: string, asOf?: string) {
     let found = false;
     for (const row of exact.iterate(id, block, block, quote)) {
       found = true;
-      if (knownBy(page.last_edited_time) && knownBy(row.last_edited_time)) return 'matched';
+      if (!knownBy(page.last_edited_time) || !knownBy(row.last_edited_time)) continue;
+      // A literal match in one paragraph does not establish that the rest of
+      // the page read the same way. Keep that distinction in dated reports.
+      if (asOf && disclosure.decisionWindow.editedAfter(id, String(page.last_edited_time), at))
+        return { status: 'matched', edited_after_as_of: true } as const;
+      return 'matched';
     }
     return found ? 'edition_unconfirmed' : 'quote_missing';
   };
@@ -122,7 +127,10 @@ export function verifyCitations(
         );
       const as_of_iso = asOf ?? new Date().toISOString();
       const check = checker(db, scope, as_of_iso, asOf);
-      const items = citations.map((item, i) => ({ index: i + 1, status: check(item) }));
+      const items = citations.map((item, i) => {
+        const result = check(item);
+        return { index: i + 1, ...(typeof result === 'string' ? { status: result } : result) };
+      });
       const ok = items.length > 0 && items.every((item) => item.status === 'matched');
       return {
         ok,

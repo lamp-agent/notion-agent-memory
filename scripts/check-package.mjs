@@ -198,7 +198,7 @@ try {
       await open(root, 'reopen', db);
       await checkHandoff(previous, root);
       const from = json(join(previous, 'package.json')).version;
-      if (checkout && ['2.4.0', '2.4.1'].includes(from))
+      if (checkout && ['2.4.0', '2.4.1', '2.4.2'].includes(from))
         await checkWithdrawalUpgrade(previous, root, from);
       if (checkout && from === '2.6.0') await checkProjectUpgrade(previous, root);
     } finally {

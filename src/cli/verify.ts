@@ -70,7 +70,14 @@ export async function runVerify(
         report.status,
         ...('as_of_iso' in report ? ['Effective at ' + report.as_of_iso] : []),
         ...('oldest_sync_at' in report ? ['Oldest selected sync ' + report.oldest_sync_at] : []),
-        ...report.items.map((item) => '#' + item.index + ' ' + item.status),
+        ...report.items.map(
+          (item) =>
+            '#' +
+            item.index +
+            ' ' +
+            item.status +
+            ('edited_after_as_of' in item ? ' (another block changed later)' : ''),
+        ),
         report.advice,
       ].join('\n');
   return { ok: report.ok, output };

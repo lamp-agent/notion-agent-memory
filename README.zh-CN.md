@@ -44,7 +44,7 @@
 使用 **Node.js 24.22.1+** 运行离线演示。演示在同一进程中用示例页面构建临时 SQLite 索引，退出时自动清理，无需 Notion 账号或模型密钥。
 
 ```sh
-git clone --branch v3/verify-citations https://github.com/lamp-agent/notion-agent-memory.git
+git clone --branch v3/historical-editions https://github.com/lamp-agent/notion-agent-memory.git
 cd notion-agent-memory
 npm ci --ignore-scripts
 npm run demo

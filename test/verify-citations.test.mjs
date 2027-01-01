@@ -149,7 +149,7 @@ test('match one original paragraph, keep the complete group pin and enforce the 
   paragraph(f, additional, statement);
   const app = await f.launch({ models: false, extras: true });
   await app.call('kb_sync', { mode: 'full' });
-  const { check } = inspector(f);
+  const { check, cwd, env } = inspector(f);
   const atPage = await cite(app, p.id, statement, p.last_edited_time);
   assert.equal(
     (await check(json(atPage), ['--scope', scope, '--as-of', p.last_edited_time])).items[0].status,
@@ -164,10 +164,26 @@ test('match one original paragraph, keep the complete group pin and enforce the 
     '--as-of',
     firstDate,
   ]);
-  assert.deepEqual(
-    dates.items.map((item) => item.status),
-    ['matched', 'matched', 'edition_unconfirmed'],
+  assert.deepEqual(dates.items, [
+    { index: 1, status: 'matched', edited_after_as_of: true },
+    { index: 2, status: 'matched', edited_after_as_of: true },
+    { index: 3, status: 'edition_unconfirmed' },
+  ]);
+  const one = json(await asOf(first));
+  const plain = await runVerify(
+    ['--scope', scope, '--as-of', firstDate],
+    { cwd, homeDir: cwd, env },
+    (async function* () {
+      yield one;
+    })(),
   );
+  assert.equal(plain.ok, true);
+  assert.match(plain.output, /^#1 matched \(another block changed later\)$/mu);
+  const last = heading.last_edited_time;
+  const atLast = await cite(app, p.id, statement, last, { chunk_ids: ['block:' + first.id] });
+  assert.deepEqual((await check(json(atLast), ['--scope', scope, '--as-of', last])).items, [
+    { index: 1, status: 'matched' },
+  ]);
   const fromSecond = await cite(app, additional.id, statement, between);
   assert.equal((await check(json(fromSecond))).items[0].status, 'unavailable');
   assert.equal(

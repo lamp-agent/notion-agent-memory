@@ -1,13 +1,13 @@
 # Notion Agent Memory 3.0 开发版快速上手
 
-这份指南适用于 `v3/verify-citations` 开发分支。[稳定版安装与升级](UPGRADE.md)和[项目范围迁移说明](PROJECTS.md#中文)分别介绍已发布版本和新旧读取差异。
+这份指南适用于 `v3/historical-editions` 开发分支。[稳定版安装与升级](UPGRADE.md)和[项目范围迁移说明](PROJECTS.md#中文)分别介绍已发布版本和新旧读取差异。
 
 ## 1. 离线体验
 
 准备 Node.js 24.22.1 或更高版本。下面的演示只用合成页面和临时 SQLite 索引，无需 Notion 账号或模型密钥。
 
 ```sh
-git clone --branch v3/verify-citations https://github.com/lamp-agent/notion-agent-memory.git
+git clone --branch v3/historical-editions https://github.com/lamp-agent/notion-agent-memory.git
 cd notion-agent-memory
 npm ci --ignore-scripts
 npm run demo
@@ -138,6 +138,8 @@ notion-agent-memory verify --scope catalog --as-of 2028-01-01 --json < citations
 查当前决定时，检索和核验都省略 `--as-of`。个人记忆使用 `--personal`。两种情况都可使用已有的范围绑定。
 
 退出码为 0 表示所有提交的原话都能在本地对应版本中找到。报告给出所选数据源中最早的同步时间，不回显正文和页号。它无法证明智能体实际读过这些句子、引用完整、结论正确或远端没有更新。
+
+按指定日期核验时，`matched` 还要求页面与匹配段落的编辑时间都不晚于该时刻。若同页其他内容块后来改过，这条结果会同时带有 `edited_after_as_of: true`。引用周围的上下文仍需核对带日期的原文。指定内容块时，同页另一处相同的句子不能替它通过核验。
 
 其他退出码表示需要核对。按从 1 开始的序号定位问题。遇到 `stale_pin` 重新检索，遇到 `confirm_decision` 核对替代关系和日期，遇到 `edition_unconfirmed` 则需另找能证明历史措辞的版本。[查看全部结果说明](MEMORY.md#verify-handoff-citations-offline)。
 

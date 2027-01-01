@@ -4,7 +4,7 @@ import { linkTerms, linkRanker, type LinkNode } from '../search/link-rank.js';
 import type { MemoryFilter } from '../storage/memory-store.js';
 import type { ExpansionRow } from '../storage/retrieval.js';
 import type { SqliteStore } from '../storage/sqlite-store.js';
-import { editionTime, expansionFor } from './evidence.js';
+import { editionTimes, expansionFor } from './evidence.js';
 import { mentionQuestion } from './find-mentions.js';
 import { appendPagePin, type LinkedPassage, type PackedPassage } from './group-linked-pins.js';
 import {
@@ -296,7 +296,8 @@ export function readLinks(
     dates,
   );
   const asOf = sources[0]!.as_of_iso;
-  const edition = (row: Row) => editionTime(row.page_edited, asOf, dates.get(row.page_id));
+  const time = editionTimes(store.disclosure, asOf);
+  const edition = (row: Row) => time(row.page_id, row.page_edited, dates.get(row.page_id));
   const selection = canonicalHash(args);
   const passages: LinkedPassage[] = [];
   let packed: PackedPassage[] | undefined;

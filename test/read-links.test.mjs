@@ -256,6 +256,32 @@ test('a clue in a reply can reach a fresh page while identically worded records 
   await assert.rejects(reader.expand(remote.expand), /changed since citation/);
 });
 
+test('a newer sibling on a linked page warns only before its edit, including on reopen', async (t) => {
+  const { ids, edit, pin, page, reader, read } = fixture(
+    t,
+    ['Oriel studio tour?', 'The tour is listed under Bayglass.'],
+    ['Bayglass opens at 08:30.', 'Shipping costs were updated.'],
+  );
+  const changed = '2025-02-01T00:00:00.000Z';
+  edit(1, ({ blocks }) => {
+    blocks[1].last_edited_time = changed;
+  });
+  for (const delta of [-1, 0, 1]) {
+    const as_of_iso = new Date(Date.parse(changed) + delta).toISOString();
+    const lead = await pin([ids[0][0]], { scope: '', as_of_iso, decision_context: true });
+    const result = await read([lead], { max_bytes: 8192 });
+    const row = result.passages.find((p) => p.expand.chunk_ids.includes(ids[1][0]));
+    assert.equal(row.page_id, page(1).source.page_id);
+    assert.equal(row.page_last_edited_time, page(1).source.last_edited_time);
+    assert.equal(row.edited_after_as_of, delta < 0 ? true : undefined);
+    const opened = decode(await reader.expand(row.expand));
+    assert.equal(opened.chunks[0].edited_after_as_of, row.edited_after_as_of);
+    assert.equal(opened.decisions[0].edited_after_as_of, row.edited_after_as_of);
+    const other = result.passages.find((p) => p.page_id === page(0).source.page_id);
+    assert.equal(other.edited_after_as_of, undefined);
+  }
+});
+
 test('dated links use the requested instant for every hop and preserve later edits on reopen', async (t) => {
   const cutoff = '2025-02-01T00:00:00.000Z';
   const prior = '2025-01-31T23:59:59.999Z';

@@ -52,6 +52,16 @@ Test [explicit project selection](PROJECTS.md) before changing any client defaul
 
 试用前先运行 `scope preview --json`，确认启动钩子的工作目录与配置文件。先在一个客户端上试用[显式选择项目](PROJECTS.md#中文)。回退时删除绑定，设为旧模式并重启。用原来的操作标识和完整请求核对未决写入，保留所有回执。
 
+## 2.4.2
+
+The page timestamp and the timestamps of its blocks can differ. A historical read now warns when either is later than the requested time. The business validity interval stays the same. A successful quote check confirms the words currently stored.
+
+Follow the [upgrade and rollback steps](#from-21-to-22) with `notion-memory-mcp-2.4.2.tgz`. Keep the same cache and receipts. No schema change or reindex is required from 2.4.1. Repeat affected reads with `--decisions --as-of` and obtain fresh citations. If `edited_after_as_of` is true, consult a dated original before quoting past wording. Rolling back to 2.4.1 can omit that warning. Upgrading from 2.4.0 or earlier also requires the [date checks below](#241) on affected indexes.
+
+页面和内容块的编辑时间可能不同。按指定时间查询时，只要页面或其中一个已索引的内容块后来改过，就会提示当前版本无法证明历史措辞。决定的生效区间保持不变。原文匹配成功只能证明当前版本中有这句话。
+
+按[升级与回退步骤](#从-21-升级到-22)安装 `notion-memory-mcp-2.4.2.tgz`，保留原缓存和回执。从 2.4.1 升级无需重建索引。用原项目和时间重新检索，遇到 `edited_after_as_of` 时，另查带日期的历史版本。回退到 2.4.1 可能漏掉此提示。若从更早版本升级，还需按[下方步骤](#241)同步受改期影响的索引。
+
 ## 2.4.1
 
 If you archived a decision and also moved its replacement's start, an existing index may have kept the earlier schedule. For example, a switch moved from 2030 to 2033 could still appear to apply in 2031.
@@ -106,11 +116,11 @@ The offline demo uses disposable data. The CLI name is `notion-agent-memory`. Na
 
 ## Test a candidate package
 
-In a built checkout, run `npm run check:package`. To exercise real version changes, supply one or more trusted, separately built checkouts with `npm run check:package -- /path/to/earlier-checkout /path/to/another-checkout`. The CI matrix pins 2.1.0, 2.2.0, 2.4.0, 2.4.1 and the 2.6 preview by commit on Linux, macOS and Windows. This packs and installs the archive under a temporary directory, runs its CLI and offline demo, then reopens a synthetic cache across upgrade, rollback and a second upgrade. It checks dates, links, search results, pending operations and completed receipts created on both versions. Each version is installed from its own newly packed tarball. The stdio test disconnects the simulated remote, drops an accepted create reply and checks that reopening the same cache produces no duplicate creates. Each older version starts with a fresh pair of synthetic stores. This does not test live Notion, binary upgrades of a production service or concurrent writers.
+In a built checkout, run `npm run check:package`. To exercise real version changes, supply one or more trusted, separately built checkouts with `npm run check:package -- /path/to/earlier-checkout /path/to/another-checkout`. The CI matrix pins 2.1.0, 2.2.0, 2.4.0, 2.4.1, 2.4.2 and the 2.6 preview by commit on Linux, macOS and Windows. This packs and installs the archive under a temporary directory, runs its CLI and offline demo, then reopens a synthetic cache across upgrade, rollback and a second upgrade. It checks dates, links, search results, pending operations and completed receipts created on both versions. Each version is installed from its own newly packed tarball. The stdio test disconnects the simulated remote, drops an accepted create reply and checks that reopening the same cache produces no duplicate creates. Each older version starts with a fresh pair of synthetic stores. This does not test live Notion, binary upgrades of a production service or concurrent writers.
 
-The 2.4.0 and 2.4.1 checks also archive a decision while rescheduling its replacement. One project advances the start, the other postpones it. The 2.4.0 run first reproduces the stale dates. The 2.4.1 run must already have the corrected dates. After a full sync on 3.0, both the original and a freshly built index must agree at each start and one millisecond before. The check then rolls back offline with the corrected cache and compares the original operation records across versions. A later sync on 2.4.0 can still reproduce the issue.
+The 2.4.0, 2.4.1 and 2.4.2 checks also archive a decision while rescheduling its replacement. One project advances the start, the other postpones it. The 2.4.0 run first reproduces the stale dates. Both patch releases must already have the corrected dates. After a full sync on 3.0, both the original and a freshly built index must agree at each start and one millisecond before. The check then rolls back offline with the corrected cache and compares the original operation records across versions. A later sync on 2.4.0 can still reproduce the issue.
 
-从 2.4.0 和 2.4.1 升级时，分别验证归档旧页后提前与推迟生效。先确认旧版缓存确实有误、补丁版缓存已经正确。3.0 完整同步后，已有索引与新建索引都要在生效前一毫秒和生效当刻给出正确结果。最后断网回退，核对原有操作记录。回退后不在 2.4.0 上重新同步。
+从 2.4.0、2.4.1 和 2.4.2 升级时，分别验证归档旧页后提前与推迟生效。先确认旧版缓存确实有误、补丁版缓存已经正确。3.0 完整同步后，已有索引与新建索引都要在生效前一毫秒和生效当刻给出正确结果。最后断网回退，核对原有操作记录。回退后不在 2.4.0 上重新同步。
 
 When the previous checkout is the 2.6.0 preview, this command also compares the installed 2.6 opt-in with the 3.0 default. It checks both versions of `scope preview` against CLI reads, reopens unchanged scoped citations, and tests selection through stdio tools, resources, prompts and HTTP. The reverse comparison pairs the 2.6 default with 3.0 in legacy mode. The legacy CLI trims project names unless decision checks are requested. Typed MCP selectors keep the exact name.
 

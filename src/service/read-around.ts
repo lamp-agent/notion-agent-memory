@@ -13,7 +13,7 @@ import {
 import type { MemoryFilter } from '../storage/memory-store.js';
 import type { SqliteStore } from '../storage/sqlite-store.js';
 import { untrustedEnvelope } from '../security/memory-trust.js';
-import { citation, editionTime, expansionFor, sourceVersion } from './evidence.js';
+import { citation, editionTimes, expansionFor, sourceVersion } from './evidence.js';
 import { chunkId, pinnedBlocks, skipBlocks, separateSkips } from './pinned-selector.js';
 
 type Selector = z.infer<typeof pinnedBlocks>;
@@ -125,6 +125,7 @@ type Neighbor = {
   expand: ReturnType<ReturnType<typeof expansionFor>>;
 };
 function windowInfo(
+  store: SqliteStore,
   selected: ParagraphSelection,
   anchor: ParagraphSelection['rows'][number],
   asOf?: string,
@@ -135,7 +136,11 @@ function windowInfo(
     anchor_chunk_id: anchor.chunk_id,
     ...(traceFrom !== undefined ? { trace_from_chunk_id: traceFrom } : {}),
     source_version: selected.version,
-    ...editionTime(anchor.page_edited, asOf, new Map(selected.occurrences).get(anchor.page_id)),
+    ...editionTimes(store.disclosure, asOf)(
+      anchor.page_id,
+      anchor.page_edited,
+      new Map(selected.occurrences).get(anchor.page_id),
+    ),
     trust_tier: anchor.trust_tier,
     epistemic_status: anchor.epistemic_status,
     valid_from: anchor.valid_from,
@@ -199,7 +204,7 @@ export function readAround(
   const restored: { text: string; expand: ReturnType<typeof narrow> }[] = [];
   const mentions: Mention[] = [];
   let limited = pool?.limited ?? false;
-  const metadata = windowInfo(selected, anchor, expand.as_of_iso, trace?.from_chunk_id);
+  const metadata = windowInfo(store, selected, anchor, expand.as_of_iso, trace?.from_chunk_id);
   const result = (extra = secondary) => ({
     content: [
       {
@@ -320,7 +325,7 @@ export function readAround(
       { ...request.secondary, pin_sources: true },
       new Map(other.editions),
     );
-    const info = windowInfo(other, second, request.secondary.as_of_iso);
+    const info = windowInfo(store, other, second, request.secondary.as_of_iso);
     // Only shortcut an already limited response. Otherwise an empty or
     // ineligible window must leave limited=false. Keep both version checks.
     if (limited) {
