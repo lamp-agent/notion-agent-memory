@@ -252,7 +252,7 @@ To [follow clues across notes](docs/MEMORY.md#follow-clues-across-notes), set `f
 
 ## Measured Benchmarks
 
-[Measure a session handoff](docs/HANDOFF.md) with a disposable Notion fixture. Check whether the next session delivers the right configuration and can support it with a visible quotation. The default run is local. Real clients require an explicit option. See [four Codex trials](docs/HANDOFF-RESULTS.md) for delivery scores, costs and pending checks. The two latest trials failed their original audits. One fourth-trial citation also differed from the original text.
+[Measure a session handoff](docs/HANDOFF.md) with a disposable Notion fixture. Check whether the next session delivers the right configuration and can support it with a visible quotation. The default run is local. Real clients require an explicit option. See [five Codex trials](docs/HANDOFF-RESULTS.md) for delivery scores, costs and pending checks. The fifth build achieved 45/50 deliveries and 16/20 clarifications. Trials three through five failed their original audits. The fourth trial also had a critical citation error.
 
 [Check exact quotes](docs/RECALL.md#verify-literal-quotations) offline. Test paths, identifiers and currency symbols against the original paragraph and its pinned edition.
 

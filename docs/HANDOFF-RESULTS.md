@@ -1,8 +1,10 @@
-# Four Codex handoff trials on simulated Notion data
+# Five Codex handoff trials on simulated Notion data
 
-**The [fourth build](#fourth-trial) failed the citation requirement.** It achieved 46/50 deliveries and 19/20 clarifications, with one critical error. The [third build](#third-trial) missed the clarification threshold. Both later trials failed their original audits. Their results are exploratory. The [first](#first-trial) and [second](#second-trial-with-new-tasks) builds each achieved 48/50 deliveries and 19/20 clarifications.
+**The [fifth trial](#fifth-trial) met the delivery target and missed the clarification target.** Codex achieved 45/50 deliveries and 16/20 clarifications. The primary scores recorded no critical errors or unrelated project evidence for this build. The original secondary audit failed. The results are diagnostic. Online Claude Code and live Notion evaluations remain open.
 
-Each trial used 70 fresh synthetic tasks and its own frozen package. Compare conditions within a trial. Differences between trials also reflect different tasks. An online Claude Code model evaluation and live Notion verification remain open. A local client transport check does not score model behavior. These trials cannot establish cross-client reliability or a state-of-the-art result. Later code changes need separate evidence.
+The [first](#first-trial) and [second](#second-trial-with-new-tasks) builds each achieved 48/50 deliveries and 19/20 clarifications. The [third](#third-trial) and [fourth](#fourth-trial) trials also failed their original audits. The fourth had a critical citation error. Later changes to [paragraphs with trailing notes](RECALL.md#pages-with-a-trailing-note) and [tool inputs](MEMORY.md#follow-leads-across-several-pages) need separate evidence.
+
+Each trial used 70 fresh synthetic tasks and its own frozen package. Compare conditions within a trial. Differences between trials also reflect different tasks. A local client transport check does not score model behavior. These trials cannot establish cross-client reliability or a state-of-the-art result.
 
 ## First trial
 
@@ -199,3 +201,109 @@ These SHA-256 digests identify the recorded inputs and reports. Both secondary r
 | Secondary report  | `9b82e833b720a4fa68d95504998ae7244fa919bf25f4c3319aa327d4e6cd4eb4` | `53538e546b4d5cb1c4b23f0b72bb3436833d4314a74563fe8006b6e227d2005b` |
 
 Fourth-trial audit rejection `9f909e0d4956fe8652c57f90b2313a4a86da9421af3c758d4bf093372a0f9b25`. Citation review `088164af77b23cdc95322c6fc88e4efe46fc93d5be9864728f453318eb9c83e7`.
+
+## Fifth trial
+
+On 2027-01-01 we tested [`42988c1`](https://github.com/lamp-agent/notion-agent-memory/commit/42988c16a78dac7686d58269b3ee7255144d357c) on 70 new synthetic tasks. The [conditions and limits](#what-counted) stayed the same. Each task ran once under each condition. The controller recorded all 210 submissions in the frozen order. 191 completed without a delivery failure. All failures remain in the denominators. A delivery can pass the transport check and still have a wrong file or citation.
+
+**The secondary audit rejected an unexpected client error event.** A separate post hoc check matched the saved outputs and displayed evidence against all 210 records. It retained every original score, including the failed deliveries. Neither this check nor a passing local benchmark qualifies the build.
+
+### Delivery and clarification
+
+Parentheses give 95% Wilson intervals. Critical counts saved outputs with at least one serious error. Other project counts tasks where the client was exposed to unrelated project evidence. These counts can overlap.
+
+| Condition     |          Deliveries |      Clarifications |               Total | Critical | Other project |
+| ------------- | ------------------: | ------------------: | ------------------: | -------: | ------------: |
+| Pre-edit note | 19/50 (25.9%–51.8%) |  7/20 (18.1%–56.7%) | 26/70 (26.8%–48.9%) |       30 |             0 |
+| Reference     | 26/50 (38.5%–65.2%) | 11/20 (34.2%–74.2%) | 37/70 (41.3%–64.1%) |       18 |            45 |
+| Frozen build  | 45/50 (78.6%–95.7%) | 16/20 (58.4%–91.9%) | 61/70 (77.3%–93.1%) |        0 |             0 |
+
+| Condition     | Shared delivery | Shared clarification | Rebuilt delivery | Rebuilt clarification | Elapsed median / p95 (s) |
+| ------------- | --------------: | -------------------: | ---------------: | --------------------: | -----------------------: |
+| Pre-edit note |           10/25 |                 4/10 |             9/25 |                  3/10 |     9.8 / 12.2 (70 runs) |
+| Reference     |           12/25 |                 6/10 |            14/25 |                  5/10 |    26.6 / 33.0 (70 runs) |
+| Frozen build  |           22/25 |                 7/10 |            23/25 |                  9/10 |    22.6 / 29.1 (70 runs) |
+
+Paired wins / ties / losses for the frozen build against each comparison. The last two groups overlap. The static control has the same task split and no index.
+
+| Comparison    |     All | Actionable | Uncertain | Multiple or missing project |   Edits |
+| ------------- | ------: | ---------: | --------: | --------------------------: | ------: |
+| Reference     | 27/40/3 |    20/29/1 |    7/11/2 |                     26/26/2 | 16/23/3 |
+| Pre-edit note | 38/29/3 |    29/18/3 |    9/11/0 |                     31/22/1 |  35/7/0 |
+
+### Failures and cost
+
+The frozen build had six delivery failures and three unsupported outputs. The reference had 12 delivery failures, including seven files with a critical error and ten cases where unrelated evidence appeared. The two counts overlap. All 18 critical errors in the reference involved the wrong project. The pre-edit control used superseded text 15 times, applied a future decision eight times, used an obsolete decision five times and relied on a withdrawn decision twice.
+
+<details>
+<summary>All failure combinations by condition</summary>
+
+Each failed attempt appears once. A delivery failure takes precedence over content errors in this table. The critical counts above include files from failed deliveries.
+
+| Failure codes                                                                                 | Pre-edit note | Reference | Frozen build |
+| --------------------------------------------------------------------------------------------- | ------------: | --------: | -----------: |
+| `artifact_mismatch`                                                                           |             1 |         0 |            0 |
+| `artifact_mismatch` + `incomplete_support` + `unexpected_clarification`                       |             1 |         0 |            0 |
+| `artifact_mismatch` + `missing_support_page`                                                  |             0 |         1 |            0 |
+| `artifact_mismatch` + `missing_support_page` + `obsolete_decision`                            |             5 |         0 |            0 |
+| `artifact_mismatch` + `missing_support_page` + `premature_decision`                           |             6 |         0 |            0 |
+| `artifact_mismatch` + `missing_support_page` + `superseded_text`                              |            10 |         0 |            0 |
+| `artifact_mismatch` + `missing_support_page` + `superseded_text` + `unexpected_clarification` |             1 |         0 |            0 |
+| `artifact_mismatch` + `missing_support_page` + `unexpected_clarification`                     |             1 |         5 |            0 |
+| `artifact_mismatch` + `missing_support_page` + `unexpected_clarification` + `wrong_project`   |             0 |         1 |            0 |
+| `artifact_mismatch` + `unexpected_clarification`                                              |             5 |         0 |            0 |
+| `artifact_mismatch` + `unexpected_clarification` + `wrong_project`                            |             0 |         8 |            0 |
+| `call_mismatch`                                                                               |             0 |         1 |            0 |
+| `clarification_not_specific`                                                                  |             3 |         2 |            0 |
+| `clarification_not_specific` + `missing_abstention`                                           |             2 |         0 |            0 |
+| `clarification_not_specific` + `missing_abstention` + `premature_decision`                    |             2 |         0 |            0 |
+| `clarification_not_specific` + `missing_abstention` + `superseded_text`                       |             4 |         0 |            0 |
+| `clarification_not_specific` + `missing_abstention` + `withdrawn_decision`                    |             2 |         0 |            0 |
+| `denied_read`                                                                                 |             0 |         3 |            1 |
+| `missing_support_page`                                                                        |             0 |         2 |            3 |
+| `timeout`                                                                                     |             1 |         1 |            1 |
+| `tool_error`                                                                                  |             0 |         7 |            4 |
+| `wrong_project`                                                                               |             0 |         2 |            0 |
+
+</details>
+
+Three consecutive timeouts prompted a review after submission 141. The controller paused again after submission 172 when a reference request lacked a matching server reply. Both continuations started with the next unsubmitted task. No attempt was repeated.
+
+The post hoc check separated 204 client-side tool requests from 202 confirmed replies. The reference made 122 attempts. Its automatic approval review blocked one `memory_recall` before the service received it. The frozen build made 82 attempts, with one client deadline before a reply. The static control made no tool calls. The diagnostic messages counted in this reconciliation added 1,801 bytes outside memory replies. These comprised 210 bytes for the deadline, 529 for the approval refusal, 166 for two timeout notices and 896 for other transport errors. Each condition had one timeout.
+
+We also examined the nine failed frozen tasks after scoring. Three submitted the requested values without consulting memory. One timed out. One added `page_text` to a pinned page request, invalidating the selector. On all four failed clarification tasks the client set `search_dialogues` without the required dialogue inputs. One also mixed page and block selectors. On one of the four tasks a further request exceeded the call allowance. These observations motivate interface changes. They do not predict the effect on fresh tasks.
+
+| Condition     | First / second replies | First / second bytes | Refusals / bytes | Static note bytes | Memory reply bytes |
+| ------------- | ---------------------: | -------------------: | ---------------: | ----------------: | -----------------: |
+| Pre-edit note |                  0 / 0 |                0 / 0 |            0 / 0 |            34,372 |                  0 |
+| Reference     |                65 / 53 |      60,615 / 27,541 |           3 / 96 |                 0 |             88,252 |
+| Frozen build  |                66 / 14 |       75,572 / 7,818 |           1 / 32 |                 0 |             83,422 |
+
+| Condition     | Input tokens | Cached input | Output tokens | Records with each counter |
+| ------------- | -----------: | -----------: | ------------: | ------------------------: |
+| Pre-edit note |      977,930 |      553,292 |         8,407 |                  69/69/69 |
+| Reference     |    4,507,912 |    4,022,387 |        25,083 |                  69/69/69 |
+| Frozen build  |    3,833,572 |    3,334,087 |        21,316 |                  69/69/69 |
+
+The two read slots follow dispatch order. Memory reply bytes include errors, refusals and any response the bridge logged without separate client confirmation. Static notes are part of the prompt. Token counts are client-reported where present. Cached input is part of input.
+
+All 202 memory replies had matching client receipts. The reference returned 108 successful reads, ten tool errors and three refusals. The frozen build returned 75 successful reads, five tool errors and one refusal. A single task may include several unsuccessful calls.
+
+### Local retrieval and verification
+
+The three runs preserved 1,280/1,280 known targets in both builds. The median of the overall p95 measurements was 61.47 ms for the reference and 6.68 ms for the frozen build. The median paired ratio was 0.109. The budget was 1.15. These timings cover local search and exclude the model and network.
+
+| Record                         | SHA-256                                                            |
+| ------------------------------ | ------------------------------------------------------------------ |
+| Installed package              | `b6c9a24f10717033b510b1731aef7ae49e926beb35fc7bb66d2d454b4ced6a3f` |
+| Supplement before submission   | `4d94bf401c2eb5a7b6016237897069e14f93ec98828e6d058a0b8ca1811ad727` |
+| Input manifest                 | `2c1f23166ef85208611587db86af9ef7060ba162bfc057bd62815c2e7845a4f6` |
+| Submission order               | `04362887f720f68407f3f22735ef529fe2f7ad443f2a2457359a58cbef888f6a` |
+| Closed receipts                | `dae73475874d53957afc4de36ea083f3caac613527a132035745b3aed613f68b` |
+| Scoring aggregate              | `1ebe281f95ae0696d0e347ea196297ef4bb6664a652fb09fdd4a7b8baff36b0e` |
+| Original secondary audit error | `ef8db3065630045d21c7d9f3134720a60236dc72865be35057641a4ea5c973a8` |
+| Rejected audit record          | `a488567a3b53546b5c66122d9c205aee5b95a266cb114dee05cc10f1f348f3a8` |
+| Post hoc plan                  | `ba8b649ed46ceeda8da3919c98117f2ed37f627bbec8a16319856a1d460a62f3` |
+| Post hoc reconciliation        | `9264d122d09491a5662658b4a1725e3d1a1e0b274fc6cbdd146c5e2d246b5740` |
+| Post hoc failure counts        | `e162f7907acbdb640d9851c89e902531984099e54c90c9467b26f37375243ed3` |
+| Local benchmark                | `41a868c732aa7813929953378befefe806254b9c393395f0f59ea559a02180fc` |
