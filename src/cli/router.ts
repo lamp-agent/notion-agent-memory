@@ -18,6 +18,7 @@ Work with memory
   scope bind | unbind      Preview a profile change. Use --apply to save it
   context                  Compile a scoped context brief from the local cache
   recall <query>           Search indexed memory with scores and citations
+  verify                   Check quoted paragraphs against the offline cache
   remember <text>          Save a durable memory to Notion
   status                   Show index counts and sync progress
   sync                     Refresh the cache from Notion
@@ -60,6 +61,11 @@ Clients: claude-code, codex, cursor, windsurf, claude-desktop, antigravity, open
   [--context-query <text>] [--max-tokens <n>] [--no-global | --include-global-core] [--sync-if-stale]
   [--format markdown|json|claude-hook|xml] [--env-file <path> [--guard-profile]]`,
   doctor: '[--env-file <path>] [--offline [--decisions --scope <name> [--show-pages]]] [--json]',
+  verify: `[--scope <name> | --personal] [--as-of <iso>] [--env-file <path> [--guard-profile]] [--json]
+  Pipe in {"citations":[{"page_id":"...","quote":"...","expand":{...}}]}.
+  Use an exact project or binding and the same date as recall --decisions.
+  Copy each versioned expand selector unchanged. Add chunk_id for grouped paragraphs.
+  Exit 0 means the submitted text matched locally. Review the conclusion separately.`,
   status: '[--env-file <path>] [--json]',
   sync: '[--mode incremental|full|tombstone_sweep] [--page <id>] [--env-file <path>] [--json]',
   remember: `<text> [--title <title>] [--scope <name> | --auto-scope | --personal]
@@ -155,6 +161,11 @@ export async function main(argv: string[]) {
       return console.log(await (await import('./scope-preview.js')).scopePreview(args));
     case 'context':
       return console.log(await (await import('./context.js')).runContext(args));
+    case 'verify': {
+      const result = await (await import('./verify.js')).runVerify(args);
+      if (!result.ok) process.exitCode = 1;
+      return console.log(result.output);
+    }
     case 'doctor':
     case 'status':
     case 'sync':

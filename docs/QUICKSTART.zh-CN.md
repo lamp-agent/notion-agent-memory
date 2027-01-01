@@ -1,13 +1,13 @@
 # Notion Agent Memory 3.0 开发版快速上手
 
-这份指南适用于 `v3/handoff-evidence` 开发分支。[稳定版安装与升级](UPGRADE.md)和[项目范围迁移说明](PROJECTS.md#中文)分别介绍已发布版本和新旧读取差异。
+这份指南适用于 `v3/verify-citations` 开发分支。[稳定版安装与升级](UPGRADE.md)和[项目范围迁移说明](PROJECTS.md#中文)分别介绍已发布版本和新旧读取差异。
 
 ## 1. 离线体验
 
 准备 Node.js 24.22.1 或更高版本。下面的演示只用合成页面和临时 SQLite 索引，无需 Notion 账号或模型密钥。
 
 ```sh
-git clone --branch v3/handoff-evidence https://github.com/lamp-agent/notion-agent-memory.git
+git clone --branch v3/verify-citations https://github.com/lamp-agent/notion-agent-memory.git
 cd notion-agent-memory
 npm ci --ignore-scripts
 npm run demo
@@ -115,5 +115,30 @@ npm run bench:handoff -- --literal --case successor-only --mode independent
 3. 引用返回的原文并带上出处。遇到 `body_annotated`，解码外部内容标记后，当前窗口只有前 `paragraph_chars` 个 Unicode 码点属于正文区域。要引用页尾注记，另查它自己的内容块。
 
 这两条命令验证固定的读取步骤。要检查实际模型交付的配置与引文，请查看[客户端交接评测](HANDOFF.md#中文)和[公开对照结果](HANDOFF-RESULTS.md#public-development-comparison)。
+
+## 离线核对引文
+
+假设你要验收 `catalog` 项目 2028 年的部署配置。先自己确定项目和日期，再用返回证据的同一份本地缓存做检查。有新改动时先同步，`verify` 本身不联网、不更新缓存，也不改写回执。有未合并的预写日志时会使用私有临时副本。
+
+1. 从交付物中取出逐条引用的 `page_id` 和 `quote`。在同一次检索的命中结果中找到对应的 `expand`，完整保留版本和筛选条件。多段合并引用还要在 `quote` 旁加上目标 `chunk_id`，保留 `expand.chunk_ids` 原有顺序。
+2. 按下面示例组装 `citations.json`，只保存引文。示例里的 `hit` 是你核对过的命中项。文件含原文，请妥善保管。
+
+```js
+const input = {
+  citations: [{ page_id: hit.page_id, quote: 'The catalog uses PostgreSQL.', expand: hit.expand }],
+};
+```
+
+3. 把该对象序列化为 UTF-8 JSON，从标准输入传入。一次检查 1 至 16 条，总共不超过 128 KiB。每条原话最多 4,096 个 UTF-16 码元，须来自同一原生段落。
+
+```sh
+notion-agent-memory verify --scope catalog --as-of 2028-01-01 --json < citations.json
+```
+
+查当前决定时，检索和核验都省略 `--as-of`。个人记忆使用 `--personal`。两种情况都可使用已有的范围绑定。
+
+退出码为 0 表示所有提交的原话都能在本地对应版本中找到。报告给出所选数据源中最早的同步时间，不回显正文和页号。它无法证明智能体实际读过这些句子、引用完整、结论正确或远端没有更新。
+
+其他退出码表示需要核对。按从 1 开始的序号定位问题。遇到 `stale_pin` 重新检索，遇到 `confirm_decision` 核对替代关系和日期，遇到 `edition_unconfirmed` 则需另找能证明历史措辞的版本。[查看全部结果说明](MEMORY.md#verify-handoff-citations-offline)。
 
 [中文主页](../README.zh-CN.md) · [其他客户端和钩子](HARNESS.md) · [Notion 配置与 HTTP 服务](NOTION.md)

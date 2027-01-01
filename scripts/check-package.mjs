@@ -5,6 +5,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { checkHandoff } from './check-handoff.mjs';
+import { checkCitations } from './check-citations.mjs';
 import { checkProjectUpgrade, checkWithdrawalUpgrade } from './check-project-upgrade.mjs';
 import { pathToFileURL } from 'node:url';
 
@@ -182,6 +183,8 @@ try {
   assert.match(demo, /confirm_before_use/);
   assert.match(demo, /The catalog uses PostgreSQL\. Effective 2024-01-01\./);
   assert.equal(demo.match(/Quote verified against the pinned block\./g)?.length, 2);
+  await checkCitations(join(root, 'dist', 'index.js'));
+  console.log('Verified offline citations against the installed CLI');
   const previousBuilds = process.argv.slice(2);
   for (const checkout of previousBuilds.length ? previousBuilds : [undefined]) {
     const scratch = joinTemp();

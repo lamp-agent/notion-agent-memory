@@ -2,6 +2,7 @@
 
 ## 3.0.0-beta.1 (in development)
 
+- [Check handoff citations locally](docs/MEMORY.md#verify-handoff-citations-offline) with `verify`. A missing, changed or disputed source returns a nonzero exit code. The check reads the selected cache without syncing or changing receipts.
 - Remind clients to [check a project decision](docs/MEMORY.md#start-a-session-and-recall-evidence) before applying a saved draft. The guidance is advisory and carries no page data. Try the [three draft scenarios](docs/HANDOFF.md#check-a-saved-draft) with a local reader or client.
 - [Recalculate 28 public handoff pairs](docs/HANDOFF-RESULTS.md#recalculate-the-public-counts-offline) from recorded summaries and inspect the [separate Codex trial](docs/HANDOFF-RESULTS.md#seventh-trial) for `9decf5a`. Both reports use simulated Notion data.
 - [Compare first results](docs/RECALL.md#can-an-existing-hit-move-to-first) from the same session rankings with two SQLite text indexes. This offline experiment leaves the server order unchanged.

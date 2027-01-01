@@ -37,12 +37,14 @@ Correct a decision on your phone. After the next sync, your agent can find it lo
 
 For a dated task, [check which decision applies](docs/MEMORY.md#check-an-effective-decision) with `--decisions --scope catalog --as-of 2028-01-01`.
 
+Before accepting a handoff, [check the submitted quotes offline](docs/MEMORY.md#verify-handoff-citations-offline). The `verify` command checks the project, date, edition and exact paragraph text in your cache. Review whether the quotes support the work separately.
+
 ## Try It in 10 Seconds (Zero Accounts, Zero API Keys)
 
 Requires **Node.js 24.22.1+**. The offline demo runs in one process with sample pages and a temporary SQLite index. It removes the index on exit.
 
 ```sh
-git clone --branch v3/handoff-evidence https://github.com/lamp-agent/notion-agent-memory.git
+git clone --branch v3/verify-citations https://github.com/lamp-agent/notion-agent-memory.git
 cd notion-agent-memory
 npm ci --ignore-scripts
 npm run demo

@@ -5,6 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { provision, replace } from '../test/decision-fixture.mjs';
 import { cliFixture } from '../test/cli-fixture.mjs';
 import { rich, stdioMeta } from '../test/final-runtime-fixture.mjs';
+import { citationCheck } from './check-citations.mjs';
 
 const entry = (root) => join(root, 'dist', 'index.js');
 async function session(f, root, options, fn) {
@@ -470,6 +471,24 @@ export async function checkWithdrawalUpgrade(previous, candidate, from) {
     const receipts = receiptRows(f.cache);
     assert.equal(receipts[0].length, 4);
     assert.ok(receipts[1].length > 0);
+    if (from === '2.4.0') {
+      // The local source already declares 2033, but this cache still admits
+      // 2031. Even a newly issued pin must not approve the premature choice.
+      const at = '2031-01-01T00:00:00.000Z';
+      const { scope, next: page_id, text: quote } = pairs[1];
+      let expand;
+      await session(f, candidate, {}, async (app) => {
+        const { hits } = await lookup(app, scope, at);
+        assert.equal(hits[0].page_id, page_id);
+        expand = hits[0].expand;
+        assert.ok(expand.expected_version);
+      });
+      const check = citationCheck(entry(candidate), f, ['--scope', scope, '--as-of', at]);
+      const report = check([{ page_id, quote, expand }], 'review_required', 1);
+      assert.equal(report.items[0].status, 'confirm_decision');
+      assert.deepEqual(receiptRows(f.cache), receipts);
+      console.log('Offline citation refused before the first full sync on the 2.4.0 cache');
+    }
     for (const freshCache of [false, true]) {
       await session(f, candidate, { offline: false, freshCache }, async (app) => {
         await sync(app);

@@ -33,6 +33,8 @@
 
 执行依赖项目决定的任务时，可用 `--decisions --scope catalog --as-of 2028-01-01` [核对当时适用的决定](docs/MEMORY.md#check-an-effective-decision)。改期只完成一半时，先确认争议日期，其他独立规则仍可使用。
 
+接收交付前，可用 `verify` [离线核对引文](docs/QUICKSTART.zh-CN.md#离线核对引文)。它逐条检查项目、生效日、页面版本和段落原话。引文是否足以支持结论，仍需另行判断。
+
 **3.0 开发分支**　[最新稳定版](https://github.com/lamp-agent/notion-agent-memory/releases/latest)仍沿用 2.x 的读取默认值。3.0 默认只检索指定或绑定的项目，未选时返回 `scope_required`。个人记忆用 `--personal`。升级前运行 `notion-agent-memory scope preview --json` [核对项目范围](docs/PROJECTS.md#中文)。[查看兼容矩阵与回退说明](docs/UPGRADE.md#30-beta)。
 
 [安装发布版、从 2.1 升级或回退](docs/UPGRADE.md#从-21-升级到-22)
@@ -42,7 +44,7 @@
 使用 **Node.js 24.22.1+** 运行离线演示。演示在同一进程中用示例页面构建临时 SQLite 索引，退出时自动清理，无需 Notion 账号或模型密钥。
 
 ```sh
-git clone --branch v3/handoff-evidence https://github.com/lamp-agent/notion-agent-memory.git
+git clone --branch v3/verify-citations https://github.com/lamp-agent/notion-agent-memory.git
 cd notion-agent-memory
 npm ci --ignore-scripts
 npm run demo

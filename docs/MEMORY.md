@@ -60,6 +60,43 @@ notion-agent-memory context --decisions --scope catalog --query Database --as-of
 
 This check compares recorded replacements. It cannot detect every contradiction between unrelated prose, certify a remote edit since the last sync or recover a missing historical edition. Sync both pages after resolving an issue.
 
+### Verify handoff citations offline
+
+Use `verify` before accepting an agent's work. Choose the project and business date yourself. Use the same profile and cache that supplied the evidence. If the work depends on a recent change, sync first. Verification alone never syncs, contacts a model or writes to the original cache. A live write-ahead log may require a private temporary copy.
+
+1. Get evidence with `recall --decisions` or `memory_recall` as above. Read any decision checks and resolve omissions first.
+2. For each sentence you want to check, keep the cited `page_id` and the exact `quote`. Attach the complete `expand` object from the selected hit, including its version. When a selector lists multiple `chunk_ids`, add the specific `chunk_id` beside `quote`. Keep every member in its original order inside `expand`.
+3. Pass only the citations on standard input. In this shell example both commands use the same date. Keep files containing excerpts private.
+
+```sh
+notion-agent-memory recall Database --decisions --scope catalog --as-of 2028-01-01 --json
+# After reviewing the hits and preparing citations.json
+notion-agent-memory verify --scope catalog --as-of 2028-01-01 --json < citations.json
+```
+
+Build the input from the chosen hit and the text actually submitted. For example, with a single page or one paragraph selected, serialize this JavaScript object.
+
+```js
+const input = {
+  citations: [{ page_id: hit.page_id, quote: 'The catalog uses PostgreSQL.', expand: hit.expand }],
+};
+```
+
+Use `--personal` for personal memory. A profile binding also works. Omit `--as-of` on both reads for a current decision. A selector cannot choose the project, override a binding or silently switch to history. The command accepts 1–16 citations in one UTF-8 JSON object up to 128 KiB. Each quote must fit in 4,096 UTF-16 code units and occur verbatim inside one original Notion paragraph. Titles, generated Markdown, extracted media and text spanning paragraphs are ineligible.
+
+**Exit 0** means all submitted items matched in one local snapshot. The result includes the oldest recorded sync among selected sources. It contains no page IDs or excerpts. A match cannot prove remote freshness, that the agent saw this text, that all necessary citations were supplied or that a conclusion follows. Keep treating external text as untrusted.
+
+**Any other exit** means pause and review. The report numbers items from 1.
+
+| Result                                     | What to check                                                                  |
+| ------------------------------------------ | ------------------------------------------------------------------------------ |
+| `invalid_input` or `decision_pin_required` | Supply a nonempty list of versioned decision citations, without `--history`.   |
+| `scope_mismatch` or `time_mismatch`        | Confirm the exact project and date with the requester.                         |
+| `confirm_decision` or `unavailable`        | Check source access and effective dates, including the related page.           |
+| `stale_pin` or `target_mismatch`           | Recall again and match each quote to its own page and block.                   |
+| `quote_missing` or `edition_unconfirmed`   | Check the literal paragraph. A later edit cannot establish historical wording. |
+| Cache or sync error                        | Check the selected source profile and follow the reported recovery advice.     |
+
 ### Choose how much evidence to retrieve
 
 | `detail_level` | Use                                                                                               |

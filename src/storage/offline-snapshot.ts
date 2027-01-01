@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { pathToFileURL } from 'node:url';
 import { currentSchema } from './schema.js';
+import { ensureSourceScope } from './source-scope.js';
 
 const errors = {
   missing_cache: 'No cache. Sync the selected primary source first.',
@@ -30,7 +31,11 @@ function files(path: string) {
 /** SQLite can create -shm/-wal even on a read-only handle. For a quiescent
  * file use immutable mode. If committed pages may be in a WAL, read a private
  * copy including that WAL instead. Discard results on a concurrent change. */
-export function offlineSnapshot<T>(requested: string, read: (db: DatabaseSync) => T) {
+export function offlineSnapshot<T>(
+  requested: string,
+  read: (db: DatabaseSync) => T,
+  sources?: readonly [string, ...string[]],
+) {
   let temp: string | undefined;
   let db: DatabaseSync | undefined;
   let failure: keyof typeof errors = 'unavailable_cache';
@@ -59,7 +64,16 @@ export function offlineSnapshot<T>(requested: string, read: (db: DatabaseSync) =
     }
     db = new DatabaseSync(input, { readOnly: true });
     failure = 'damaged_cache';
-    db.exec('PRAGMA query_only=ON; PRAGMA trusted_schema=OFF; BEGIN');
+    db.exec('PRAGMA trusted_schema=OFF');
+    if (sources) {
+      // Restrict the shared reader queries to this profile. Only TEMP is
+      // writable, on this connection and before handing it to the reader.
+      db.exec('PRAGMA temp_store=MEMORY');
+      ensureSourceScope(db);
+      const select = db.prepare('INSERT INTO temp.connection_source_ids VALUES(?)');
+      for (const source of sources) select.run(source);
+    }
+    db.exec('PRAGMA query_only=ON; BEGIN');
     if (!currentSchema(db)) return fail('incompatible_cache');
     const result = read(db);
     return changed() ? fail('busy_cache') : result;
