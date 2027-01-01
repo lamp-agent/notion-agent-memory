@@ -249,7 +249,9 @@ notion-agent-memory doctor
 
 ## 实测性能指标
 
-用[跨会话交接评测](docs/HANDOFF.md#中文)检查另一个客户端能否根据改过日期的决定交付正确配置，并引用它实际看到的原文。默认只跑本地模拟库，真实客户端需要显式选用。[五轮 Codex 实测](docs/HANDOFF-RESULTS.md)列出了各版本的正确交付率、成本和待验项。第五轮正确交付 45/50，恰当求证 16/20。第三至第五轮未通过原定审计，第四轮还出现了一处关键引用错误。
+用临时模拟库做[跨会话交接评测](docs/HANDOFF.md#中文)。在源码目录运行 `node scripts/report-handoff.mjs`，无需调用模型即可[复算 28 组公开案例](docs/HANDOFF-RESULTS.md#recalculate-the-public-counts-offline)。
+
+在[第七轮独立交接](docs/HANDOFF-RESULTS.md#seventh-trial)中，Codex 使用 `9decf5a` 完成了 50 项任务中的 43 项并给出充分依据，另有 20 项需要求证，全部判断正确。有一次交付采用了已撤回的决定，未达到发布要求。Claude Code 线上模型和真实 Notion 仍待验证。
 
 [离线核对原文引用](docs/RECALL.md#verify-literal-quotations)。用路径、标识符和金额检查摘录与原文是否相同，并按原版本验证引文。
 

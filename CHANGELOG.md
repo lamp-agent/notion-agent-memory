@@ -2,6 +2,8 @@
 
 ## 3.0.0-beta.1 (in development)
 
+- [Recalculate 28 public handoff pairs](docs/HANDOFF-RESULTS.md#recalculate-the-public-counts-offline) from recorded summaries and inspect the [separate Codex trial](docs/HANDOFF-RESULTS.md#seventh-trial) for `9decf5a`. Both reports use simulated Notion data.
+- [Compare first results](docs/RECALL.md#can-an-existing-hit-move-to-first) from the same session rankings with two SQLite text indexes. This offline experiment leaves the server order unchanged.
 - Preserve original paragraph text on pages ending in callouts, including the link added by `memory_supersede`. A title or overview can now defer the choice of page format to expansion with `page_text: "auto"`. [Check the selected page view](docs/MEMORY.md#copy-an-exact-quote) before copying or verifying an exact quote.
 - [Exercise handoffs with `--literal`](docs/HANDOFF.md#check-a-literal-paragraph-after-a-change), inspect saved artifacts even after failed reads and [compare quoted text](docs/RECALL.md#verify-literal-quotations) across two builds with synthetic source pages.
 - Compare the installed 2.6 preview and 3.0 project selection during [package checks](docs/UPGRADE.md#test-a-candidate-package), including rollback between two edits to a decision.

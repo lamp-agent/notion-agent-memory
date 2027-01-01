@@ -252,7 +252,9 @@ To [follow clues across notes](docs/MEMORY.md#follow-clues-across-notes), set `f
 
 ## Measured Benchmarks
 
-[Measure a session handoff](docs/HANDOFF.md) with a disposable Notion fixture. Check whether the next session delivers the right configuration and can support it with a visible quotation. The default run is local. Real clients require an explicit option. See [five Codex trials](docs/HANDOFF-RESULTS.md) for delivery scores, costs and pending checks. The fifth build achieved 45/50 deliveries and 16/20 clarifications. Trials three through five failed their original audits. The fourth trial also had a critical citation error.
+[Measure a session handoff](docs/HANDOFF.md) on a temporary simulated Notion workspace. Run `node scripts/report-handoff.mjs` from this checkout to [recalculate 28 public pairs](docs/HANDOFF-RESULTS.md#recalculate-the-public-counts-offline) without sending a prompt to a model.
+
+In the [seventh independent Codex trial](docs/HANDOFF-RESULTS.md#seventh-trial), `9decf5a` delivered 43/50 correct actions with supporting evidence and asked for clarification correctly in 20/20 cases. It fell two deliveries short of the target and used a withdrawn decision once. Online Claude Code and live Notion are still unverified.
 
 [Check exact quotes](docs/RECALL.md#verify-literal-quotations) offline. Test paths, identifiers and currency symbols against the original paragraph and its pinned edition.
 

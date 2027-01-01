@@ -108,7 +108,7 @@ Use the complete report, including all 470 questions and both controls. The scri
 
 Each variant can promote a single page from the reader's first five. The other pages retain their relative order. The two fusion variants sum `1 / (60 + rank)` for the reader and one BM25 list, counting from 1 and adding zero for a missing rank. Ties favor reader order. The agreement variant moves the controls' common first choice if both have one and it is eligible. None of these choices uses the answer labels.
 
-In an exploratory replay of [42988c1](https://github.com/lamp-agent/notion-agent-memory/commit/42988c16a78dac7686d58269b3ee7255144d357c), the Porter variant improved Hit@1 on 14 questions and lost two. It also changed which questions had all their evidence by the third result. The net difference at three was zero. Wins and losses below are for the variant against the original reader.
+The full-session comparison at [`9decf5a`](https://github.com/lamp-agent/notion-agent-memory/commit/9decf5a3a7ce895bdb8d1e536696ed3b266658d1) returned the same ordered lists as [42988c1](https://github.com/lamp-agent/notion-agent-memory/commit/42988c16a78dac7686d58269b3ee7255144d357c) on all 470 questions. The following table applies to both builds. In this exploratory replay the Porter variant improved Hit@1 on 14 questions and lost two. It also changed which questions had all their evidence by the third result. The net difference at three was zero. Wins and losses below are for the variant against the original reader.
 
 | Variant             | First hit changed | Hit@1 | Hit@1 wins / losses | All@3 | All@3 wins / losses |
 | ------------------- | ----------------: | ----: | ------------------: | ----: | ------------------: |
@@ -119,7 +119,7 @@ In an exploratory replay of [42988c1](https://github.com/lamp-agent/notion-agent
 
 With Porter, Hit@1 went from 139 to 147 on the 170 questions requiring one session and from 271 to 275 on the 300 requiring several. A first hit can still leave other required sessions missing. All@5 (398) and All@10 (435) stay constant by construction. This is one known dataset with multiple variants. The controls require full session indexes. The replay cannot predict their cost, the effect of a byte limit, citation accuracy or performance on fresh handoffs.
 
-**中文**　首条命中表示第一项的会话 ID 属于标准答案列出的证据会话。完整覆盖表示所需会话 ID 已找齐。这两项都无法判断返回的摘录是否展示了关键原文。用上面的两条命令先生成 `lexical.json`，再统计 `order.json`。在 470 道已知题上，把原本排在前五的一项提到首位，Porter 方案多命中 14 题，少命中 2 题。前三项找齐证据的题数虽然仍是 367，但新增和丢失各 1 题。此实验不改变默认排序。
+**中文**　首条命中表示第一项的会话 ID 属于标准答案列出的证据会话。完整覆盖表示所需会话 ID 已找齐。这两项都无法判断返回的摘录是否展示了关键原文。用上面的两条命令先生成 `lexical.json`，再统计 `order.json`。在同一批 470 道已知问题上，`42988c1` 与 `9decf5a` 各自跑了一遍完整检索，逐题比较的会话排序相同。把原本排在前五的一项提到首位，Porter 方案多命中 14 题，少命中 2 题。前三项找齐证据的题数虽然仍是 367，但新增和丢失各 1 题。此实验不改变默认排序。
 
 ## Check the actual words in long overviews
 

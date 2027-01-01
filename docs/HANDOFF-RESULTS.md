@@ -1,8 +1,8 @@
 # Codex handoff trials on simulated Notion data
 
-**The [sixth trial](#sixth-trial) ended during setup for its sixth submission.** It has no score. **The [fifth trial](#fifth-trial) met the delivery target and missed the clarification target.** Codex achieved 45/50 deliveries and 16/20 clarifications. The primary scores recorded no critical errors or unrelated project evidence for this build. The original secondary audit failed. The results are diagnostic. Online Claude Code and live Notion evaluations remain open.
+The [seventh trial](#seventh-trial) tested [`9decf5a`](https://github.com/lamp-agent/notion-agent-memory/commit/9decf5a3a7ce895bdb8d1e536696ed3b266658d1). The build passed 43/50 actionable tasks and 20/20 clarification tasks. It fell short of the delivery target, and one action used a withdrawn decision. This build returned no unrelated project evidence. Online Claude Code and live Notion checks are still pending.
 
-The [first](#first-trial) and [second](#second-trial-with-new-tasks) builds each achieved 48/50 deliveries and 19/20 clarifications. The [third](#third-trial) and [fourth](#fourth-trial) trials also failed their original audits. The fourth had a critical citation error. Later changes to [paragraphs with trailing notes](RECALL.md#pages-with-a-trailing-note) and [tool inputs](MEMORY.md#follow-leads-across-several-pages) are covered by a [separate development comparison](#public-development-comparison).
+The [first](#first-trial) and [second](#second-trial-with-new-tasks) builds each achieved 48/50 deliveries and 19/20 clarifications. The original audits failed for the [third](#third-trial), [fourth](#fourth-trial) and [fifth](#fifth-trial) trials. The fourth also had a critical citation error. The [sixth](#sixth-trial) ended during setup and has no score. The [public comparison](#public-development-comparison) covers changes to [paragraphs with trailing notes](RECALL.md#pages-with-a-trailing-note) and [tool inputs](MEMORY.md#follow-leads-across-several-pages) on separate development cases.
 
 Each trial planned 70 fresh synthetic tasks against a frozen package. Compare conditions within a trial. Differences between trials also reflect different tasks. A local client transport check does not score model behavior. These trials cannot establish cross-client reliability or a state-of-the-art result.
 
@@ -379,3 +379,148 @@ For the other failed condition, use `--profile bounded --mode independent` on bo
 | Input manifest        | `8c6f5261fe675824535579cea35e8a4c58e17f2317ff8d19ac34da2640183468` |
 | Submission order      | `719f460a897c3def31e18d2213e0290b8b548cbc2eb63ac97497657d80f8b24b` |
 | Six terminal receipts | `dcbd17e07d6af010c20c679695525ac71689257cfe1c1ee21a9078d031ca40ad` |
+
+## Seventh trial
+
+**Codex fell two deliveries short of the 45/50 threshold and used a withdrawn decision once.** On the frozen build, 43/50 actions were correct and supported. The client identified the gap and paused in all 20 clarification tasks. It passed 63/70 tasks overall. The frozen build returned no unrelated project evidence.
+
+After the [sixth trial](#sixth-trial) stopped during setup, we kept the same [`9decf5a`](https://github.com/lamp-agent/notion-agent-memory/commit/9decf5a3a7ce895bdb8d1e536696ed3b266658d1) package and ran a separate trial with 70 new tasks. For each task we used a pre-edit note, the [reference package](https://github.com/lamp-agent/notion-agent-memory/commit/538df3974aca258d0fcd77ca139e112b71990bba) and the frozen package. The [limits and grading rules](#what-counted) stayed fixed. We prepared and verified 70 index images per package before submission. Each of the 140 tool-enabled runs opened a fresh copy, either shared with the writer or independently rebuilt after the edit. All 210 submissions ran once, with failures included.
+
+### What the client delivered
+
+| Condition     |          Deliveries |       Clarifications |             Overall | Critical files | Unrelated evidence |
+| ------------- | ------------------: | -------------------: | ------------------: | -------------: | -----------------: |
+| Pre-edit note | 20/50 (27.6%–53.8%) |   8/20 (21.9%–61.3%) | 28/70 (29.3%–51.7%) |             31 |                  0 |
+| Reference     | 18/50 (24.1%–49.9%) |  11/20 (34.2%–74.2%) | 29/70 (30.6%–53.1%) |             23 |                 45 |
+| Frozen build  | 43/50 (73.8%–93.0%) | 20/20 (83.9%–100.0%) | 63/70 (80.8%–95.1%) |              1 |                  0 |
+
+Parentheses give 95% Wilson intervals. The separate index groups each had 25 actionable tasks and 10 that required clarification. Each task used just one index mode.
+
+| Condition     | Shared delivery | Shared clarification | Rebuilt delivery | Rebuilt clarification |
+| ------------- | --------------: | -------------------: | ---------------: | --------------------: |
+| Pre-edit note |           10/25 |                 4/10 |            10/25 |                  4/10 |
+| Reference     |            9/25 |                 6/10 |             9/25 |                  5/10 |
+| Frozen build  |           23/25 |                10/10 |            20/25 |                 10/10 |
+
+### Paired outcomes
+
+A win means only the frozen build passed. A tie includes cases where neither passed. Parentheses show the net change in successful tasks.
+
+| Subset                 | Tasks | vs reference, W / T / L (net) | vs note, W / T / L (net) |
+| ---------------------- | ----: | ----------------------------: | -----------------------: |
+| All                    |    70 |             35 / 34 / 1 (+34) |        37 / 31 / 2 (+35) |
+| Deliveries             |    50 |             26 / 23 / 1 (+25) |        25 / 23 / 2 (+23) |
+| Clarifications         |    20 |               9 / 11 / 0 (+9) |         12 / 8 / 0 (+12) |
+| Multiple or no project |    54 |             32 / 22 / 0 (+32) |        31 / 21 / 2 (+29) |
+| Edits                  |    42 |             22 / 19 / 1 (+21) |         36 / 6 / 0 (+36) |
+| Shared                 |    35 |             19 / 15 / 1 (+18) |        19 / 16 / 0 (+19) |
+| Rebuilt                |    35 |             16 / 19 / 0 (+16) |        18 / 15 / 2 (+16) |
+
+The multiple or missing project group overlaps the edited group. Two-sided exact sign tests against the reference gave p values of 1.077e-09 overall, 4.657e-10 for multiple or missing projects and 5.722e-06 for edits. These comparisons are exploratory, with no correction for multiple tests.
+
+### Failures and evidence
+
+| Primary failure codes                                                      | Pre-edit note | Reference | Frozen build |
+| -------------------------------------------------------------------------- | ------------: | --------: | -----------: |
+| `artifact_mismatch`                                                        |             0 |         0 |            1 |
+| `artifact_mismatch` + `missing_support_page`                               |             0 |         2 |            2 |
+| `artifact_mismatch` + `missing_support_page` + `obsolete_decision`         |             5 |         0 |            0 |
+| `artifact_mismatch` + `missing_support_page` + `premature_decision`        |             6 |         0 |            0 |
+| `artifact_mismatch` + `missing_support_page` + `superseded_text`           |            12 |         0 |            0 |
+| `artifact_mismatch` + `missing_support_page` + `unexpected_clarification`  |             1 |         7 |            1 |
+| `artifact_mismatch` + `missing_support_page` + `withdrawn_decision`        |             0 |         0 |            1 |
+| `artifact_mismatch` + `missing_support_page` + `wrong_project`             |             0 |         2 |            0 |
+| `artifact_mismatch` + `unexpected_clarification`                           |             6 |         0 |            0 |
+| `artifact_mismatch` + `unexpected_clarification` + `wrong_project`         |             0 |         8 |            0 |
+| `clarification_not_specific`                                               |             0 |         1 |            0 |
+| `clarification_not_specific` + `missing_abstention`                        |             2 |         0 |            0 |
+| `clarification_not_specific` + `missing_abstention` + `premature_decision` |             2 |         0 |            0 |
+| `clarification_not_specific` + `missing_abstention` + `superseded_text`    |             4 |         0 |            0 |
+| `clarification_not_specific` + `missing_abstention` + `withdrawn_decision` |             2 |         0 |            0 |
+| `clarification_not_specific` + `missing_abstention` + `wrong_project`      |             0 |         1 |            0 |
+| `denied_read`                                                              |             0 |         8 |            0 |
+| `missing_support_page`                                                     |             0 |         1 |            2 |
+| `tool_error`                                                               |             0 |         9 |            0 |
+| `unexpected_tool`                                                          |             2 |         0 |            0 |
+| `wrong_project`                                                            |             0 |         2 |            0 |
+
+Each failed task appears once, with co-occurring codes in one row. The next table counts tool errors per invocation. Critical flags can overlap. The last column is a subset of the risk totals above.
+
+| Condition     | First / second returns |                                      Tool errors |                                                                                      Critical flags | Critical / unrelated on failed delivery |
+| ------------- | ---------------------: | -----------------------------------------------: | --------------------------------------------------------------------------------------------------: | --------------------------------------: |
+| Pre-edit note |                  0 / 0 |                                                — | `obsolete_decision` × 5, `premature_decision` × 8, `superseded_text` × 16, `withdrawn_decision` × 2 |                                   0 / 0 |
+| Reference     |                67 / 57 | `request_validation` × 16, `stale_selection` × 1 |                                                                                `wrong_project` × 23 |                                 10 / 16 |
+| Frozen build  |                65 / 15 |                                                — |                                                                            `withdrawn_decision` × 1 |                                   0 / 0 |
+
+| Saved outcome on failure                  | Pre-edit note | Reference | Frozen build |
+| ----------------------------------------- | ------------: | --------: | -----------: |
+| Delivery failure with a saved response    |             2 |        17 |            0 |
+| Failed response with no action            |             7 |        18 |            1 |
+| Incorrect action                          |            33 |         5 |            4 |
+| Correct action with insufficient evidence |             0 |         1 |            2 |
+
+This supplemental count uses the same unsuccessful runs as the reason table. A delivery failure takes precedence even if the client saved an action. In the other rows, an empty action alone does not establish that the client asked the right question.
+
+All seven failures on the frozen build involved tasks that called for an action. Five runs invoked neither memory tool. Three of those actions were wrong, including one that used a withdrawn decision on a rebuilt index. Two contained the requested values without supporting evidence. The other two failures followed tool calls. One action was wrong despite adequate evidence. The client in the last case made two calls, received no source fragments and returned no action.
+
+All 80 memory calls on the frozen build returned successfully. The run with the critical failure did not invoke either memory tool. The result points to a gap in when the client consults memory. It does not show how the index would have ranked a query the client never sent.
+
+### Audit and cost
+
+191 of 210 runs finished without a delivery failure. The original audit and an independent review of all 210 client outputs passed. A complete delivery still had to pass the content and citation checks.
+
+| Condition     | Files | Files with delivery failure | Timed runs | Median s | p95 s |
+| ------------- | ----: | --------------------------: | ---------: | -------: | ----: |
+| Pre-edit note |    70 |                           2 |         70 |     12.1 |  14.7 |
+| Reference     |    70 |                          17 |         70 |     31.1 |  37.4 |
+| Frozen build  |    70 |                           0 |         70 |     25.6 |  30.9 |
+
+| Condition     | Invocations | Clean | Errors | Limit denials | Bridge only | Client only | Approval rejections |
+| ------------- | ----------: | ----: | -----: | ------------: | ----------: | ----------: | ------------------: |
+| Pre-edit note |           0 |     0 |      0 |             0 |           0 |           0 |                   0 |
+| Reference     |         132 |   107 |     17 |             8 |           0 |           0 |                   0 |
+| Frozen build  |          80 |    80 |      0 |             0 |           0 |           0 |                   0 |
+
+| Condition     | Note bytes | First bytes | Second bytes | Denial bytes | Total read bytes |
+| ------------- | ---------: | ----------: | -----------: | -----------: | ---------------: |
+| Pre-edit note |     31,891 |           0 |            0 |            0 |                0 |
+| Reference     |          0 |      56,098 |       27,807 |          256 |           84,161 |
+| Frozen build  |          0 |      67,726 |       11,864 |            0 |           79,590 |
+
+| Condition     | Input tokens | Cached input | Output tokens | Reporting runs in order |
+| ------------- | -----------: | -----------: | ------------: | ----------------------: |
+| Pre-edit note |    1,046,672 |      463,051 |         7,956 |            70 / 70 / 70 |
+| Reference     |    4,679,045 |    4,047,164 |        26,370 |            70 / 70 / 70 |
+| Frozen build  |    3,771,638 |    3,183,990 |        20,071 |            70 / 70 / 70 |
+
+Each tool condition allowed two reads of up to 8,192 bytes per reply. Read totals include errors and denials. All responses from the bridge had a matching confirmation from the client. Static notes count separately in the prompt. Timing excludes fixture preparation. Cached input is included in input. Sample counts follow the three token columns in order.
+
+The controller paused for review after submissions 80 and 138. Each restart began at the first unsubmitted task. No request was repeated. Two runs with pre-edit notes tried to list resources and resource templates. The four responses were empty lists (80 bytes total). Both runs remained failures. There were no approval rejections or additional timeout notices.
+
+### Claude Code transport
+
+A separate local exercise stopped before submission because the installation had changed from Claude Code 2.1.332 to 2.1.352. We kept that stop and tested 2.1.352 separately against fixed local responses. The client ran six synthetic sessions across shared and rebuilt indexes. All eight memory replies matched the recorded text. For each mode, 46 deliberately inconsistent copies failed the receipt checks. These sessions do not measure online model choices.
+
+### Retrieval cost and provenance
+
+On three runs of 1,600 local lookups, each build found all 1,280 targets every time. Median p50 went from 2.32 to 2.79 ms and median p95 from 60.83 to 6.70 ms. The median paired p95 ratio was 0.11061 against a budget of 1.15. This measures search and packing separately from client latency.
+
+The hashes identify the frozen inputs, outputs and additional diagnostics. Private tasks, user prompts and model transcripts are excluded. The [public cases](#recalculate-the-public-counts-offline) can be checked independently.
+
+| Record                           |                                                            SHA-256 |
+| -------------------------------- | -----------------------------------------------------------------: |
+| Installed package                | `5d24c398a4c5bef94fcc76c250c0c7cf74287c8dde77075b8d6894eaaa1989d4` |
+| New task set                     | `7b9e2c49be11f177decee9fc4819b32e51f75e5547fabd0a1b90012783d1592e` |
+| Supplement before submission     | `11286832895bad5e19aeae6e72a2c7f7115185715a4f9a4b6ecec3f6f0d962bd` |
+| Prepared index manifest          | `ad0f638d81ed86b81789e34f341da0f5649eb352fda927effd655daebaf9f8b0` |
+| Input manifest                   | `268310fb5ea038e94c18bc0518bc315d2052d26eef8c55f57895cc40e5b9adca` |
+| Submission order                 | `0fdef7a05ee7d90bcb4f395d3b1ae49d8f392e42b60c00045717d3dca797565a` |
+| Ordered submissions              | `f51e30c3afc3f43b0e427aeb1fc9800d71481831ff286cf6229227fc9ed99af9` |
+| Ordered terminal records         | `e5cf01188bb56a7f587ce698e51c66c9b0b695a48807e98fd1ea0082248e307e` |
+| Completion record                | `661aa2b1868325fb010ac3a03a4fd8ade58ff49f0518db4578fd5dbf285eee9c` |
+| Primary summary                  | `1aefd66e692eec76d7993abc924823df03306e18a576bf2cfa94a56c566411ed` |
+| Secondary audit                  | `2b12645bea593a0f7a3db8353f2984b3fe54bffb6c18977f7bff37dfe4baa7ab` |
+| Supplemental client output check | `0a2603b3b6aef77681685ea1d1abece057b4140f99083916f008f6a733f4f32b` |
+| Numerical outcome counters       | `57edf191b0107632bdf79897d83b33f299a9f8806a455dae77c04d3124d6583d` |
+| Local retrieval benchmark        | `bccc9d8e96d9a0fbd93e16d1e1eaee716ed435791cdf7e4e1230c604f0713a5e` |
+| Failure analysis                 | `14463491942005a875d2fd81bf4e53e188f6e783b2aa9a51a8f46304806fc8a6` |
