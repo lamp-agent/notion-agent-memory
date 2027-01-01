@@ -52,6 +52,18 @@ Test [explicit project selection](PROJECTS.md) before changing any client defaul
 
 试用前先运行 `scope preview --json`，确认启动钩子的工作目录与配置文件。先在一个客户端上试用[显式选择项目](PROJECTS.md#中文)。回退时删除绑定，设为旧模式并重启。用原来的操作标识和完整请求核对未决写入，保留所有回执。
 
+## 2.4.1
+
+If you archived a decision and also moved its replacement's start, an existing index may have kept the earlier schedule. For example, a switch moved from 2030 to 2033 could still appear to apply in 2031.
+
+1. Follow the [upgrade and rollback steps](#from-21-to-22) with `notion-memory-mcp-2.4.1.tgz`. Keep the same cache and write receipts. The schema is unchanged from 2.4.0.
+2. Run `notion-agent-memory sync --mode full` on each affected index. Check the project just before the new start and at the exact start using `recall "Database" --decisions --scope catalog --as-of <timestamp> --json`. Substitute the actual topic, scope and ISO timestamp.
+3. Compare the evidence with the source page. If the date is unclear or a replacement is still pending, resolve that issue before acting. Obtain fresh citations. Rolling back to 2.4.0 can bring back the old behavior on a later sync.
+
+如果归档旧决定时也改了新决定的生效日，已有索引可能保留旧日期。例如切换时间从 2030 年推迟到 2033 年后，2031 年的任务仍可能提前用到新方案。
+
+按[升级和回退步骤](#从-21-升级到-22)安装 `notion-memory-mcp-2.4.1.tgz`，保留原缓存和写入回执。每个受影响的索引都要运行一次 `notion-agent-memory sync --mode full`。指定项目和业务时间，分别检查生效前一毫秒和生效当刻，核对原页并重新取证。日期不明确或原请求仍待确认时，先暂停相关决定。回退到 2.4.0 后，再次同步仍可能遇到旧问题。
+
 ## 2.4
 
 Follow the installation steps below with `notion-memory-mcp-2.4.0.tgz`. Enable [decision checks](MEMORY.md#check-an-effective-decision) per request. Omit `decision_context` and `--decisions` to return to the earlier output. Obtain new citations after switching versions. No cache migration is needed from 2.3.
