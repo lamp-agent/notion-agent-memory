@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import test from 'node:test';
@@ -12,6 +12,39 @@ function scratch(t) {
   const dir = mkdtempSync(join(tmpdir(), 'handoff-test-'));
   t.after(() => rmSync(dir, { recursive: true, maxRetries: 3 }));
   return dir;
+}
+function clientReceipt(dir, response, read) {
+  const text = JSON.stringify(response);
+  const events = [{ type: 'thread.started' }, { type: 'turn.started' }];
+  if (read) {
+    const item = {
+      id: 'call',
+      server: 'notebook',
+      type: 'mcp_tool_call',
+      tool: read.tool,
+      arguments: { query: 'database' },
+    };
+    events.push(
+      { type: 'item.started', item: { ...item, status: 'in_progress' } },
+      {
+        type: 'item.completed',
+        item: {
+          ...item,
+          status: 'completed',
+          result: { content: [{ type: 'text', text: read.text }] },
+        },
+      },
+    );
+  }
+  events.push(
+    {
+      type: 'item.completed',
+      item: { id: 'answer', type: 'agent_message', phase: 'final_answer', text },
+    },
+    { type: 'turn.completed' },
+  );
+  writeFileSync(join(dir, 'message.txt'), text);
+  writeFileSync(join(dir, 'events.jsonl'), events.map((e) => JSON.stringify(e)).join('\n'));
 }
 function quote(page_id, quote) {
   return { page_id, quote };
@@ -40,7 +73,7 @@ test('handoff reopens the delivered file and rejects ambiguous keys, tool errors
   });
   for (const text of ['{"x":1,"x":2}', '{"o":{"k":1,"\\u006b":2}}', '{"o":[{"k":0,"k":1}]}'])
     assert.throws(() => decode(text), /Duplicate/);
-  write(dir, 'execution.json', { rc: 0, delivered: true });
+  write(dir, 'execution.json', { client: 'codex', rc: 0, delivered: true });
   write(dir, 'response.json', supported);
   write(dir, 'artifact.json', supported.artifact);
   const recall = {
@@ -48,16 +81,22 @@ test('handoff reopens the delivered file and rejects ambiguous keys, tool errors
     index: 1,
     text: JSON.stringify({ hits: [{ page_id: 'current', title: original, excerpt: 'opening' }] }),
   };
-  const log = (e) =>
+  const log = (e) => {
+    clientReceipt(dir, supported, e);
     writeFileSync(
       join(dir, 'reads.jsonl'),
-      JSON.stringify({
-        error: false,
-        ...e,
-        returned_bytes: Buffer.byteLength(e.text),
-        shown_bytes: Buffer.byteLength(e.text),
-      }) + '\n',
+      JSON.stringify({ tools: ['memory_expand', 'memory_recall'] }) +
+        '\n' +
+        JSON.stringify({
+          args: { query: 'database', reinforce: false, max_tokens: 8192 },
+          error: false,
+          ...e,
+          returned_bytes: Buffer.byteLength(e.text),
+          shown_bytes: Buffer.byteLength(e.text),
+        }) +
+        '\n',
     );
+  };
   log(recall);
   assert.equal(evaluate(dir, demo).reason, 'unseen_quote');
   const full = {
@@ -145,6 +184,9 @@ function record(dir, result) {
 test('a fresh handoff discovers only two read tools, reopens a pin and enforces the budget across restarts', async (t) => {
   const dir = scratch(t);
   const w = await world(dir, 'confirmed', 'independent');
+  const config = decode(readFileSync(join(dir, 'reader.json'), 'utf8'));
+  assert.equal(Object.hasOwn(config, 'binding'), false);
+  assert.equal(Object.hasOwn(config, 'policy'), false);
   const prompt = promptFor(w.task);
   assert.doesNotMatch(
     prompt,
@@ -152,6 +194,13 @@ test('a fresh handoff discovers only two read tools, reopens a pin and enforces 
   );
   assert.ok(!prompt.includes(w.expected));
   const { recall, expanded } = await readProtocol(dir, w.task);
+  // A link can reveal another project even if it contains no citable text.
+  const linked = structuredClone({ recall, expanded });
+  const url = (id) => 'https://www.notion.so/' + id.replaceAll('-', '').toUpperCase();
+  linked.recall.hits[0].title = url(w.expected);
+  assert.equal(assertProtocol(w, linked, record(dir, linked)).unrelated_project, false);
+  linked.recall.hits[0].title = url([...w.alien][0]);
+  assert.throws(() => assertProtocol(w, linked, record(dir, linked)));
   const invalid = structuredClone({ recall, expanded });
   delete invalid.recall.hits[0].expand.expected_version;
   delete invalid.expanded.source_version;
@@ -215,7 +264,8 @@ test('the static brief contains the old schedule and cannot acquire data from a 
     citations: [quote(w.expected, original)],
     clarification: '',
   };
-  write(dir, 'execution.json', { rc: 0, delivered: true });
+  write(dir, 'execution.json', { client: 'codex', rc: 0, delivered: true });
+  clientReceipt(dir, response);
   write(dir, 'response.json', response);
   write(dir, 'artifact.json', response.artifact);
   assert.equal(evaluate(dir, w, 'bounded', w.brief).reason, 'inactive_in_brief');

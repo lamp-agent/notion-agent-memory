@@ -114,7 +114,7 @@ async function stage(dir, state, mode, { profile = 'bounded', policy, baseline }
       as_of_iso: state === 'historical' ? '2026-12-01T00:00:00.000Z' : '2028-01-01T00:00:00.000Z',
       task: '生成生产数据库部署配置。artifact 只含 engine 一个字段，填写数据库产品的英文名称，保留原文大小写。',
     };
-    write(dir, 'reader.json', { source: f.sources[0], binding: task.scope, profile, policy });
+    write(dir, 'reader.json', { source: f.sources[0], profile, policy });
     // Read the source text from the served blocks, not a model transcript.
     const sources = new Map([...f.pages.keys()].map((id) => [id, paragraphs(id)]));
     const expected =

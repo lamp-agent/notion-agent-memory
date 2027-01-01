@@ -3,7 +3,8 @@
 ## 2.5.0 (in development)
 
 - Add a source-only [handoff benchmark](docs/HANDOFF.md) with shared and independent indexes. Model calls require a client, case and mode. Compare a static project brief, an earlier checkout and the candidate.
-- Separate delivered artifacts and visible quotations from protocol coverage, unrelated results, missing clients and calls over budget. No client runs during installation or CI.
+- Separate delivered artifacts and visible quotations from protocol coverage, unrelated results, missing clients and calls over budget. CI exercises the client protocol with a local stub. Installation never starts a client.
+- Check the client event stream against the displayed evidence and final JSON. Report the saved artifact separately even after a failed read. The runtime includes the 2.4.1 and 2.4.2 fixes and keeps the 2.x defaults.
 
 ## 2.4.2
 

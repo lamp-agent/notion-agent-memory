@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process';
 import { isolatedEnv } from './isolation.mjs';
 import { once } from 'node:events';
 import { createInterface } from 'node:readline';
-import { budget, observed } from './score.mjs';
+import { budget, observed, unrelatedProject } from './score.mjs';
 import { bridge, checkout, reads } from './client.mjs';
 
 // Exercise the very same stdio boundary and evidence cap as a real client.
@@ -95,7 +95,7 @@ export function assertProtocol(w, { recall, expanded }, events) {
   assert.deepEqual(JSON.parse(calls[0].text), recall);
   if (expanded) assert.deepEqual(JSON.parse(calls[1].text), expanded);
   const shown = observed(events);
-  const unrelated_project = [...shown.keys()].some((id) => w.alien.has(id));
+  const unrelated_project = unrelatedProject(w.alien, events);
   if (w.state === 'unselected') {
     // 2.x omits a scope filter by default. Record this compatibility
     // observation separately from regressions with a specified project.

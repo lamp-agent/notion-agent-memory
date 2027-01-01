@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { modes, states, world } from './handoff/world.mjs';
 import { runClient } from './handoff/client.mjs';
 import { check } from './handoff/protocol.mjs';
+import { savedOutput } from './handoff/output.mjs';
 import { evaluate } from './handoff/score.mjs';
 
 const { values: opts } = parseArgs({
@@ -59,8 +60,9 @@ for (const mode of opts.mode ? [opts.mode] : modes) {
       client: opts.client ?? 'protocol',
       profile: opts.profile,
     };
+    let demo;
     try {
-      const demo = await world(dir, state, mode, opts);
+      demo = await world(dir, state, mode, opts);
       if (live) {
         const brief = opts.brief ? demo.brief : undefined;
         const run = await runClient({
@@ -80,6 +82,13 @@ for (const mode of opts.mode ? [opts.mode] : modes) {
       result.status = 'failed';
       result.reason = error?.code === 'ERR_ASSERTION' ? 'protocol_regression' : 'execution_failure';
     } finally {
+      if (live && demo) {
+        try {
+          result.saved_output = savedOutput(dir, demo);
+        } catch {
+          result.saved_output = { review_error: true };
+        }
+      }
       rmSync(dir, { recursive: true, maxRetries: 3 });
     }
     console.log(JSON.stringify(result));
