@@ -99,7 +99,11 @@ export class MemoryExpansion {
       throw new Error('Expected 1 to 16 unique chunk IDs');
     if (
       input.page_text !== undefined &&
-      ((input.page_text !== 'plain' && input.page_text !== 'annotated') || !pageId || ids)
+      ((input.page_text !== 'plain' &&
+        input.page_text !== 'annotated' &&
+        input.page_text !== 'auto') ||
+        !pageId ||
+        ids)
     )
       throw new Error('Use page_text only with a page ID and no chunk IDs');
     if (!pageId && !ids) throw new Error('Supply a page ID or chunk IDs');
@@ -220,6 +224,7 @@ export class MemoryExpansion {
         return quoted.text;
       };
       let paragraphChars: number | undefined;
+      let representation: 'plain' | 'annotated' | undefined;
       const pageWindow = (id: string, hash: string, edited: string) => {
         const page = this.store.getPage(id);
         if (!page || page.source.content_hash !== hash || page.source.last_edited_time !== edited)
@@ -227,10 +232,15 @@ export class MemoryExpansion {
         const markdown = renderMemoryMarkdown(page.blocks);
         if (input.page_text === undefined) return textWindow(markdown, textOffset, textLimit);
         const original = literalPage(page.blocks, markdown);
-        if (original?.format !== input.page_text)
+        // For a pinned preview, defer the choice until the page is
+        // actually needed. Never flatten formatted or nested content.
+        if (input.page_text === 'auto' && (!original || original.text === markdown))
+          return textWindow(markdown, textOffset, textLimit);
+        if (!original || (input.page_text !== 'auto' && original.format !== input.page_text))
           throw new Error(
             'Page formatting does not match this view. Recall again for a Markdown or block selection.',
           );
+        representation = original.format;
         const window = textWindow(original.text, textOffset, textLimit);
         const { paragraphs } = original;
         if (original.format === 'annotated') {
@@ -285,9 +295,9 @@ export class MemoryExpansion {
           valid_until: selected.page.valid_until,
           title: protect(label(title), external, url),
           source_scope: protect(label(selected.page.scope), external, url),
-          ...(input.page_text === 'plain'
+          ...(representation === 'plain'
             ? { body_text: protect(window.text, external, url) }
-            : input.page_text === 'annotated'
+            : representation === 'annotated'
               ? {
                   body_annotated: protect(window.text, external, url),
                   paragraph_chars: paragraphChars,

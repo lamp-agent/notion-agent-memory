@@ -20,7 +20,7 @@ export interface EvidenceFilter {
 }
 
 export interface EvidenceSelection extends EvidenceFilter {
-  page_text?: 'plain' | 'annotated';
+  page_text?: 'plain' | 'annotated' | 'auto';
   page_id?: string;
   chunk_ids?: string[];
 }
@@ -63,10 +63,21 @@ export function expansionFor(
     ...(input.include_history || input.include_superseded ? { include_history: true } : {}),
     ...(input.tiers ? { tiers: [...new Set(input.tiers)] } : {}),
   };
+  const rendered = new Map<string, boolean>();
   return (
     hit: { page_id: string; block_id: string | null; chunk_id: string },
     pageText?: EvidenceSelection['page_text'],
   ) => {
+    const version = input.pin_sources
+      ? (pages.get(hit.page_id) ?? store.sourceEdition(hit.page_id, occurrences, rendered))
+      : undefined;
+    if (pageText === 'auto') {
+      // Reuse the version check. Preloaded editions from a shared ranking
+      // snapshot may already exist without a corresponding presentation hint.
+      const changed = rendered.get(hit.page_id) ?? store.hasRenderedParagraph(hit.page_id);
+      rendered.set(hit.page_id, changed);
+      if (!changed) pageText = undefined;
+    }
     const selection = {
       ...(hit.block_id === null ? { page_id: hit.page_id } : { chunk_ids: [hit.chunk_id] }),
       ...(pageText ? { page_text: pageText } : {}),
@@ -75,8 +86,7 @@ export function expansionFor(
       // selector must never authorize an unscoped expansion.
       ...(input.all_scopes ? { scope: store.decisionWindow.scope(hit.page_id) } : {}),
     };
-    if (!input.pin_sources) return selection;
-    const version = pages.get(hit.page_id) ?? store.sourceEdition(hit.page_id, occurrences);
+    if (version === undefined) return selection;
     pages.set(hit.page_id, version);
     return { ...selection, expected_version: sourceVersion(selection, [version]) };
   };

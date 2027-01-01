@@ -107,10 +107,22 @@ export class DisclosureStore {
     if (matches.length === 1) return sourceOccurrence(matches[0]!.start, matches[0]!.occurred_at);
   }
 
+  /** Structural hint only. No body is returned for a header or overview. */
+  hasRenderedParagraph(id: string): boolean {
+    return !!this.stmt(
+      `SELECT 1 FROM blocks WHERE page_id=? AND block_type='paragraph'
+         AND markdown_fragment<>plain_text LIMIT 1`,
+    ).get(id);
+  }
+
   /** Call only for already visible pages in the caller's read snapshot.
    * A moved block can bump the local revision without changing the Notion
    * edit time. Media processing can change text without a page sync. */
-  sourceEdition(id: string, occurrences?: Map<string, string | undefined>): string {
+  sourceEdition(
+    id: string,
+    occurrences?: Map<string, string | undefined>,
+    rendered?: Map<string, boolean>,
+  ): string {
     const page = this.stmt(
       `SELECT s.page_id,s.data_source_id,s.scope,s.content_hash,s.last_edited_time,
         s.sync_revision,s.trust_tier,s.memory_tier,s.epistemic_status,s.confidence,
@@ -132,13 +144,9 @@ export class DisclosureStore {
     // new literal text. Re-pin conservatively on any rendered difference,
     // even a rich paragraph that will continue to use Markdown.
     const parts: unknown[] = occurrence === undefined ? [page, media] : [page, media, occurrence];
-    if (
-      this.stmt(
-        `SELECT 1 FROM blocks WHERE page_id=? AND block_type='paragraph'
-           AND markdown_fragment<>plain_text LIMIT 1`,
-      ).get(id)
-    )
-      parts.push('literal-paragraphs-v1');
+    const changed = this.hasRenderedParagraph(id);
+    rendered?.set(id, changed);
+    if (changed) parts.push('literal-paragraphs-v1');
     return canonicalHash(parts);
   }
 

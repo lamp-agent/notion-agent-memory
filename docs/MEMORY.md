@@ -102,9 +102,10 @@ const args = { ...passage.expand, verify_quote: 'Fail over after 15 minutes' };
 A field guide might say `C:\birds\field_notes`. Markdown adds backslashes to preserve punctuation. Blindly deleting them would also destroy the path.
 
 - For a literal paragraph, copy the original phrase from L2. In JSON, each real backslash is written twice. Decode an external XML envelope once and keep its warnings.
+- An L0 header or L1 overview can supply `page_text: "auto"`. Reuse it with `verify_quote` on the second call. The server selects the view when the page opens. Read the single body field in the reply and keep `auto` for all continuations. A summary may be shortened or include generated labels. Check the original phrase alone.
 - When `hit.expand.page_text` is `"plain"`, pass the entire selector. Read `body_text`. This view is available for flat pages of plain paragraphs. Its offsets apply only to that view. A blank line between paragraphs cannot establish a quote across two blocks.
 - When `hit.expand.page_text` is `"annotated"`, read `body_annotated`. For example, a replacement may contain `[dawn_17]` and a trailing note linking to its predecessor. The original identifier and rendered link are both visible. The note retains its formatting. Check its wording using its own block.
-- Other page reads use `body_markdown`. Keep the formatting of links, struck-out instructions, nested lists and other rich content in view. Use `chunks[i].expand` to check one source block. A Markdown escape, a link destination or a preview badge alone cannot support a claim. If formatting interrupts a phrase, verify a shorter continuous passage or cite separate passages.
+- A rich page opened with `auto` and ordinary page reads without `page_text` use `body_markdown`. Keep the formatting of links, struck-out instructions, nested lists and other rich content in view. Use `chunks[i].expand` to check one source block. A Markdown escape, a link destination or a preview badge alone cannot support a claim. If formatting interrupts a phrase, verify a shorter continuous passage or cite separate passages.
 
 ```js
 const args = { ...hit.expand, verify_quote: 'C:\\birds\\field_notes' };

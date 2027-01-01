@@ -64,7 +64,10 @@ function pageEvidence(args, body) {
     (Object.hasOwn(args, 'expected_version') && args.expected_version !== body.source_version)
   )
     return;
-  const key = pageViews.get(page_text);
+  const key =
+    page_text === 'auto'
+      ? bodyFields.find((k) => Object.hasOwn(body, k))
+      : pageViews.get(page_text);
   if (
     !key ||
     typeof body[key] !== 'string' ||
@@ -76,11 +79,12 @@ function pageEvidence(args, body) {
     (typeof body.source_version !== 'string' || !/^[A-Za-z0-9_-]{43}$/u.test(body.source_version))
   )
     return;
-  if (page_text === 'annotated') {
+  if (key === 'body_annotated') {
     const n = body.paragraph_chars;
     if (!Number.isSafeInteger(n) || n < 0 || n > [...literal(body[key])].length) return;
     return { text: body[key], count: n };
   }
+  if (Object.hasOwn(body, 'paragraph_chars')) return;
   return { text: body[key] };
 }
 

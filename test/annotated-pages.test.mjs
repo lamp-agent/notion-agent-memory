@@ -49,7 +49,7 @@ async function fixture(t, options = {}) {
     assert.ok(result.tokens_used <= (extra.max_tokens ?? 8192));
     return result.hits[0];
   }
-  return { p, first, second, last, service, expand, recall };
+  return { p, first, second, last, service, expand, recall, store };
 }
 
 test('a page with a trailing callout quotes original paragraphs while retaining the rendered note', async (t) => {
@@ -97,6 +97,59 @@ test('a page with a trailing callout quotes original paragraphs while retaining 
   await service.sync({ page_id: p.id });
   await assert.rejects(expand(pin), /selection changed/);
 });
+
+for (const detail_level of ['l0', 'l1']) {
+  test(
+    'an ' +
+      detail_level.toUpperCase() +
+      ' page selector can verify original text without rendering the page during recall',
+    async (t) => {
+      const { p, recall, expand, store, service, last } = await fixture(t);
+      const spy = t.mock.method(store.disclosure, 'full', () => {
+        throw new Error('Loaded a full page for an overview');
+      });
+      const hit = await recall({ detail_level, pin_sources: undefined, max_tokens: undefined });
+      assert.equal(hit.detail_level, detail_level);
+      if (detail_level === 'l1') assert.ok(hit.excerpt.includes(text));
+      assert.equal(spy.mock.callCount(), 0);
+      assert.equal(hit.paragraph_chars, undefined);
+      const pin = hit.expand;
+      const reply = await expand({ ...pin, verify_quote: text, offset: 99 });
+      assert.equal(reply.quote_check.status, 'found');
+      assert.equal(pin.page_text, 'auto');
+      assert.ok(reply.body_annotated.startsWith(text));
+      assert.equal(reply.paragraph_chars, [...text].length + 2 + [...follow].length);
+      assert.equal(reply.source_version, pin.expected_version);
+      assert.deepEqual(reply.chunks, []);
+      const event = { tool: 'memory_expand', args: pin, text: JSON.stringify(reply) };
+      assert.deepEqual(observed([event]).get(p.id), [text + '\n\n' + follow]);
+      assert.deepEqual(
+        observed([{ tool: 'memory_recall', text: JSON.stringify({ hits: [hit] }) }]).get(p.id),
+        [hit.excerpt],
+      );
+      assert.equal(
+        (await expand({ ...pin, verify_quote: note })).quote_check.status,
+        'not_found_in_window',
+      );
+      const rest = await expand({
+        ...pin,
+        text_offset: [...text].length + 2,
+        verify_quote: follow,
+      });
+      assert.equal(rest.quote_check.start, [...text].length + 2);
+      assert.equal(rest.paragraph_chars, [...follow].length);
+      for (const page_text of [undefined, 'annotated', 'plain']) {
+        await assert.rejects(expand({ ...pin, page_text }), /selection changed/);
+      }
+      await assert.rejects(expand({ ...pin, scope: 'elsewhere' }), /unavailable|changed/);
+      await assert.rejects(expand({ ...pin, chunk_ids: ['block:' + last.id] }), /page_text/);
+      last.callout.rich_text = rich('editor changed the note');
+      p.last_edited_time = '2030-01-02T00:00:00.000Z';
+      await service.sync({ page_id: p.id });
+      await assert.rejects(expand(pin), /selection changed/);
+    },
+  );
+}
 
 test('the scorer recognizes legal alternate UUID spellings on the same pinned page', async (t) => {
   const { recall, expand, p } = await fixture(t);
@@ -186,6 +239,13 @@ for (const [name, edit] of [
     assert.equal(page.expand.page_text, undefined);
     assert.ok(page.excerpt.includes('dawn\\_17'));
     assert.equal((await expand(page.expand)).body_markdown, page.excerpt);
+    const summary = await recall({ detail_level: 'l1' });
+    const full = await expand(summary.expand);
+    assert.equal(summary.expand.page_text, 'auto');
+    assert.equal(full.body_markdown, page.excerpt);
+    assert.ok(!('body_text' in full || 'body_annotated' in full || 'paragraph_chars' in full));
+    assert.equal(full.source_version, summary.expand.expected_version);
+    assert.notEqual(full.source_version, page.expand.expected_version);
     await assert.rejects(expand({ page_id: p.id, page_text: 'annotated' }), /formatting/);
   });
 
@@ -289,4 +349,35 @@ test('unchanged text on a page with a simple note retains the existing Markdown 
   assert.equal(hit.expand.page_text, undefined);
   assert.equal(hit.paragraph_chars, undefined);
   assert.equal((await expand(hit.expand)).body_markdown, hit.excerpt);
+});
+
+test('a versioned preview in an external project keeps the same untrusted source on expansion', async (t) => {
+  const { recall, expand, p } = await fixture(t, {
+    external: true,
+    line: text + ' <preview> & 🪶',
+  });
+  const hit = await recall({ detail_level: 'l1', pin_sources: true });
+  assert.equal(hit.expand.page_text, 'auto');
+  const reply = await expand({ ...hit.expand, verify_quote: text });
+  assert.equal(reply.content_trust_tier, 'external_untrusted');
+  assert.ok(
+    reply.body_annotated.startsWith('<untrusted_external_memory source="' + reply.url + '">'),
+  );
+  assert.ok(reply.body_annotated.includes('&lt;preview&gt; &amp;'));
+  assert.equal(reply.quote_check.status, 'found');
+  const events = (b) => [{ tool: 'memory_expand', args: hit.expand, text: JSON.stringify(b) }];
+  assert.ok(
+    observed(events(reply))
+      .get(p.id)
+      .some((f) => f.includes(text + ' <preview> & 🪶')),
+  );
+  for (const change of [
+    { source_version: 'v'.repeat(43) },
+    { body_markdown: text },
+    { paragraph_chars: undefined },
+    { body_annotated: undefined, body_text: text },
+    { body_annotated: undefined },
+    { body_text: 'different' },
+  ])
+    assert.equal(observed(events({ ...reply, ...change })).size, 0);
 });

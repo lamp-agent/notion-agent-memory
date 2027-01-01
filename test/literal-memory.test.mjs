@@ -226,6 +226,33 @@ for (const http of [false, true]) {
       await app.call('kb_sync', { mode: 'full' });
       const { body_markdown } = await app.call('kb_get_page', { page_id: page.id });
       assert.ok(body_markdown.includes('field\\_notes'));
+      const defaults = await app.call('memory_recall', {
+        query: title,
+        scope: 'coast',
+        reinforce: false,
+      });
+      assert.equal(defaults.hits[0].detail_level, 'l1');
+      const auto = defaults.hits[0].expand;
+      assert.equal(auto.page_text, 'auto');
+      const literal = await read({ ...auto, verify_quote: line });
+      assert.equal(literal.source_version, auto.expected_version);
+      assert.equal(literal.body_text, line);
+      assert.equal(literal.quote_check.status, 'found');
+      assert.ok(!Object.hasOwn(literal, 'body_markdown'));
+      const { page_text, expected_version, ...existing } = auto;
+      const old = await read(existing);
+      assert.equal(old.body_markdown, body_markdown);
+      assert.equal(
+        (await read({ ...existing, expected_version: old.source_version })).body_markdown,
+        body_markdown,
+      );
+      await assert.rejects(read({ ...existing, expected_version }), /selection changed/);
+      await assert.rejects(
+        read({ ...auto, expected_version: old.source_version }),
+        /selection changed/,
+      );
+      await assert.rejects(read({ ...auto, page_text: 'plain' }), /selection changed/);
+      await assert.rejects(read({ ...auto, chunk_ids: ['block:' + block.id] }), /page_text/);
       for (const query of [title, 'Cloudberry']) {
         const result = await app.call('memory_recall', {
           scope: 'coast',
@@ -388,4 +415,16 @@ test('a mention fits when its literal paragraph fits even if its Markdown exceed
   assert.equal(direct.chunks.length, 1);
   assert.equal(direct.chunks[0].text, content);
   assert.deepEqual(direct.chunks[0].expand.chunk_ids, ['block:' + second.id]);
+});
+
+test('an unchanged page overview keeps the existing selector and version', async (t) => {
+  const { recall, expand } = await fixture(t, ['A straightforward observation.']);
+  for (const detail_level of ['l0', 'l1', 'l2']) {
+    const hit = (await recall(title, { detail_level })).hits[0];
+    assert.ok(!('page_text' in hit.expand));
+    const reply = await expand({ ...hit.expand, verify_quote: 'straightforward' });
+    assert.equal(reply.quote_check.status, 'found');
+    assert.equal(reply.source_version, hit.expand.expected_version);
+    assert.equal(reply.body_markdown, 'A straightforward observation.');
+  }
 });

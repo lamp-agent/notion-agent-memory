@@ -495,7 +495,12 @@ export function packRecall(
   const expand = expansionFor(store, input, grouping?.editions, occurrences);
   function viewOf(h: MemoryHit, detail: Level, needsExpansion = false, fullLimit = remainingFull) {
     if (detail !== 'l2') {
-      const pin = needsExpansion || input.pin_sources ? expand(h) : undefined;
+      // A header or overview must not build the full page to choose a
+      // representation. Resolve the versioned view only when it is opened.
+      const pin =
+        needsExpansion || input.pin_sources
+          ? expand(h, h.block_id === null && input.pin_sources ? 'auto' : undefined)
+          : undefined;
       const time = occurrence(h.page_id);
       const row = rows.get(h.chunk_id);
       if (
