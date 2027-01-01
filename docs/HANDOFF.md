@@ -77,6 +77,20 @@ Select one case and one mode per call. Pin `--model NAME` for comparisons. The o
 - No retry is made. An unavailable client, timeout, rejected read, invalid output, extra field or incorrect citation fails that case. The public rubric matches the example's English clause literally. A clarification must name the relevant gap. This small check cannot establish general semantic correctness.
 - Each JSON line reports read sizes, counts, runtime, available token counters, and the reason for failure or the verified delivery. `unrelated_project` records another project's displayed evidence independently of the final answer. `failed` concerns the read transport. Use `passed` for the end-to-end result. An unsuccessful run exits nonzero. Raw prompts, transcripts and synthetic databases are temporary. The CLI or its provider may retain its own logs.
 
+### Inspect a failed delivery
+
+A failed call can still leave a deployment file. On a client run the public benchmark inspects the saved response and artifact before cleanup, even when a read was denied or the client transcript did not verify. Check `passed` and `reason` for the original verdict. The separate `saved_output` report cannot change it.
+
+| Field                  | Interpretation                                                                                                                                                       |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `response`, `artifact` | Each file can be `missing`, `invalid` or `readable`. Readability means the file could be decoded.                                                                    |
+| `copies_agree`         | Whether the response's artifact equals the saved file, or `null` when either copy is unavailable.                                                                    |
+| `non_null_artifact`    | True when either readable copy records a non-null value, including a malformed action. False when every available copy is null. Null when neither copy is available. |
+| `citations`            | Number of entries in the response's citations array, including malformed entries. Null when no array was available.                                                  |
+| `flags`                | Distinct findings in the available files. Multiple flags may belong to the same failed attempt.                                                                      |
+
+For example, `reason: "denied_read"` and `flags: ["no_supporting_citation","wrong_engine","wrong_project"]` mean that a read was denied and the saved action and reference also need attention. The public checks use the fixture's accepted engine, active page and source paragraphs. They can flag an action during a date conflict, a different engine, a foreign or inactive page, or a quote absent from the original source. A missing file can have an empty flag list. Even exact text in a source does not prove the model saw it. Verify the transcript separately. If the review itself cannot finish, `saved_output` contains only `review_error: true`. A setup failure before the fixture is ready has no file assessment.
+
 ## Compare controls
 
 Keep the client build, model, case, mode, profile and timeout fixed. Use `--brief` to supply only the selected project's pre-edit note, without tools. For the historical server, build the [reference commit](https://github.com/lamp-agent/notion-agent-memory/commit/538df3974aca258d0fcd77ca139e112b71990bba) once. The baseline option imports test code and runs servers from that directory. Use only a trusted source checkout.
@@ -111,6 +125,8 @@ Record individual failures as well as successes. Compare each client and index m
 显式指定 `--client codex` 或 `--client claude` 才会调用已安装客户端和配置的模型服务，可能消耗额度。每次选择一个 `--case` 和一种 `--mode`。`--brief` 只提供改期前的项目说明，`--baseline` 运行指定可信源码目录的旧版程序。实际交付由客户端生成 JSON，控制器将其中的配置保存成文件，重新读取后比对原文与客户端看到的片段。`passed` 表示这次交付的判定，`unrelated_project` 单独记录是否返回了其他项目的证据。
 
 3.0 默认要求选择项目，普通试验不绑定。`--case personal` 选择个人范围，`--case unselected` 不提供范围，两者分开验证。用 `--policy explicit` 验证带绑定的新模式。限额试验只在任务已有项目时绑定该项目。没有给定项目时保持未绑定，协议必须只返回选择提示。用 `--policy legacy` 验证旧模式。省略这个参数会沿用被测版本的默认策略，不添加绑定。
+
+真实客户端即使返回失败也可能留下错误配置。先看 `passed` 和 `reason`，再看 `saved_output` 是否留下了非空配置、两份文件是否一致，以及 `flags` 中有没有项目、时点和原文错误。一个交付可能有多项问题。文件缺失、检查出错或标记为空都不能证明交付正确。这个补充检查不改变成绩。
 
 请把协议回归、真实客户端、真实 Notion 分开记录。公开开发样例不参与独立验收计分。
 
