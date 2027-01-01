@@ -2,6 +2,7 @@
 
 ## 3.0.0-beta.1 (in development)
 
+- Look up selected pages and citations by ID. Skip graph expansion for isolated seeds and dated searches with no closed versions in the selected project. [Compare full replies](docs/HANDOFF.md#check-a-performance-change-for-identical-replies) before and after collecting SQLite statistics.
 - Distinguish a scheduled replacement from a decision that already expired. [Dated recall and expansion](docs/MEMORY.md#start-a-session-and-recall-evidence) can now mark the prior interval. A scoped miss tells the reader when to pause and ask which value applies.
 - [Replay 52 public handoff pairs](docs/HANDOFF-RESULTS.md#public-draft-comparison) from 104 recorded Codex results, including drafts that are still usable, withdrawn or awaiting a successor.
 - Carry the [2.4.2 warning](docs/UPGRADE.md#242) through dated links and reopened paragraphs. In a dated `verify` report, a matching paragraph can still show a warning about later edits elsewhere on the page.

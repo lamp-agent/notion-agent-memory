@@ -11,21 +11,26 @@ const { values: opts } = parseArgs({
     baseline: { type: 'string' },
     rounds: { type: 'string', default: '5' },
     'scheduled-pairs': { type: 'string' },
+    identical: { type: 'boolean' },
     analyze: { type: 'boolean' },
     help: { type: 'boolean' },
   },
 });
 const rounds = Number(opts.rounds);
 const scheduled = opts['scheduled-pairs'] !== undefined;
+const identical = scheduled || opts.identical === true;
 const pairs = Number(opts['scheduled-pairs']);
 if (opts.help || !opts.baseline || !Number.isSafeInteger(rounds) || rounds < 1 || rounds > 100) {
   console.log('npm run bench:projects -- --baseline PATH_TO_TRUSTED_BUILT_CHECKOUT [--rounds 5]');
-  console.log('For two explicit-project builds add --scheduled-pairs 128 [--analyze]');
+  console.log(
+    'For two explicit-project builds add --identical or --scheduled-pairs 128, optionally with --analyze',
+  );
   process.exit(opts.help ? 0 : 2);
 }
 if (scheduled && (!Number.isSafeInteger(pairs) || pairs < 1 || pairs > 256))
   throw new Error('--scheduled-pairs must be an integer from 1 to 256');
-if (opts.analyze && !scheduled) throw new Error('--analyze requires --scheduled-pairs');
+if (opts.analyze && !identical)
+  throw new Error('--analyze requires --identical or --scheduled-pairs');
 const candidate = fileURLToPath(new URL('../', import.meta.url));
 const baseline = resolve(opts.baseline);
 const stamp = '2028-01-01T00:00:00.000Z';
@@ -183,9 +188,11 @@ function seed(store) {
     }
   }
   workload.update(JSON.stringify(queries));
+  if (opts.analyze) store.db.exec('ANALYZE');
   return {
     pages: count,
     replacements: changes,
+    ...(identical ? { analyzed: !!opts.analyze } : {}),
     projects: projects.length,
     queries: queries.length,
     sha256: workload.digest('hex'),
@@ -274,6 +281,8 @@ async function engine(root, db, explicit) {
     version,
     code,
     retrieval: sha(readFileSync(join(root, 'dist/storage/retrieval.js'))),
+    memory: sha(readFileSync(join(root, 'dist/storage/memory-store.js'))),
+    graph: sha(readFileSync(join(root, 'dist/search/ppr-graph.js'))),
     recall(input) {
       const options = explicit ? projectRead(policy, input).options : input;
       return ranking.recall(options);
@@ -298,7 +307,7 @@ async function run() {
   const db = join(dir, 'index.sqlite');
   const engines = [];
   try {
-    engines.push(await engine(baseline, db, scheduled));
+    engines.push(await engine(baseline, db, identical));
     const data = scheduled ? seedSchedule(engines[0].store) : seed(engines[0].store);
     engines.push(await engine(candidate, db, true));
     const samples = [[], []];
@@ -308,9 +317,9 @@ async function run() {
       for (let i = 0; i < queries.length; i++) {
         const { scope, query, as_of_iso, target, group } =
           queries[(i * 113 + (round + 1) * 47) % queries.length];
-        // The query permutation shifts by an odd stride. In the schedule
-        // comparison invert each pair on the next round, including warmup.
-        const order = scheduled ? i : i + round;
+        // With an odd stride each query flips parity on the next round.
+        // Keep the original release comparison in its established order.
+        const order = identical ? i : i + round;
         let previous;
         for (const which of order & 1 ? [1, 0] : [0, 1]) {
           const request = {
@@ -328,15 +337,15 @@ async function run() {
           const ms = performance.now() - began;
           assert.equal(result.decision_checks?.length ?? 0, 0);
           assert.ok(result.hits.every((h) => h.expand.scope === scope));
-          if (which || scheduled)
+          if (which || identical)
             assert.ok(
               result.hits.every(
                 (h) => h.decision?.scope === scope && h.decision.as_of_iso === as_of_iso,
               ),
             );
           const body = JSON.stringify(result);
-          if (scheduled) {
-            if (previous !== undefined) assert.equal(body, previous, 'Scheduled replies differ');
+          if (identical) {
+            if (previous !== undefined) assert.equal(body, previous, 'Project replies differ');
             previous = body;
             if (target) assert.ok(result.hits.some((h) => h.page_id === target));
             if (group === 'future') assert.deepEqual(result.hits, []);
@@ -361,6 +370,8 @@ async function run() {
       version: engines[j].version,
       ranking_sha256: engines[j].code,
       retrieval_sha256: engines[j].retrieval,
+      memory_sha256: engines[j].memory,
+      graph_sha256: engines[j].graph,
       overall: summarize(rows),
       groups: Object.fromEntries(
         [...new Set(rows.map((r) => r.group))].map((g) => [
@@ -380,7 +391,7 @@ async function run() {
           reference,
           preview,
           p95_ratio: ratio,
-          ...(scheduled ? { identical_replies: true } : { within_budget: ratio <= 1.15 }),
+          ...(identical ? { identical_replies: true } : { within_budget: ratio <= 1.15 }),
           complete_target_coverage: preview.overall.found === preview.overall.expected,
           coverage_regressions: samples[0].filter((r, i) => r.found && !samples[1][i].found).length,
         },

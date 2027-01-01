@@ -115,6 +115,39 @@ test('power iteration conserves mass, weights evidence, caps repeated mentions a
   assert.deepEqual(spread(), first);
 });
 
+test('an isolated seed skips expansion but a historical inbound mention can still reach its author', async (t) => {
+  const w = workspace(t);
+  const seed = w.page('Edited later', w.ids[0], '2026-11-05T00:00:00.000Z');
+  const author = w.page('Original owner');
+  const { store, service } = w.start();
+  await service.sync();
+  const { store: writer } = w.start({ concurrent: true });
+  writer.memory.patch(seed.id, { valid_from: author.last_edited_time });
+  const graph = store.retrieval.ppr;
+  const neighbors = t.mock.method(graph, 'neighbors');
+  const spread = (historical = true) =>
+    store.retrieval.withSnapshot(() =>
+      graph.spread([{ page_id: seed.id, relevance: 1 }], { as_of_iso: now }, undefined, historical),
+    );
+  assert.deepEqual(spread(), []);
+  writer.memory.link(seed.id, author.id, 'derived_from_episode');
+  assert.deepEqual(spread(), []);
+  const add = writer.db.prepare(
+    "INSERT INTO knowledge_edges(edge_id,from_page_id,to_page_id,edge_type) VALUES(?,?,?,'inline_mention')",
+  );
+  add.run('late', seed.id, author.id);
+  assert.deepEqual(spread(), []);
+  assert.equal(neighbors.mock.callCount(), 0);
+  assert.ok(spread(false).some((r) => r.page_id === author.id));
+  add.run('original', author.id, seed.id);
+  const entries = spread();
+  assert.equal(entries.find((r) => r.page_id === author.id)?.hops, 1);
+  store.db.exec('ANALYZE');
+  assert.deepEqual(spread(), entries);
+  writer.db.exec("DELETE FROM knowledge_edges WHERE edge_id='original'");
+  assert.deepEqual(spread(), []);
+});
+
 test('untrusted, restricted, future, expired and revoked intermediaries cannot relay PPR; new snapshots see concurrent source and graph changes', async (t) => {
   const w = workspace(t, { extras: 1 });
   const a = w.page('Seed'),

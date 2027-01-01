@@ -198,6 +198,56 @@ test('v6 migration maps native properties and preserves prior page, graph and re
   db.close();
 });
 
+test('page selection is a normalized set and never changes successor visibility', (t) => {
+  const store = new SqliteStore(':memory:');
+  t.after(() => store.close());
+  store.bind(id(50), [id(51)]);
+  store.upsertPage(page(1));
+  store.upsertPage(page(2, { data_source_id: id(51) }));
+  store.upsertPage(page(3, { scope: 'other' }));
+  store.upsertPage(page(4));
+  store.upsertPage(page(5));
+  store.memory.supersede(id(1), id(2), two);
+  store.memory.patch(id(2), { memory_tier: 'procedural' });
+  const selection = [id(5), id(1).toUpperCase().replaceAll('-', ''), id(3), id(1), id(99)];
+  const history = { scope: 'lab', as_of_iso: two, include_history: true };
+  const list = (filter) => store.memory.list({ ...filter, page_ids: selection });
+  const check = (successor) => {
+    for (const filter of [
+      history,
+      { ...history, as_of_iso: one },
+      { ...history, include_history: false },
+      { ...history, tiers: ['semantic'] },
+      { ...history, withheld: [id(2), id(5)] },
+      { as_of_iso: three },
+      { scope: 'other', as_of_iso: two },
+    ]) {
+      const expected = store.memory
+        .list(filter)
+        .filter((r) => [id(1), id(3), id(5)].includes(r.page_id));
+      assert.deepEqual(list(filter), expected);
+    }
+    const selected = list(history);
+    assert.deepEqual(
+      selected.map((r) => r.page_id),
+      [id(1), id(5)],
+    );
+    assert.equal(selected[0].superseded_by_page_id, successor);
+    assert.equal(list({ ...history, tiers: ['semantic'] })[0].superseded_by_page_id, null);
+    assert.equal(list({ ...history, withheld: [id(2)] })[0].superseded_by_page_id, null);
+  };
+  check(id(2));
+  store.db.exec('ANALYZE');
+  store.selectSources(id(50));
+  check(null);
+  store.selectSources(id(50), [id(51)]);
+  check(id(2));
+  store.markArchived(id(2));
+  check(null);
+  assert.deepEqual(store.memory.list({ ...history, page_ids: [] }), []);
+  assert.throws(() => store.memory.list({ page_ids: [id(1), 'invalid'] }), /UUID/);
+});
+
 test('as-of uses half-open intervals, hides a future successor, and preserves typed links through ordinary sync', (t) => {
   const store = new SqliteStore(':memory:');
   t.after(() => store.close());

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { workspace, rich } from './sync-notion-fixture.mjs';
+import { instant, workspace, rich } from './sync-notion-fixture.mjs';
 
 test('BM25 weights title, heading, tag and body, resolves literal identifiers and keeps neighbor context', async (t) => {
   const w = workspace(t);
@@ -44,6 +44,43 @@ test('BM25 weights title, heading, tag and body, resolves literal identifiers an
   await service.sync({ page_id: section.id });
   assert.ok(!store.search(query).some((h) => h.page_id === section.id));
   assert.ok(store.search({ query: '事务恢复' }).some((h) => h.block_id === nested.id));
+});
+
+test('citation lookup preserves repeated positions and rechecks visibility after index and source changes', async (t) => {
+  const w = workspace(t, { extras: 1 });
+  const primary = w.page('Origin');
+  const body = w.block(primary, 'paragraph', { rich_text: rich('Sentence') });
+  const extra = w.page('Related', w.ids[1]);
+  const expired = w.page('Expired');
+  const future = w.page('Future');
+  const { store, service } = w.start();
+  await service.sync();
+  const { store: writer } = w.start({ concurrent: true });
+  const at = instant(300);
+  for (const p of [primary, extra, expired, future])
+    writer.memory.patch(p.id, { valid_from: p === future ? instant(301) : instant(0) });
+  writer.memory.patch(expired.id, { valid_until: at });
+  writer.memory.patch(extra.id, { memory_tier: 'procedural' });
+  const a = 'page:' + extra.id,
+    b = 'block:' + body.id,
+    c = 'page:' + primary.id;
+  const ids = [a, b, 'page:' + expired.id, 'missing', c, b, 'page:' + future.id, a];
+  const read = (memory = {}) =>
+    store.retrieval
+      .hydrate(ids, { query: '', memory: { scope: '', as_of_iso: at, ...memory } }, true)
+      .map((h) => h.chunk_id);
+  assert.deepEqual(read(), [a, b, c, b, a]);
+  assert.deepEqual(read({ tiers: ['semantic'] }), [b, c, b]);
+  assert.deepEqual(read({ withheld: [primary.id] }), [a, a]);
+  assert.deepEqual(read({ scope: 'foreign' }), []);
+  assert.deepEqual(read({ include_history: true }), [a, b, 'page:' + expired.id, c, b, a]);
+  store.db.exec('ANALYZE');
+  store.selectSources(w.ids[0]);
+  assert.deepEqual(read(), [b, c, b]);
+  writer.markArchived(primary.id);
+  assert.deepEqual(read(), []);
+  store.selectSources(w.ids[0], [w.ids[1]]);
+  assert.deepEqual(read(), [a, a]);
 });
 
 test('lexical, vector allowlist and fresh citation hydration apply identical filters and source scope', async (t) => {

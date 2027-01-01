@@ -174,6 +174,10 @@ Record individual failures as well as successes. Compare each client and index m
 
 本地模拟库可以验证客户端的实际工具调用。真实 Notion 另用获准的空白测试库，分开设置集成、配置文件和缓存。若看到日常记忆，请立即停止。新旧记录的切换时间要由人在 Notion 中分两步修改。只改一页时应提示核对，全部确认后用原索引和全新索引分别比较切换前一毫秒、切换时刻和业务日期。回到原页核实引文，再修改来源并同步，旧引用应失效。按客户端和索引方式记录结果。保留原回执，遇到不确定写入时不要换编号重试。详见[完整核对步骤](#verify-a-separate-live-notion-test-database)。
 
+### 核对性能优化前后的结果
+
+如果两个版本都默认要求选择项目，可用下面的 `--identical` 对照。它会逐次比对完整回复，包含命中顺序、时间、证据和引用。任何一次不同都会中止测量。先在新建索引上运行，再加 `--analyze` 收集 SQLite 统计信息后对照。两轮都在临时库中完成，不会改动原来的缓存。
+
 ## Compare local retrieval cost
 
 Build this checkout and a separate trusted baseline checkout at [538df39](https://github.com/lamp-agent/notion-agent-memory/commit/538df3974aca258d0fcd77ca139e112b71990bba) with the pinned Node release. Run on the same idle machine.
@@ -185,3 +189,14 @@ npm run bench:projects -- --baseline ../baseline --rounds 5
 The baseline writes 896 synthetic pages, including 128 replacements in eight scopes, into one disposable SQLite database. Both readers use that database. After a warmup, each round uses a reproducible permutation of 320 requests and alternates the order of the two readers. Each reader gets the same project, business time, limit of ten, 8,192-byte response budget, compact pins and no reinforcement. The candidate applies its project selection and checks validity. This measures local ranking and packing without a model, embedding service, network or MCP startup.
 
 Report the combined p95 ratio against a 1.15 budget **and** the individual groups. Obsolete-name lookups can dominate the combined p95. Include the ordinary and broad query costs, response bytes, empty results and target coverage. Broad questions have no single target. A latency improvement cannot compensate for lost coverage. These costs are specific to this synthetic workload.
+
+### Check a performance change for identical replies
+
+When both checkouts use explicit project selection by default, compare the same 320 requests with that policy active on both sides. For example, build [63f119d](https://github.com/lamp-agent/notion-agent-memory/commit/63f119db6bf613c36807bc341c391c9f754ba432) in `../before` to check the change to page and citation lookups.
+
+```sh
+npm run bench:projects -- --baseline ../before --identical --rounds 5
+npm run bench:projects -- --baseline ../before --identical --rounds 5 --analyze
+```
+
+The first run builds a fresh cache. The second collects SQLite statistics before warmup. Each pair must return byte-identical JSON, including hit order, dates, evidence and citations. A missing target also stops the benchmark. Report each index state separately. This comparison checks equivalence on these requests. Use the release workload above to measure the cost of changing the default policy.

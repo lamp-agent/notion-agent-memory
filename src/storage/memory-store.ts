@@ -75,8 +75,9 @@ const metadata = [
   'valid_until',
   'superseded_by_page_id',
 ] as const;
-const visible =
-  " FROM sources s JOIN active_data_sources d USING(data_source_id) WHERE s.status='active' ";
+const registered = " JOIN active_data_sources d USING(data_source_id) WHERE s.status='active' ";
+const visible = ' FROM sources s' + registered;
+const selected = ' FROM json_each(?) ids CROSS JOIN sources s ON s.page_id=ids.value' + registered;
 const recentTiers = "s.memory_tier IN ('episodic','procedural')";
 const columns = [
   'trust_tier',
@@ -294,21 +295,26 @@ export class MemoryStore {
     controls: ControlVisibility = 'hide-trigger-controls',
   ): MemoryRecord[] {
     const at = filter.as_of_iso ?? new Date().toISOString();
-    const where = memoryWhere(filter, at, controls);
     // A matched predecessor may refer to a replacement outside the requested historical window,
     // tier, or registry. Row-ID pagination does not change the visibility of that replacement.
-    const { page_ids: _ids, ...visibility } = filter;
-    const successor = memoryWhere(visibility, at, controls);
+    const { page_ids, ...visibility } = filter;
+    const where = memoryWhere(visibility, at, controls);
+    // Start with the short ID list even when scope also has an index. Retain
+    // IN's set semantics after normalization. An empty list selects no pages.
+    const ids =
+      page_ids === undefined ? [] : [JSON.stringify([...new Set(page_ids.map(normalizeId))])];
     const safeColumns = columns.replace(
       's.superseded_by_page_id',
       `CASE WHEN EXISTS(
       SELECT 1 FROM sources successor JOIN active_data_sources allowed USING (data_source_id)
       WHERE successor.page_id=s.superseded_by_page_id AND successor.scope=s.scope
-      AND successor.status='active' ${successor.sql.replaceAll('s.', 'successor.')}
+      AND successor.status='active' ${where.sql.replaceAll('s.', 'successor.')}
     ) THEN s.superseded_by_page_id END AS superseded_by_page_id`,
     );
-    return this.stmt('SELECT ' + safeColumns + visible + where.sql + ' ORDER BY s.page_id').all(
-      ...successor.params,
+    const from = page_ids === undefined ? visible : selected;
+    return this.stmt('SELECT ' + safeColumns + from + where.sql + ' ORDER BY s.page_id').all(
+      ...where.params,
+      ...ids,
       ...where.params,
     ) as unknown as MemoryRecord[];
   }

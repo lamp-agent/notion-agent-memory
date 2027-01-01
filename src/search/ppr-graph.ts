@@ -31,6 +31,8 @@ const edgeWeight =
   ' END';
 
 type FrontierNode = [id: string, scope: string, edited: string];
+const evidenceFor = (at: string | undefined) =>
+  at ? " AND e.edge_type IN ('property_relation','inline_mention')" : '';
 
 /** Build a bounded three-hop graph inside the caller's permission/validity snapshot.
  * Only prepared SQL survives between recalls. Unregistered, expired, untrusted or otherwise
@@ -69,9 +71,7 @@ export class PprGraph {
     // frontier and probe edge and page primary keys before evaluating peer visibility.
     // A native link is proven by its owner's last edit. Locally inferred edges have no
     // historical creation receipt; use those only for present-day spreading activation.
-    const evidence = historicalAt
-      ? " AND e.edge_type IN ('property_relation','inline_mention')"
-      : '';
+    const evidence = evidenceFor(historicalAt);
     const edges = `WITH ${visible.sql},
     frontier(id,scope,edited) AS MATERIALIZED (SELECT value->>0,value->>1,value->>2 FROM json_each(?)),
     links(origin,peer,scope,edited,w,reverse) AS (
@@ -107,10 +107,25 @@ export class PprGraph {
     }
     if (!top.size) return [];
     const visible = this.visible(filter, modality);
+    const historicalAt = historical ? filter.as_of_iso : undefined;
+    const evidence = evidenceFor(historicalAt);
+    // Check both directions before building a frontier. Only an outgoing
+    // link belongs to this seed. An incoming link can still be historical
+    // even if this seed has since changed. Its owner is checked in neighbors.
     const admitted = this.stmt(
-      `WITH ${visible.sql} SELECT v.* FROM json_each(?) j
+      `WITH ${visible.sql} SELECT v.*,
+        ((${historicalAt ? 'v.last_edited_time<=? AND ' : ''}
+          EXISTS(SELECT 1 FROM knowledge_edges e WHERE e.from_page_id=v.page_id${evidence}))
+          OR EXISTS(SELECT 1 FROM knowledge_edges e WHERE e.to_page_id=v.page_id${evidence})) AS linked
+      FROM json_each(?) j
       CROSS JOIN visible v ON v.page_id=j.value`,
-    ).all(...visible.params, JSON.stringify([...top.keys()]));
+    ).all(
+      ...visible.params,
+      ...(historicalAt ? [historicalAt] : []),
+      JSON.stringify([...top.keys()]),
+    );
+    // Never drop individual dangling seeds from the personalization vector.
+    if (!admitted.some((row) => row.linked)) return [];
     let frontier: FrontierNode[] = admitted.map((r) => [
       String(r.page_id),
       String(r.scope),
@@ -123,12 +138,7 @@ export class PprGraph {
     let remainingArcs = maxArcs;
     for (let level = 1; level <= 3 && frontier.length && remainingArcs >= 2; level++) {
       const next: FrontierNode[] = [];
-      for (const row of this.neighbors(
-        frontier,
-        visible,
-        historical ? filter.as_of_iso : undefined,
-        remainingArcs / 2,
-      )) {
+      for (const row of this.neighbors(frontier, visible, historicalAt, remainingArcs / 2)) {
         const i = index.get(String(row.origin))!;
         const peer = String(row.peer);
         let j = index.get(peer);

@@ -31,7 +31,7 @@ npm run format
 
 ## Measure historical reads with scheduled changes
 
-Build this checkout and a separate trusted [518ae4d checkout](https://github.com/lamp-agent/notion-agent-memory/commit/518ae4d9d3cd4cf2b3fa3bb5d40072168158e438) with the Node version in .nvmrc. Run both commands from the new checkout.
+Build this checkout and a separate trusted [63f119d checkout](https://github.com/lamp-agent/notion-agent-memory/commit/63f119db6bf613c36807bc341c391c9f754ba432) with the Node version in .nvmrc. Earlier versions use different guidance for an empty result, which fails the byte comparison. Run both commands from the new checkout.
 
 ```sh
 npm run bench:projects -- --baseline ../baseline --scheduled-pairs 128 --rounds 5

@@ -74,6 +74,8 @@ const hasPredecessor = `EXISTS(
 const upcoming = `SELECT 1 FROM sources s INDEXED BY memory_scope_tier
   WHERE s.status='active' AND s.scope=?
     AND s.memory_tier IN ('core','semantic','procedural','episodic') AND s.valid_from>?`;
+const priors = `SELECT 1 FROM sources INDEXED BY memory_superseded_scope
+  WHERE scope=? AND status='active' AND epistemic_status='superseded'`;
 
 function dateBound(value: string, upper: boolean) {
   const day = /^\d{4}-\d{2}-\d{2}$/.test(value);
@@ -563,16 +565,20 @@ export class RetrievalStore {
       Math.max(1, Math.min(250, limit)),
     );
   }
-  private mayHaveScheduledPair(scope: string, at: string) {
+  private priorWindow(scope: string, at: string) {
+    // A project can have scheduled replacements but no already-closed
+    // versions. Inspect at most 32 end dates before falling back to FTS.
+    // Include unlinked and disputed rows. Only absence can skip a search.
+    const many = !!this.stmt(`${priors} LIMIT 1 OFFSET 32`).get(scope);
+    const mayHaveEnded = many || !!this.stmt(`${priors} AND valid_until<=? LIMIT 1`).get(scope, at);
+    return { scope, at, many, mayHaveEnded };
+  }
+  private mayHaveScheduledPair({ scope, at, many }: ReturnType<RetrievalStore['priorWindow']>) {
     if (!this.stmt(`${upcoming} LIMIT 1`).get(scope, at)) return false;
     // Probe from a small side of the relationship. When both sides
     // have more than 32 pages, defer to the full search. The bound
     // limits the cost of proving absence, never the search results.
-    const manyPriors = this.stmt(
-      `SELECT 1 FROM sources INDEXED BY memory_superseded_scope
-       WHERE scope=? AND status='active' AND epistemic_status='superseded' LIMIT 1 OFFSET 32`,
-    ).get(scope);
-    if (manyPriors) {
+    if (many) {
       if (this.stmt(`${upcoming} LIMIT 1 OFFSET 32`).get(scope, at)) return true;
       return !!this.stmt(`${upcoming} AND ${hasPredecessor} LIMIT 1`).get(scope, at, at);
     }
@@ -596,14 +602,19 @@ export class RetrievalStore {
     // A multi-token identifier may have matched only a shared number.
     const skip = !!live && new Set(tokenize(input.query)).size === 1;
     if (skip && !inspect) return scores;
-    const closed = this.lexicalRows(
-      { ...input, memory: { ...memory, include_history: true } },
-      100,
-      {
-        closedAt: memory.as_of_iso,
-        inspect: !!inspect,
-      },
-    );
+    // The compatibility path (no inspection) checks a successor ID, not
+    // epistemic status. It must not use the narrower project probe.
+    const prior =
+      inspect && memory.scope !== undefined
+        ? this.priorWindow(memory.scope, memory.as_of_iso)
+        : undefined;
+    const closed =
+      prior && !prior.mayHaveEnded
+        ? []
+        : this.lexicalRows({ ...input, memory: { ...memory, include_history: true } }, 100, {
+            closedAt: memory.as_of_iso,
+            inspect: !!inspect,
+          });
     // A cold index can have a gap with no current hits. Retain only IDs
     // for the date check, never historical snippets or ranking credit.
     if (inspect) {
@@ -614,10 +625,7 @@ export class RetrievalStore {
       // Skip the extra text search if a bounded probe rules out a pair.
       // Only a negative result is final. Positive and unscoped
       // requests still use the full visibility check in this snapshot.
-      if (
-        linked &&
-        (memory.scope === undefined || this.mayHaveScheduledPair(memory.scope, memory.as_of_iso))
-      ) {
+      if (linked && (!prior || this.mayHaveScheduledPair(prior))) {
         const scheduled = this.lexicalRows(
           {
             ...input,
@@ -656,9 +664,12 @@ export class RetrievalStore {
   hydrate(chunkIds: readonly string[], input: RetrievalInput, withText = false) {
     if (!chunkIds.length) return [];
     const filter = filters(input);
+    // Drive this lookup from the requested IDs. Without a fixed join order
+    // a fresh cache can scan an entire project and test the JSON list once
+    // per chunk. Keep the ordinal, including repeated IDs, on the outer loop.
     const rows = this.stmt(
       `SELECT ${fields},0 AS rank FROM json_each(?) ids
-      JOIN content_chunks u ON u.chunk_id=ids.value ${metadata}
+      CROSS JOIN content_chunks u ON u.chunk_id=ids.value CROSS ${metadata}
       WHERE ${isCurrentChunk}${filter.sql} ORDER BY ids.key`,
     ).all(JSON.stringify(chunkIds), ...filter.params);
     const terms = tokenize(input.query);

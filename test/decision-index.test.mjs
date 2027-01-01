@@ -141,6 +141,48 @@ test('a future page needs a predecessor in this project and source before it mer
   assert.equal(scheduled(), 2);
 });
 
+test('only a bounded absence check can skip closed matches, including unlinked versions at the exact cutoff', async (t) => {
+  const w = workspace(t);
+  const pages = Array.from({ length: 33 }, (_, i) => w.page('Amber ' + i));
+  const { store, service } = w.start();
+  await service.sync();
+  const { store: writer } = w.start({ concurrent: true });
+  const prior = writer.db.prepare(
+    "UPDATE sources SET epistemic_status='superseded',valid_until=? WHERE page_id=?",
+  );
+  const at = instant(300);
+  for (const p of pages.slice(0, 32)) prior.run(instant(301), p.id);
+  const lexical = t.mock.method(store.retrieval, 'lexicalRows');
+  const searches = () => lexical.mock.calls.filter((c) => c.arguments[2]?.closedAt === at).length;
+  const inspect = (scope = '') =>
+    store.retrieval.withSnapshot(() => {
+      const ids = new Set();
+      const scores = store.retrieval.replacementScores(
+        { query: 'Amber' },
+        { scope, as_of_iso: at },
+        0,
+        ids,
+      );
+      assert.equal(scores.size, 0);
+      return [...ids];
+    });
+  assert.deepEqual(inspect(), []);
+  assert.equal(searches(), 0);
+  prior.run(at, pages[31].id);
+  assert.deepEqual(inspect(), [pages[31].id]);
+  assert.equal(searches(), 1);
+  prior.run(instant(301), pages[31].id);
+  prior.run(instant(301), pages[32].id);
+  assert.deepEqual(inspect(), []);
+  assert.equal(searches(), 2);
+  store.db.exec('ANALYZE');
+  prior.run(at, pages[32].id);
+  assert.deepEqual(inspect('elsewhere'), []);
+  assert.equal(searches(), 2);
+  assert.deepEqual(inspect(), [pages[32].id]);
+  assert.equal(searches(), 3);
+});
+
 test('a late disputed link remains visible when the project crosses the lookup threshold', async (t) => {
   const w = workspace(t);
   const changes = Array.from({ length: 32 }, (_, i) => [
