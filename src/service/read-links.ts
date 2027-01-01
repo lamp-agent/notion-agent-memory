@@ -4,7 +4,7 @@ import { linkTerms, linkRanker, type LinkNode } from '../search/link-rank.js';
 import type { MemoryFilter } from '../storage/memory-store.js';
 import type { ExpansionRow } from '../storage/retrieval.js';
 import type { SqliteStore } from '../storage/sqlite-store.js';
-import { editionTime, expansionFor } from './evidence.js';
+import { editionTimes, expansionFor } from './evidence.js';
 import { mentionQuestion, type Mention } from './find-mentions.js';
 import {
   native,
@@ -238,6 +238,7 @@ export function readLinks(
   probe(linkTerms(question, rank(candidates()).ranked.slice(0, 6), used, true));
   const { ranked, reserved, follow } = rank(candidates());
   const dates = new Map(selections.flatMap((s) => s.occurrences));
+  const edition = editionTimes(store.disclosure);
   const pin = expansionFor(
     store.disclosure,
     { ...sources[0]!, pin_sources: true },
@@ -271,7 +272,7 @@ export function readLinks(
   function metadata(row: Row) {
     return {
       page_id: row.page_id,
-      ...editionTime(row.page_edited, undefined, dates.get(row.page_id)),
+      ...edition(row.page_id, row.page_edited, dates.get(row.page_id)),
       trust_tier: row.trust_tier,
       epistemic_status: row.epistemic_status,
       valid_from: row.valid_from,

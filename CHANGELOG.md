@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.4.2
+
+- Warn about historical wording when a block was edited after the requested time even if the page timestamp is earlier. Recall, expansion and related paragraph reads check the same local edition. The page timestamp, decision dates and write receipts stay unchanged.
+- [Recheck historical quotations](docs/UPGRADE.md#242) after upgrading. A word-for-word match with the current source cannot establish what an earlier edition said.
+
 ## 2.4.1
 
 - Fix a stale effective date when a team archives a decision and changes its replacement's start in the same sync. An existing index could omit the replacement after an earlier start or return it too soon after a postponement.

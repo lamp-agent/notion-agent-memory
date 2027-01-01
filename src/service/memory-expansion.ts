@@ -14,7 +14,7 @@ import type { SqliteStore } from '../storage/sqlite-store.js';
 import {
   checkQuote,
   citation,
-  editionTime,
+  editionTimes,
   expansionFor,
   sourceVersion,
   validQuote,
@@ -200,6 +200,7 @@ export class MemoryExpansion {
     };
     const render = (selected: ReturnType<typeof read>) => {
       const occurrences = new Map(selected.occurrences);
+      const edition = editionTimes(this.store.disclosure, input.as_of_iso);
       const warnings = new Set<string>();
       const protect = (value: string, external: boolean, source: string) => {
         if (!external) return value;
@@ -239,7 +240,7 @@ export class MemoryExpansion {
         locateQuote(window, url, id, null, true);
         pageBody = {
           page_id: id,
-          ...editionTime(edited, input.as_of_iso, occurrences.get(id)),
+          ...edition(id, edited, occurrences.get(id)),
           content_trust_tier: external ? 'external_untrusted' : selected.page.trust,
           epistemic_status: selected.page.epistemic_status,
           valid_from: selected.page.valid_from,
@@ -276,7 +277,7 @@ export class MemoryExpansion {
           block_id: row.block_id,
           chunk_id: row.chunk_id,
           chunk_kind: row.kind,
-          ...editionTime(row.page_edited, input.as_of_iso, occurrences.get(row.page_id)),
+          ...edition(row.page_id, row.page_edited, occurrences.get(row.page_id)),
           ...(row.block_id === null ? { text_source: ids ? 'page_body' : 'title' } : {}),
           ...((!ids || ids.length > 1) && row.block_id ? { expand: narrow(row) } : {}),
           epistemic_status: row.epistemic_status,

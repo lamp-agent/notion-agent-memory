@@ -82,6 +82,7 @@ export class DecisionWindow {
   private readonly project;
   private readonly core;
   private readonly selected;
+  private readonly blockEdits;
   constructor(db: DatabaseSync) {
     const allowed =
       decisionPair +
@@ -103,6 +104,10 @@ export class DecisionWindow {
     this.selected = db.prepare(`SELECT s.scope,s.trust_tier,s.synced_at,s.valid_from,s.valid_until,
       s.last_edited_time,s.raw_properties_json FROM sources s
       JOIN active_data_sources d USING(data_source_id) WHERE s.page_id=? AND s.status='active'`);
+    // Keep older rows in SQLite on long pages. Pass later and unparseable
+    // candidates to the same millisecond comparison as page metadata.
+    this.blockEdits = db.prepare(`SELECT last_edited_time FROM blocks WHERE page_id=?
+      AND (julianday(last_edited_time)<=julianday(?)) IS NOT TRUE`);
   }
 
   review(filter: MemoryFilter, at: string, ids?: readonly string[], coreOnly = false) {
@@ -135,6 +140,18 @@ export class DecisionWindow {
     return checks;
   }
 
+  // Only for a visible page in the current read snapshot. Page metadata and
+  // child blocks can come from different moments in a paginated sync. Compare
+  // instants rather than ordering strings with different UTC offsets.
+  editedAfter(id: string, edited: string, at: string) {
+    const limit = Date.parse(at);
+    if (Date.parse(edited) > limit) return true;
+    for (const row of this.blockEdits.iterate(id, new Date(limit).toISOString())) {
+      if (Date.parse(String(row.last_edited_time)) > limit) return true;
+    }
+    return false;
+  }
+
   // Called only after the normal permission, tier and time filters.
   describe(id: string, at: string) {
     const page = this.selected.get(id);
@@ -151,7 +168,7 @@ export class DecisionWindow {
       ...(typeof page.valid_until === 'string' && at >= page.valid_until
         ? { historical_only: true }
         : {}),
-      ...(String(page.last_edited_time) > at
+      ...(this.editedAfter(id, String(page.last_edited_time), at)
         ? { edited_after_as_of: true, historical_wording: 'unverified' }
         : {}),
     };
