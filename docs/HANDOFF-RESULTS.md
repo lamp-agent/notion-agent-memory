@@ -343,6 +343,22 @@ We reopened the saved outputs from all 56 runs, including failed calls. Two earl
 
 The newer build showed more text, especially on the second read. Read bytes exclude the prompt, tool descriptions and denials. The client reported usage for all 56 runs. Caching, errors and generation can all vary. These results cannot isolate the effect of a particular code change or predict a future bill.
 
+### Recalculate the public counts offline
+
+From this checkout with Node.js 24.22.1 or newer, run
+
+```sh
+node scripts/report-handoff.mjs > public-comparison.json
+```
+
+This [report](../scripts/report-handoff.mjs) reads only the bundled [56 public summaries](../scripts/handoff/public-9decf5a.jsonl) in execution order. It needs no installation, model, credentials or network. Each line is one reduced public result. The script checks the exact file digest and pairs adjacent results with the same scenario, index and profile, regardless of execution order. It rejects missing data or changes to this sample.
+
+- `groups.all` covers the 28 pairs. The other groups split these same pairs by case, index or profile. Within `paired`, `gain` and `loss` favor the newer and earlier builds respectively. `both` and `neither` count joint successes and failures.
+- `action` and `clarify` each give the number passed followed by the total. `delivered` counts a saved result. `verified` counts reconciled transcripts. `passed` is the final grade. For the newer build those counts were 28, 27 and 26.
+- `flags` counts findings in the saved files, even on a failed call. `reasons` counts one primary verdict per run. Never add flags to the failure count.
+
+The replay recomputes the tables using the recorded public verdicts. It cannot regrade a quotation without the original source and transcript. No held-out tasks, raw prompts, replies or Notion identifiers are included.
+
 ### Reproduce one public pair
 
 Build the [newer source](https://github.com/lamp-agent/notion-agent-memory/tree/9decf5a3a7ce895bdb8d1e536696ed3b266658d1) and a separate trusted checkout of [the earlier source](https://github.com/lamp-agent/notion-agent-memory/tree/42988c16a78dac7686d58269b3ee7255144d357c) at `../memory-earlier`. Use the newer checkout for both commands. The [client requirements](HANDOFF.md#run-a-real-client) apply. These commands send synthetic data to the model provider and may incur charges. The displayed model name must be available to your client.

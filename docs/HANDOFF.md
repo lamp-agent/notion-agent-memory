@@ -130,7 +130,7 @@ Record individual failures as well as successes. Compare each client and index m
 
 ## 中文
 
-查看[独立交接记录](HANDOFF-RESULTS.md)和[七个公开案例的配对对照](HANDOFF-RESULTS.md#public-development-comparison)。公开案例分别用两种索引和两种请求配置重复测试，不计入独立验收。
+查看[独立交接记录](HANDOFF-RESULTS.md)和[七个公开案例的配对对照](HANDOFF-RESULTS.md#public-development-comparison)。公开案例分别用两种索引和两种请求配置重复测试，不计入独立验收。从源码目录运行 `node scripts/report-handoff.mjs`，可以[离线复算 28 组对照](HANDOFF-RESULTS.md#recalculate-the-public-counts-offline)，无需启动客户端。
 
 在源码目录构建后运行 `npm run bench:handoff`，会用本机临时模拟库验证两个会话之间的交接。第一轮会话建立决定，模拟编辑者修改日期，第二轮分别沿用原索引和从头同步。默认只检查协议，不会启动模型，也不访问你的 Notion。
 
