@@ -95,6 +95,13 @@ function inspect(raw: unknown, side: 'prior' | 'successor', issues: Issue[]): Me
   }
 }
 
+/** Never derive a boundary from a range, a truncated relation or a rounded instant. */
+export function decisionEdition(raw: unknown, side: 'prior' | 'successor') {
+  const issues: Issue[] = [];
+  const fields = inspect(raw, side, issues);
+  return issues.length ? undefined : fields;
+}
+
 export function reviewDecision(row: Pair) {
   const issues: Issue[] = [];
   const old = inspect(row.prior_properties, 'prior', issues);

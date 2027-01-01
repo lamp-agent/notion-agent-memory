@@ -428,9 +428,15 @@ export class SqliteStore {
     const sourceId = normalizeId(source.data_source_id);
     const paths = headingPaths(page.blocks);
     const previous = this.stmt(
-      'SELECT s.status,s.valid_from,s.raw_properties_json,s.content_hash,s.last_edited_time,s.trust_tier,s.trust_provisional FROM sources s JOIN active_data_sources d USING(data_source_id) WHERE s.page_id=?',
+      'SELECT s.status,s.data_source_id,s.scope,s.valid_from,s.raw_properties_json,s.content_hash,s.last_edited_time,s.trust_tier,s.trust_provisional FROM sources s JOIN active_data_sources d USING(data_source_id) WHERE s.page_id=?',
     ).get(pageId) as
-      | (PriorTrust & { status: string; valid_from: string; raw_properties_json: string })
+      | (PriorTrust & {
+          status: string;
+          data_source_id: string;
+          scope: string;
+          valid_from: string;
+          raw_properties_json: string;
+        })
       | undefined;
     const restored = previous?.status === 'archived';
     const propertiesJson = JSON.stringify(source.raw_properties);
@@ -482,7 +488,9 @@ export class SqliteStore {
     this.decisionDates.observe(
       pageId,
       page,
-      previous?.status === 'active' ? previous.valid_from : undefined,
+      previous?.data_source_id === sourceId && previous.scope === source.scope
+        ? previous.valid_from
+        : undefined,
     );
     this.stmt('UPDATE sources SET sync_revision=sync_revision+1 WHERE page_id=?').run(pageId);
     this.chunks.text(pageId, null, '[]', source.title, {
@@ -686,7 +694,7 @@ export class SqliteStore {
       revision ?? null,
     ).changes;
     if (changed) {
-      this.decisionDates.forgetEdition(id);
+      this.decisionDates.withdraw(id);
       this.stmt('DELETE FROM content_chunks WHERE page_id=?').run(id);
       this.assets.archivePage(id);
     }
