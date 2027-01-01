@@ -326,7 +326,7 @@ export function registerMemoryTools(
     {
       description:
         (explicit
-          ? 'Look up recorded decisions before choosing a value, applying a rule or citing a page. Use this client’s binding or the exact selected scope. Ask if neither is available. Pass the business time in as_of_iso for dated decisions. Check decision_checks even with no hits. Ask about unresolved conflicts or missing evidence before acting. Use short topic keywords. For multilingual notes combine the original terms and their translations, including English equivalents for Chinese terms. '
+          ? 'Check project decisions before using a value, applying a rule or citing a page. Even a plausible draft may rely on a withdrawn decision. Use this client’s binding or the exact selected scope. Ask if neither is available. Pass the business time in as_of_iso for dated decisions. Check decision_checks even with no hits. Ask about unresolved conflicts or missing evidence before acting. Use short topic keywords. For multilingual notes combine the original terms and their translations, including English equivalents for Chinese terms. '
           : '') +
         'Recall valid memories with citations. L0 gives headers, L1 (default) overviews with possible supporting_passages, L2 full detail, auto_budget mixed levels within max_tokens. Use pin_sources for reusable expand arguments. Request history to inspect lineage. Current context_query checks reminders. Reinforcement updates local counters by default.',
       inputSchema: recallInput,

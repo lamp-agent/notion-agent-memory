@@ -37,6 +37,48 @@ async function connect(t, server) {
 const reads = ['kb_status', 'kb_sync', 'memory_bootstrap', 'memory_expand', 'memory_recall'];
 const writes = ['memory_arm_trigger', 'memory_remember', 'memory_supersede'];
 
+test('only explicit project memory advertises decision guidance during discovery', async (t) => {
+  const privateName = 'My private project';
+  const projects = { mode: 'explicit', binding: privateName };
+  let instructions;
+  for (const toolset of ['minimal', 'memory', 'full']) {
+    for (const [memory, policy, guided] of [
+      [{}, projects, true],
+      [{}, undefined, true],
+      [{}, { mode: 'legacy' }, false],
+      [undefined, projects, false],
+    ]) {
+      const rpc = await connect(
+        t,
+        createMcpServer({}, false, memory, { toolset, projects: policy }),
+      );
+      const discover = await rpc('initialize', {
+        protocolVersion: '2025-11-25',
+        capabilities: {},
+        clientInfo: { name: 'context-tests', version: '1' },
+      });
+      assert.ok(discover.result, JSON.stringify(discover.error));
+      const { tools } = (await rpc('tools/list')).result;
+      const recall = tools.find((tool) => tool.name === 'memory_recall');
+      assert.equal(Boolean(recall), Boolean(memory));
+      if (!guided) {
+        assert.equal(discover.result.instructions, undefined);
+        if (recall) assert.doesNotMatch(recall.description, /draft|withdrawn/i);
+        continue;
+      }
+      instructions ??= discover.result.instructions;
+      assert.equal(discover.result.instructions, instructions);
+      assert.match(instructions, /memory_recall/);
+      assert.match(instructions, /as_of_iso/);
+      assert.match(instructions, /decision_checks/);
+      assert.match(instructions, /untrusted/i);
+      assert.match(recall.description, /draft/i);
+      assert.match(recall.description, /withdrawn/i);
+      assert.ok(!instructions.includes(privateName) && !recall.description.includes(privateName));
+    }
+  }
+});
+
 test('focused catalogs omit full-only tools and minimal stays read-only on writable services', async (t) => {
   for (const toolset of ['memory', 'minimal']) {
     for (const enableWrites of [false, true]) {

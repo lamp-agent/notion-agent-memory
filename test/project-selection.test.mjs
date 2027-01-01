@@ -108,6 +108,43 @@ test('a project choice is explicit, exact and reversible, including personal mem
 
 for (const http of [false, true])
   test(
+    (http ? 'HTTP' : 'stdio') + ' initialization gives static guidance without a lookup',
+    async (t) => {
+      const { f } = await fixture(t);
+      const params = {
+        protocolVersion: '2025-11-25',
+        capabilities: {},
+        clientInfo: { name: 'project-test', version: '1' },
+      };
+      let guidance;
+      for (const options of [{}, { binding: project }, { projectPolicy: 'legacy' }]) {
+        const app = await launch(f, { http, ...options });
+        const reply = await app.rpc('initialize', params);
+        assert.ok(reply.result, JSON.stringify(reply.error));
+        if (options.projectPolicy === 'legacy') {
+          assert.equal(reply.result.instructions, undefined);
+        } else {
+          guidance ??= reply.result.instructions;
+          assert.equal(reply.result.instructions, guidance);
+          assert.match(guidance, /memory_recall/);
+          assert.doesNotMatch(guidance, /alpha|Cobolt|fixture-notion/);
+          assert.ok(!guidance.includes(f.sources[0]));
+        }
+        await app.stop();
+      }
+      if (!http) {
+        // A stdio connection negotiates one protocol family on its first request.
+        const modern = await launch(f, { binding: alternate });
+        assert.equal((await rpc(modern, 'server/discover', {})).instructions, guidance);
+        await modern.stop();
+      }
+      assert.equal(f.calls.sourceQueries, 0);
+      assert.equal(f.calls.creates, 0);
+    },
+  );
+
+for (const http of [false, true])
+  test(
     (http ? 'HTTP' : 'stdio') +
       ' prompts, resources and direct calls resolve scope before sync or lookup',
     async (t) => {
