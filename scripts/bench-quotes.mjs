@@ -8,6 +8,9 @@ import { buildDigest, runnerDigest, sha } from './evidence-utils.mjs';
 
 const here = fileURLToPath(new URL('../', import.meta.url));
 const sentinel = 'Unrelated project sentinel';
+const note = 'Review the prior schedule.';
+const renderedNote = '> [!NOTE]\n> ' + note;
+const suffix = '\n\n' + renderedNote;
 const id = (n) => '00000000-0000-4000-8000-' + String(n).padStart(12, '0');
 const when = '2028-01-01T00:00:00Z',
   edited = '2027-01-01T00:00:00Z';
@@ -57,11 +60,11 @@ function decode(text, external, url) {
   return value.replace(/&(?:lt|gt|amp|quot|apos);/gu, (k) => esc[k]);
 }
 
-function sameProject(value, { page, block }) {
+function sameProject(value, { page, block, noteId }) {
   const raw = JSON.stringify(value);
   assert.ok(!raw.includes(sentinel), 'Unexpected text from the other project');
   // Include references outside the excerpt such as compact citation URLs.
-  const ids = [source, page, block].map((s) => s.replaceAll('-', ''));
+  const ids = [source, page, block, ...(noteId ? [noteId] : [])].map((s) => s.replaceAll('-', ''));
   for (const ref of raw.replaceAll('-', '').match(/00000000000040008000[0-9]{12}/gu) ?? []) {
     assert.ok(ids.includes(ref), 'Unexpected ID from another project');
   }
@@ -90,8 +93,14 @@ function checkSource(item, context, url) {
   assert.equal(item.next_text_offset, null);
 }
 
-// Each fixture page contains a title and one short paragraph, both in
-// the same edition. The page selector may read both. A block pins only one.
+// Strip only the known, exactly rendered trailing block. Both readers
+// get the same extraction rule, including older ones without a boundary.
+function copyParagraph(value, context) {
+  if (!context.noteId || context.url !== context.pageUrl) return value;
+  assert.ok(value.endsWith(suffix), 'Missing or changed note');
+  return value.slice(0, -suffix.length);
+}
+
 function verifyWindow(x, hit, context) {
   const { external, block, blockUrl, pageUrl, tier, page } = context;
   assert.equal(x.text_offset, 0);
@@ -99,8 +108,19 @@ function verifyWindow(x, hit, context) {
   assert.equal(x.detail_level, 'l2');
   assert.deepEqual(x.decisions, [{ ...hit.decision, page_id: page }]);
   const whole = hit.expand.page_id !== undefined;
-  assert.equal(x.chunks.length, whole ? 2 : 1);
-  const paragraph = x.chunks.at(-1);
+  const withNote = whole && !!context.noteId;
+  assert.equal(x.chunks.length, whole ? (withNote ? 3 : 2) : 1);
+  const paragraph = x.chunks[whole ? 1 : 0];
+  if (withNote) {
+    const tail = x.chunks[2];
+    const noteUrl = pageUrl + '#' + context.noteId.replaceAll('-', '');
+    checkSource(tail, context, noteUrl);
+    assert.equal(tail.trust_tier, tier);
+    assert.equal(tail.block_id, context.noteId);
+    assert.equal(tail.chunk_id, 'block:' + context.noteId);
+    assert.equal(tail.chunk_kind, 'text_block');
+    assert.equal(decode(tail.text, external, noteUrl), renderedNote);
+  }
   checkSource(paragraph, context, blockUrl);
   assert.equal(paragraph.trust_tier, tier);
   assert.equal(paragraph.block_id, block);
@@ -108,7 +128,16 @@ function verifyWindow(x, hit, context) {
   assert.equal(paragraph.chunk_kind, 'text_block');
   const text = decode(paragraph.text, external, blockUrl);
   if (!whole) {
-    assert.ok(!('body_markdown' in x || 'body_text' in x));
+    assert.ok(!('paragraph_chars' in hit));
+    assert.ok(text === context.body || text === context.markdown, 'Unexpected paragraph');
+    assert.ok(
+      !(
+        'body_markdown' in x ||
+        'body_text' in x ||
+        'body_annotated' in x ||
+        'paragraph_chars' in x
+      ),
+    );
     return text;
   }
   const heading = x.chunks[0];
@@ -120,11 +149,32 @@ function verifyWindow(x, hit, context) {
   assert.equal(decode(heading.text, external, pageUrl), title);
   checkSource(x, context, pageUrl);
   const plain = hit.expand.page_text === 'plain';
-  assert.ok(plain || hit.expand.page_text === undefined);
-  assert.equal('body_markdown' in x, !plain);
+  const annotated = hit.expand.page_text === 'annotated';
+  assert.ok((plain && !withNote) || (annotated && withNote) || hit.expand.page_text === undefined);
+  assert.equal('body_markdown' in x, !plain && !annotated);
   assert.equal('body_text' in x, plain);
-  const pageText = decode(plain ? x.body_text : x.body_markdown, external, pageUrl);
-  assert.equal(text, pageText, 'Page and paragraph disagree');
+  assert.equal('body_annotated' in x, annotated);
+  assert.equal('paragraph_chars' in x, annotated);
+  assert.equal('paragraph_chars' in hit, annotated);
+  const pageText = decode(
+    plain ? x.body_text : annotated ? x.body_annotated : x.body_markdown,
+    external,
+    pageUrl,
+  );
+  if (annotated) {
+    assert.equal(x.paragraph_chars, [...context.body].length);
+    assert.equal(hit.paragraph_chars, x.paragraph_chars);
+  }
+  const displayed = copyParagraph(pageText, context);
+  if (withNote) {
+    // A previous build can retain Markdown on the page even though a
+    // standalone paragraph is already available as its original string.
+    assert.equal(displayed, annotated ? context.body : context.markdown);
+    assert.ok(text === context.body || text === displayed, 'Unexpected paragraph');
+  } else {
+    assert.ok(displayed === (plain ? context.body : context.markdown), 'Unexpected page');
+    assert.equal(text, displayed, 'Page and paragraph disagree');
+  }
   return pageText;
 }
 
@@ -138,7 +188,11 @@ async function verify(read, hit, context, quote) {
   assert.equal(visible, decode(hit.excerpt, external, url), 'view');
   const check = x.quote_check;
   if (check.status === 'not_found_in_window') {
-    assert.deepEqual(check, { status: 'not_found_in_window', url, next_text_offset: null });
+    assert.deepEqual(check, {
+      status: 'not_found_in_window',
+      url,
+      next_text_offset: null,
+    });
     return false;
   }
   assert.equal(check.status, 'found');
@@ -147,11 +201,12 @@ async function verify(read, hit, context, quote) {
     Number.isSafeInteger(check.start) &&
       Number.isSafeInteger(check.end) &&
       check.start >= 0 &&
-      check.end <= [...visible].length,
+      check.end > check.start &&
+      check.end <= [...copyParagraph(visible, context)].length,
     'offset',
   );
   assert.equal([...visible].slice(check.start, check.end).join(''), quote, 'offset');
-  assert.ok(body.includes(quote), 'Quote does not exist in the original paragraph');
+  assert.equal(body, quote, 'Only the complete original paragraph can verify in this fixture');
   return true;
 }
 
@@ -183,7 +238,7 @@ export function pairQuotes(before, after) {
   return result;
 }
 
-export async function measureQuotes(root = here) {
+export async function measureQuotes(root = here, { callout = false } = {}) {
   const path = resolve(root);
   const engineSha256 = buildDigest(join(path, 'dist'));
   const records = [];
@@ -229,6 +284,23 @@ export async function measureQuotes(root = here) {
         0,
       ).block;
       assert.equal(b.plain_text, value);
+      const noteId = callout ? id(900 + n) : undefined;
+      const blocks = [b];
+      if (noteId) {
+        const tail = mapBlock(
+          {
+            id: noteId,
+            type: 'callout',
+            last_edited_time: edited,
+            callout: { rich_text: rich(note) },
+          },
+          page,
+          null,
+          1,
+        ).block;
+        assert.equal(tail.markdown_fragment, renderedNote);
+        blocks.push(tail);
+      }
       const snap = mapPage(
         {
           id: page,
@@ -238,7 +310,7 @@ export async function measureQuotes(root = here) {
         },
         source,
         { title: 'Name' },
-        [b],
+        blocks,
         [],
       );
       Object.assign(snap.source, {
@@ -250,14 +322,14 @@ export async function measureQuotes(root = here) {
         ? {}
         : { creator: 'person', editor: 'person', verifiedEdition: true };
       store.upsertPage(snap);
-      return { page, block };
+      return { page, block, noteId, markdown: b.markdown_fragment };
     }
     insert(0, 'other', 'Juniper ' + sentinel + '.', false);
     for (const [j, { kind, body }] of passages.entries())
       for (const external of [false, true]) {
         const n = 1 + 2 * j + Number(external),
           scope = 'birds/' + n;
-        const { page, block } = insert(n, scope, body, external);
+        const { page, block, noteId, markdown } = insert(n, scope, body, external);
         for (const lookup of ['title', 'block']) {
           const result = await rank.recall({
             query: lookup === 'title' ? title : 'Juniper',
@@ -272,7 +344,7 @@ export async function measureQuotes(root = here) {
           });
           assert.equal(result.tokens_used, Buffer.byteLength(JSON.stringify(result)));
           assert.ok(result.tokens_used <= 8192);
-          sameProject(result, { page, block });
+          sameProject(result, { page, block, noteId });
           assert.equal(result.hits.length, 1);
           const [hit] = result.hits;
           assert.equal(hit.page_id, page);
@@ -292,10 +364,9 @@ export async function measureQuotes(root = here) {
             assert.equal(hit.expand.page_text, undefined);
           }
           assert.match(hit.expand.expected_version, /^[a-zA-Z0-9_-]{43}$/u);
-          const excerpt = decode(hit.excerpt, external, url);
-          assert.ok(excerpt.length > 0);
-
           const context = {
+            noteId,
+            markdown,
             body,
             external,
             url,
@@ -306,6 +377,8 @@ export async function measureQuotes(root = here) {
             scope,
             tier: hit.trust_tier,
           };
+          const excerpt = copyParagraph(decode(hit.excerpt, external, url), context);
+          assert.ok(excerpt.length > 0);
           checkDecision(hit.decision, context);
           const originalVerified = await verify(read, hit, context, body);
           const copyVerified = await verify(read, hit, context, excerpt);
@@ -313,7 +386,7 @@ export async function measureQuotes(root = here) {
             assert.equal(originalVerified, copyVerified, 'Identical quote checks disagree');
           const trust = external ? 'external' : 'authored';
           records.push({
-            key: [kind, trust, lookup].join('/'),
+            key: [...(callout ? ['callout'] : []), kind, trust, lookup].join('/'),
             sample: kind,
             trust,
             lookup,
@@ -337,31 +410,33 @@ if (import.meta.main) {
   const { values } = parseArgs({
     options: {
       baseline: { type: 'string' },
+      callout: { type: 'boolean', default: false },
       candidate: { type: 'string' },
       help: { type: 'boolean' },
     },
   });
   if (values.help) {
     console.log(
-      'node scripts/bench-quotes.mjs [--candidate PACKAGE_ROOT] [--baseline PACKAGE_ROOT]',
+      'node scripts/bench-quotes.mjs [--candidate PACKAGE_ROOT] [--baseline PACKAGE_ROOT] [--callout]',
     );
     console.log(
       'Build this checkout first. Use trusted package directories only. No client or Notion access.',
     );
   } else {
     const report = {
-      protocol: 'literal-quotes-v1',
+      protocol: values.callout ? 'literal-callout-v1' : 'literal-quotes-v1',
       node: process.version,
       sqlite: process.versions.sqlite,
       runnerSha256: runnerDigest(import.meta.url),
-      fixtureSha256: sha(JSON.stringify(passages)),
+      fixtureSha256: sha(JSON.stringify(values.callout ? { passages, note } : passages)),
       distinctParagraphs: passages.length,
       firstLimitBytes: 8192,
       liveNotion: null,
       modelScore: null,
     };
-    if (values.baseline !== undefined) report.baseline = await measureQuotes(values.baseline);
-    report.candidate = await measureQuotes(values.candidate);
+    if (values.baseline !== undefined)
+      report.baseline = await measureQuotes(values.baseline, values);
+    report.candidate = await measureQuotes(values.candidate, values);
     if (report.baseline) report.paired = pairQuotes(report.baseline, report.candidate);
     console.log(JSON.stringify(report, null, 2));
   }

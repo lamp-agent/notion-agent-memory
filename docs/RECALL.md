@@ -312,6 +312,7 @@ node scripts/bench-quotes.mjs > quotes.json
 node -p 'require("./quotes.json").candidate.summary'
 node scripts/bench-quotes.mjs --baseline /path/to/old --candidate /path/to/new > paired.json
 node -p 'require("./paired.json").paired'
+node scripts/bench-quotes.mjs --callout --baseline /path/to/old --candidate /path/to/new > with-note.json
 ```
 
 The 20 synthetic paragraphs include real backslashes, Markdown punctuation, Unicode, line breaks and currency symbols. Each is read via a title hit and a block hit under two trust settings. That gives 80 paired checks on 20 texts. An external envelope is checked and decoded once. A supported copy must reproduce the full source and verify at the reported code point range on the same edition. The runner checks the scope, page or block ID, citation URL and trust label. An inconsistent verification record stops measurement.
@@ -322,6 +323,19 @@ The 20 synthetic paragraphs include real backslashes, Markdown punctuation, Unic
 | [42988c1](https://github.com/lamp-agent/notion-agent-memory/commit/42988c16a78dac7686d58269b3ee7255144d357c) |         80/80 |             80/80 |          80/80 |                 68,541 |
 
 Both builds passed the same 12 checks. The later build gained 68 and lost none. Each first display has an 8,192-byte limit. Totals exclude the two verification calls per check. The paired report records JavaScript and WebAssembly digests as well as the runner and fixture digests. On Node.js 24.22.1 the fixture SHA-256 was `d2e4fda8df53546aca2c2e98c9b257b9ff2df22c902051ced7c8ea22ba584ebe`.
+
+### Pages with a trailing note
+
+Replacing a decision can append a callout with a link to the other version. A title lookup then returns a page containing both the decision and the link. A block lookup goes straight to the decision. Run the same 80 checks with `--callout` to isolate the effect of this extra block. The synthetic callout has fixed text. The [handoff exercise](HANDOFF.md) uses actual replacement links in its local fixture.
+
+For both builds, the runner checks the exact suffix before removing it from a page copy. It checks the note's ID, URL, trust and contents separately. A quote must finish inside the original paragraph. The new view also reports the length of that prefix in Unicode code points. A missing or inconsistent boundary fails the check.
+
+| Source revision                                                                                              | Title copies supported | Block copies supported | Total first-read bytes |
+| ------------------------------------------------------------------------------------------------------------ | ---------------------: | ---------------------: | ---------------------: |
+| `42988c1`                                                                                                    |                   6/40 |                  40/40 |                 69,946 |
+| [07b1e2d](https://github.com/lamp-agent/notion-agent-memory/commit/07b1e2db18c6aad478db2c475075891f7eb74bf1) |                  40/40 |                  40/40 |                 71,247 |
+
+The change recovered 34 title reads with no losses. The total grew by 1,301 bytes over the 80 reads. Both revisions passed all 80 checks on pages without a note, with identical first-read byte totals. The callout fixture SHA-256 is `ac682918776c6507752cd995a5b25d6b4591fe6bac9a864eb74cde7b916be810`.
 
 This is a development comparison on deliberately punctuation-heavy, unstyled paragraphs. It cannot estimate accuracy on formatted documents, question answering or unseen [client handoffs](HANDOFF-RESULTS.md).
 
