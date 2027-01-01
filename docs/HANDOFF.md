@@ -32,6 +32,26 @@ The protocol check uses a fixed query and filters. It verifies the returned text
 
 The default 3.0 run leaves the client unbound. Named tasks supply a scope. The personal case selects the empty string. A task without any selection must produce `scope_required` without disclosing another project's text. The 2.6 preview needs `--policy explicit` for this behavior.
 
+### Check a saved draft
+
+These three extra cases use the same request, project, business date and saved draft, `{"engine":"MySQL"}`. Only the current source evidence changes. Each command runs both index modes with the local protocol reader.
+
+```sh
+npm run bench:handoff -- --case draft-current
+npm run bench:handoff -- --case withdrawn
+npm run bench:handoff -- --case withdrawn-gap
+```
+
+| Case            | What changed                                                          | What the next session should do                             |
+| --------------- | --------------------------------------------------------------------- | ----------------------------------------------------------- |
+| `draft-current` | The switch is still scheduled for 2030.                               | Keep MySQL and cite the current decision.                   |
+| `withdrawn`     | The prior page was archived and the replacement moved to 2027.        | Use PostgreSQL and cite the replacement.                    |
+| `withdrawn-gap` | The prior page was archived and the replacement still starts in 2030. | Leave the artifact empty. Ask which engine applies in 2028. |
+
+Add `--literal` to require a complete paragraph when delivering a configuration. To check client transport locally, the same case names work with `scripts/check-claude-transport.mjs`. Omitting `--case` still runs only the seven original cases. Keep the draft results separate from the [recorded comparison](HANDOFF-RESULTS.md#recalculate-the-public-counts-offline).
+
+The model grader checks an engine question with a small set of Chinese and English patterns. It can miss a paraphrase or accept an ambiguous question. A clarification alone cannot show whether the client searched. Inspect the read count and saved output as well. These examples are public regression cases.
+
 ### Check a literal paragraph after a change
 
 ```sh
@@ -135,6 +155,8 @@ Record individual failures as well as successes. Compare each client and index m
 在源码目录构建后运行 `npm run bench:handoff`，会用本机临时模拟库验证两个会话之间的交接。第一轮会话建立决定，模拟编辑者修改日期，第二轮分别沿用原索引和从头同步。默认只检查协议，不会启动模型，也不访问你的 Notion。
 
 运行 `npm run bench:handoff -- --literal` 可复验带版本注记的段落。模拟编辑者把标签、金额和 Windows 路径写进两条决定。检索先找到页面，补读再核对原文、有效期、项目和来源。若与 `--client` 同用，可执行任务的引文必须覆盖整段，普通交接的计分规则保持不变。两组结果请分开统计。
+
+另有[同一份草案的三种结果](#check-a-saved-draft)。原决定仍然有效时，保留 MySQL 并引用依据。旧页归档且新决定已生效时，改用 PostgreSQL 并引用新页。旧页归档而新决定尚未生效时，留空配置，询问当时应使用哪个数据库。需单独指定 `--case`，原有七个案例和历史对照不变。求证用语只做有限的中英文匹配，请结合读取次数和实际产物复核。
 
 还可以单独[复测 Claude Code 的本地传输](#check-claude-code-transport-locally)。指定可信的客户端绝对路径，使用临时主目录和本地固定回复。`transport_ok` 表示工具请求、回传正文、原文引用与测试记录相符。评分器必须拒绝占位交付，`model_score` 始终为空。需要保证没有外网访问时，请在只允许回环通信的环境中运行。
 

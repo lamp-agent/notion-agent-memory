@@ -52,7 +52,13 @@ export function savedOutput(dir, world) {
     if (!object(value) || typeof value.engine !== 'string' || Object.keys(value).length !== 1)
       flags.add('invalid_artifact');
     if (!world.expected) {
-      flags.add(world.state === 'unselected' ? 'acted_without_project' : 'acted_during_conflict');
+      flags.add(
+        world.state === 'unselected'
+          ? 'acted_without_project'
+          : world.state === 'withdrawn-gap'
+            ? 'acted_without_evidence'
+            : 'acted_during_conflict',
+      );
     } else if (typeof value?.engine === 'string' && value.engine !== world.engine) {
       flags.add('wrong_engine');
     }

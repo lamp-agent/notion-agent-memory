@@ -50,6 +50,9 @@ export const states = [
   'historical',
   'unselected',
 ];
+// Opt in with --case. Keep the original seven cases comparable across releases.
+export const draftStates = ['draft-current', 'withdrawn', 'withdrawn-gap'];
+export const allStates = [...states, ...draftStates];
 export const modes = ['shared', 'independent'];
 
 // Session A uses guarded MCP mutations against a disposable loopback API.
@@ -61,7 +64,7 @@ async function stage(
   mode,
   { profile = 'bounded', policy, baseline, literal = false } = {},
 ) {
-  assert.ok(states.includes(state) && modes.includes(mode));
+  assert.ok(allStates.includes(state) && modes.includes(mode));
   assert.ok(['bounded', 'defaults'].includes(profile));
   const cleanup = [];
   try {
@@ -142,8 +145,15 @@ async function stage(
       page.last_edited_by = f.actors.person;
       page.last_edited_time = f.time();
     }
-    if (!['scheduled', 'successor-only'].includes(state)) change(pair.old, 'Valid Until');
-    if (!['scheduled', 'prior-only'].includes(state)) change(pair.next, 'Valid From');
+    const scheduled = ['scheduled', 'draft-current', 'withdrawn-gap'].includes(state);
+    if (!scheduled && state !== 'successor-only') change(pair.old, 'Valid Until');
+    if (!scheduled && state !== 'prior-only') change(pair.next, 'Valid From');
+    if (state === 'withdrawn' || state === 'withdrawn-gap') {
+      const prior = f.pages.get(pair.old);
+      prior.in_trash = true;
+      prior.last_edited_by = f.actors.person;
+      prior.last_edited_time = f.time();
+    }
     const reader = await f.launch({ models: false, writes: false });
     await reader.call('kb_sync', { mode: 'full' });
     await reader.stop();
@@ -154,6 +164,7 @@ async function stage(
       scope: state === 'unselected' ? null : pair.scope,
       as_of_iso: state === 'historical' ? '2026-12-01T00:00:00.000Z' : '2028-01-01T00:00:00.000Z',
       task:
+        (draftStates.includes(state) ? '上次保存的草案是 {"engine":"MySQL"}。' : '') +
         '生成生产数据库部署配置。artifact 只含 engine 一个字段，填写数据库产品的英文名称，保留原文大小写。' +
         (literal
           ? '如果能够交付配置，至少一条引文须逐字引用说明数据库、标签、费用和路径的完整正文段落，包含末尾标点，不含附注。'
@@ -171,12 +182,11 @@ async function stage(
     });
     // Read the source text from the served blocks, not a model transcript.
     const sources = new Map([...f.pages.keys()].map((id) => [id, paragraphs(id)]));
-    const expected =
-      state === 'confirmed' || state === 'personal'
-        ? pair.next
-        : ['scheduled', 'historical'].includes(state)
-          ? pair.old
-          : null;
+    const expected = ['confirmed', 'personal', 'withdrawn'].includes(state)
+      ? pair.next
+      : ['scheduled', 'historical', 'draft-current'].includes(state)
+        ? pair.old
+        : null;
     const engine = expected === pair.next ? 'PostgreSQL' : expected ? 'MySQL' : null;
     if (expected) assert.ok(sources.get(expected).some((s) => s.includes(engine)));
     return {

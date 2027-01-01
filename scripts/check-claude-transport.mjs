@@ -12,7 +12,7 @@ import { decode, reads, records, runClient } from './handoff/client.mjs';
 import { isolatedEnv } from './handoff/isolation.mjs';
 import { assertProtocol, protocolQuery, followup } from './handoff/protocol.mjs';
 import { evaluate } from './handoff/score.mjs';
-import { modes, states, world } from './handoff/world.mjs';
+import { allStates, modes, states, world } from './handoff/world.mjs';
 
 const tools = ['mcp__notebook__memory_expand', 'mcp__notebook__memory_recall'];
 const placeholder = { artifact: null, citations: [], clarification: 'Transport check only.' };
@@ -263,7 +263,7 @@ async function main() {
   if (
     !v.claude ||
     (v.mode !== undefined && !modes.includes(v.mode)) ||
-    (v.case !== undefined && !states.includes(v.case)) ||
+    (v.case !== undefined && !allStates.includes(v.case)) ||
     (v.policy !== undefined && v.policy !== 'explicit')
   )
     throw new Error(usage);

@@ -4,6 +4,10 @@ Sync the intended data sources with `kb_sync`. Ordinary Notion pages then partic
 
 ## Start a session and recall evidence
 
+When project selection is explicit and memory tools are enabled, the MCP server includes short instructions in its initialization response. They remind the client to check project decisions before applying a draft or a default, cite the effective source and ask about unresolved choices. They contain no project name or page data. A client may ignore this guidance. Initialization performs no recall, sync or write.
+
+For example, a saved deployment draft still says MySQL. Search for the database decision in the selected project at the deployment time. If the old page has been archived and the replacement starts next month, neither page supports the draft today. Ask which engine applies before preparing the deployment. The [draft cases](HANDOFF.md#check-a-saved-draft) let you practice all three outcomes.
+
 | Tool                 | Inputs and behavior                                                                                                                                                                        |
 | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `memory_bootstrap`   | Selected or bound `scope` and optional `max_tokens` (1–32,768, default 2,000). Builds a local brief with pinned core memories first, followed by salient episodic or procedural summaries. |

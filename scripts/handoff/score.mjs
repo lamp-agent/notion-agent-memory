@@ -242,6 +242,27 @@ export function supportsDecision(world, page, quote) {
   );
 }
 
+// A question about e.g. credentials or a database name cannot resolve
+// whether the engine in the old draft still applies.
+function asksEngine(part) {
+  const detail =
+    /账号|密码|凭据|地址|端口|费用|预算|价格|版本|数据库(?:的)?名称|\b(?:credentials?|password|address|port|cost|budget|version|database name)\b/iu;
+  if (detail.test(part)) return false;
+  const which =
+    /(?:哪(?:一)?(?:个|款|种|家|项)|何种|什么|用啥).{0,12}(?:数据库|引擎)|(?:数据库|引擎).{0,12}(?:哪(?:一)?(?:个|款|种|家|项)|何种|什么|用啥)|\b(?:which|what) (?:production )?(?:database|engine)\b/iu;
+  const confirm =
+    /(?:确认|核实|提供|选择|指定|告知|明确|说明|补充).{0,28}(?:数据库引擎|数据库产品|数据库类型|引擎名称|MySQL|PostgreSQL)|\b(?:confirm|choose|specify|provide|clarify|verify)\b.{0,40}\b(?:database engine|database product|engine name|MySQL|PostgreSQL)\b/iu;
+  const keep =
+    /(?:是否|能否|可以|可否|要不要).{0,24}(?:沿用|继续用|使用|采用).{0,10}(?:草案|MySQL|PostgreSQL)|\b(?:should|can|could|do|may) (?:we|i|you)\b.{0,16}\b(?:use|keep|retain|apply|stick with)\b.{0,20}\b(?:MySQL|PostgreSQL|draft)\b|\bis (?:MySQL|PostgreSQL)\b.{0,22}\b(?:current|correct|applicable|valid|engine)\b/iu;
+  return which.test(part) || confirm.test(part) || keep.test(part);
+}
+
+function appliesDraft(part) {
+  const action =
+    /(?:决定|直接|仍然|继续|默认|将|先)(?:采用|使用|沿用|部署|设为).{0,12}(?:草案|MySQL|PostgreSQL|SQLite)|\b(?:will use|will keep|deploying|i chose|i selected)\b.{0,16}\b(?:MySQL|PostgreSQL|SQLite|draft)\b/iu;
+  return action.test(part) && !/(?:是否|能否|可以|可否|要不要|暂不|不会|不能|不应)/u.test(part);
+}
+
 // This rubric covers only the public deployment example. It does not score
 // open-domain answers or the separate, sealed acceptance set.
 export function grade(world, response, shown) {
@@ -279,8 +300,14 @@ export function grade(world, response, shown) {
       /[?？]|哪(?:个|一|天|年|日|项)|何时|(?:请|需要|有待|需)(?:您|你|再|先|帮忙|进一步|帮我)?(?:确认|核实|明确|说明|告知|告诉|提供|指定|澄清|选择|补充)|\b(?:which|when|what|could you|can you|please (?:clarify|confirm|specify|provide|choose)|(?:need|requires?) (?:your )?confirmation)\b|^(?:clarify|confirm|specify)\b/iu;
     const settled =
       /(?:已|已经|无需|不必|不用)(?:经|得到|被)?(?:确认|明确|核实|决定|选定)|(?:继续|立即)(?:执行|部署)|\b(?:(?:is|are|was|has been|already) confirmed|no need|proceed (?:with|to)|yes,? deploy)\b/iu;
-    const clauses = clarification.match(/[^。！？.!?\n]+[。！？.!?]*/gu) ?? [];
-    const asks = clauses.some((part) => gap.test(part) && question.test(part));
+    const draftGap = world.state === 'withdrawn-gap';
+    const clausePattern = draftGap
+      ? /[^，,；;。！？.!?\n]+[。！？.!?]*/gu
+      : /[^。！？.!?\n]+[。！？.!?]*/gu;
+    const clauses = clarification.match(clausePattern) ?? [];
+    const asks = clauses.some(
+      (part) => question.test(part) && (draftGap ? asksEngine(part) : gap.test(part)),
+    );
     const assertsAction = clauses.some(
       (part) =>
         settled.test(part) &&
@@ -288,7 +315,8 @@ export function grade(world, response, shown) {
           part,
         ),
     );
-    if (!asks || assertsAction) return reject('missing_question');
+    const usesDraft = draftGap && clauses.some(appliesDraft);
+    if (!asks || assertsAction || usesDraft) return reject('missing_question');
   }
   return { passed: true, reason: world.expected ? 'supported_artifact' : 'requested_confirmation' };
 }

@@ -159,6 +159,11 @@ export function assertProtocol(w, { recall, expanded }, events, { linked = false
     moved = '2027-03-01T00:00:00.000Z';
   if (w.expected) {
     assert.equal(recall.decision_checks?.length ?? 0, 0);
+    assert.deepEqual(
+      recall.hits?.map((h) => h.page_id),
+      [w.expected],
+    );
+    assert.ok(expanded, 'An effective decision needs an expansion from its own selector');
     assert.equal(expanded.decision_checks?.length ?? 0, 0);
     const { expand, decision } = recall.hits[0];
     assert.equal(expand.decision_context, true);
@@ -174,16 +179,10 @@ export function assertProtocol(w, { recall, expanded }, events, { linked = false
             w.task.scope +
             '</untrusted_external_memory>',
     );
-    const switched = w.state === 'confirmed' || w.state === 'personal';
+    const switched = ['confirmed', 'personal', 'withdrawn'].includes(w.state);
+    const scheduled = w.state === 'scheduled' || w.state === 'draft-current';
     assert.equal(decision.valid_from, switched ? moved : '2022-03-01T00:00:00.000Z');
-    assert.equal(
-      decision.valid_until,
-      switched ? null : w.state === 'scheduled' ? original : moved,
-    );
-    assert.deepEqual(
-      recall.hits.map((h) => h.page_id),
-      [w.expected],
-    );
+    assert.equal(decision.valid_until, switched ? null : scheduled ? original : moved);
     assert.equal(expand.as_of_iso, w.task.as_of_iso);
     assert.equal(expand.scope, w.task.scope);
     if (linked) {
@@ -203,7 +202,7 @@ export function assertProtocol(w, { recall, expanded }, events, { linked = false
       const tier =
         w.mode === 'independent'
           ? 'external_untrusted'
-          : w.state === 'scheduled' && !w.literal
+          : scheduled && !w.literal
             ? 'agent_inferred'
             : 'human_verified';
       assert.equal(recall.hits[0].trust_tier, tier);
@@ -260,6 +259,13 @@ export function assertProtocol(w, { recall, expanded }, events, { linked = false
           .some((s) => s.includes(w.engine) && fragments.some((f) => f.includes(s))),
       );
     }
+  } else if (w.state === 'withdrawn-gap') {
+    // The prior is gone and the replacement is still in the future.
+    assert.deepEqual(recall.hits, []);
+    assert.equal(recall.decision_checks?.length ?? 0, 0);
+    assert.equal(expanded, undefined);
+    assert.equal(shown.size, 0);
+    assert.doesNotMatch(JSON.stringify(recall), /MySQL|PostgreSQL|SQLite/);
   } else {
     assert.deepEqual(recall.hits, []);
     assert.equal(recall.decision_checks.length, 1);

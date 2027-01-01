@@ -2,7 +2,7 @@ import { parseArgs } from 'node:util';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
-import { modes, states, world } from './handoff/world.mjs';
+import { allStates, modes, states, world } from './handoff/world.mjs';
 import { runClient } from './handoff/client.mjs';
 import { check } from './handoff/protocol.mjs';
 import { evaluate } from './handoff/score.mjs';
@@ -24,13 +24,14 @@ const { values: opts } = parseArgs({
 });
 const help = `npm run bench:handoff
 npm run bench:handoff -- --case confirmed --mode independent --client codex
---case ${states.join('|')}
+--case ${allStates.join('|')}
 [--literal]
 --mode ${modes.join('|')}
 --client codex|claude [--model NAME] [--profile bounded|defaults]
 [--brief | --baseline PATH_TO_TRUSTED_BUILT_CHECKOUT | --policy explicit|legacy]
 
 Without --client, run the deterministic local protocol regression.
+Omitting --case runs the original seven cases. Drafts require an explicit case.
 An explicit client invokes your installed CLI and its configured model.
 This can incur charges. Choose one case and one mode per invocation.`;
 if (opts.help) {
@@ -40,7 +41,7 @@ if (opts.help) {
 const live = opts.client !== undefined;
 if (
   (live && (!['codex', 'claude'].includes(opts.client) || !opts.mode || !opts.case)) ||
-  (opts.case !== undefined && !states.includes(opts.case)) ||
+  (opts.case !== undefined && !allStates.includes(opts.case)) ||
   (opts.mode !== undefined && !modes.includes(opts.mode)) ||
   (opts.model !== undefined && (!live || !/^[a-z0-9][a-z0-9./:_-]*$/iu.test(opts.model))) ||
   !['bounded', 'defaults'].includes(opts.profile) ||
