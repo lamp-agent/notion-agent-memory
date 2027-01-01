@@ -14,7 +14,7 @@ import { recallQuery } from '../storage/recall-query.js';
 import { createFocusLocator, retrievalExcerptLength } from '../storage/segmenter.js';
 import { focusPreview, headerPreview, isLineText, type LinePreview } from './line-preview.js';
 import type { ConsumeAlerts, TriggeredAlert } from './prospective-memory.js';
-import { literalParagraphs, renderMemoryMarkdown } from '../notion/markdown-codec.js';
+import { literalPage, renderMemoryMarkdown } from '../notion/markdown-codec.js';
 import { expansionFor, type EvidenceFilter, type SourcePins } from './evidence.js';
 
 export type DetailLevel = 'l0' | 'l1' | 'l2' | 'auto_budget';
@@ -143,7 +143,7 @@ function display(
   level: Level,
   rows: Map<string, DisclosureRow>,
   compact: boolean,
-  full?: { body: string; external: boolean },
+  full?: { body: string; external: boolean; paragraphChars?: number },
   needsExpansion = false,
   includeCompactScores = false,
   expand?: Expansion,
@@ -174,6 +174,7 @@ function display(
     detail_level: level,
     trust_tier: tier,
     excerpt,
+    ...(full?.paragraphChars === undefined ? {} : { paragraph_chars: full.paragraphChars }),
     ...(sourceTime ? { source_occurred_at: sourceTime } : {}),
     ...(needsExpansion
       ? {
@@ -524,19 +525,19 @@ export function packRecall(
       );
     }
     if (!rows.has(h.chunk_id)) return null;
-    let plainPage = false;
+    let original: ReturnType<typeof literalPage>;
     const body = store.full(h, Math.min(fullLimit, remainingFull), (blocks) => {
       const markdown = renderMemoryMarkdown(blocks);
-      const plain = literalParagraphs(blocks, markdown)?.join('\n\n');
-      if (plain && plain !== markdown) {
-        plainPage = true;
-        return plain;
+      const page = literalPage(blocks, markdown);
+      if (page?.text && page.text !== markdown) {
+        original = page;
+        return page.text;
       }
       return markdown;
     });
-    return body === null ? null : fullView(h, body, plainPage);
+    return body === null ? null : fullView(h, body, original);
   }
-  function fullView(h: MemoryHit, body: string, plainPage = false) {
+  function fullView(h: MemoryHit, body: string, original?: ReturnType<typeof literalPage>) {
     return display(
       h,
       'l2',
@@ -545,10 +546,13 @@ export function packRecall(
       {
         body,
         external: h.block_id === null && store.untrustedBootstrap(h.page_id),
+        ...(original?.format === 'annotated'
+          ? { paragraphChars: [...body.slice(0, original.paragraphEnd)].length }
+          : {}),
       },
       false,
       input.include_compact_scores,
-      input.pin_sources ? expand(h, plainPage) : undefined,
+      input.pin_sources ? expand(h, original?.format) : undefined,
       occurrence(h.page_id),
     );
   }

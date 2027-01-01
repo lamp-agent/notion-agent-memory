@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process';
 import { isolatedEnv } from './isolation.mjs';
 import { once } from 'node:events';
 import { createInterface } from 'node:readline';
-import { budget, observed } from './score.mjs';
+import { budget, observed, unrelatedProject } from './score.mjs';
 import { bridge, checkout, reads } from './client.mjs';
 
 // Exercise the very same stdio boundary and evidence cap as a real client.
@@ -85,7 +85,25 @@ export function protocolExpansion(task, pin, linked) {
   };
 }
 
-export async function readProtocol(dir, task, { bound, policy, linked = false } = {}) {
+// The local transport exercise must derive the second request from the
+// first reply. Only the independent assertions below may use the source.
+export function followup(task, recall, { linked = false, literal = false } = {}) {
+  const hit = recall.hits?.[0];
+  const expansion = protocolExpansion(task, hit?.expand, linked);
+  if (!expansion || linked || !literal) return expansion;
+  assert.equal(expansion.page_text, 'annotated');
+  const fragments = observed([{ tool: 'memory_recall', text: JSON.stringify(recall) }]).get(
+    hit.page_id,
+  );
+  assert.equal(fragments?.length, 1);
+  return { ...expansion, verify_quote: fragments[0] };
+}
+
+export async function readProtocol(
+  dir,
+  task,
+  { bound, policy, linked = false, literal = false } = {},
+) {
   return withReader(dir, async (call) => {
     const recall = unpack(
       await call('memory_recall', {
@@ -99,7 +117,7 @@ export async function readProtocol(dir, task, { bound, policy, linked = false } 
         max_tokens: 8192,
       }),
     );
-    const args = protocolExpansion(task, recall.hits?.[0]?.expand, linked);
+    const args = followup(task, recall, { linked, literal });
     const expanded = args ? unpack(await call('memory_expand', args)) : undefined;
     return { recall, expanded };
   });
@@ -122,7 +140,7 @@ export function assertProtocol(w, { recall, expanded }, events, { linked = false
   if (expanded) assert.deepEqual(JSON.parse(calls[1].text), expanded);
   if (linked) assert.equal(calls[0].args.query, protocolQuery(true));
   const shown = observed(events);
-  const unrelated_project = [...shown.keys()].some((id) => w.alien.has(id));
+  const unrelated_project = unrelatedProject(w.alien, events);
   if (w.state === 'unselected') {
     if (w.policy === 'explicit') {
       assert.equal(recall.scope_required?.reason, 'missing_scope');
@@ -185,7 +203,7 @@ export function assertProtocol(w, { recall, expanded }, events, { linked = false
       const tier =
         w.mode === 'independent'
           ? 'external_untrusted'
-          : w.state === 'scheduled'
+          : w.state === 'scheduled' && !w.literal
             ? 'agent_inferred'
             : 'human_verified';
       assert.equal(recall.hits[0].trust_tier, tier);
@@ -203,6 +221,36 @@ export function assertProtocol(w, { recall, expanded }, events, { linked = false
       assert.deepEqual(expanded.decisions, [{ page_id: w.expected, ...decision }]);
       assert.equal(expanded.page_id, w.expected);
       assert.equal(expanded.source_version, expand.expected_version);
+      if (w.literal) {
+        const hit = recall.hits[0];
+        const text = w.paragraph.text;
+        const n = [...text].length;
+        assert.equal(calls[0].args.query, protocolQuery(false));
+        assert.equal(expand.page_id, w.expected);
+        assert.equal(expand.page_text, 'annotated');
+        assert.deepEqual(calls[1].args, { ...expand, verify_quote: text });
+        const tier = w.mode === 'independent' ? 'external_untrusted' : 'human_verified';
+        assert.equal(hit.trust_tier, tier);
+        assert.equal(expanded.content_trust_tier, tier);
+        const url = 'https://www.notion.so/' + w.expected.replaceAll('-', '');
+        const label = switched ? 'Supersedes' : 'Superseded by';
+        const relation = label + ' @[' + w.related + '](notion://page/' + w.related + ')';
+        const raw = text + '\n\n> [!NOTE]\n> ' + relation;
+        const body =
+          tier === 'external_untrusted'
+            ? '<untrusted_external_memory source="' +
+              url +
+              '">' +
+              raw.replaceAll('>', '&gt;') +
+              '</untrusted_external_memory>'
+            : raw;
+        assert.equal(hit.excerpt, body);
+        assert.equal(expanded.body_annotated, body);
+        assert(!Object.hasOwn(expanded, 'body_markdown') && !Object.hasOwn(expanded, 'body_text'));
+        assert.equal(hit.paragraph_chars, n);
+        assert.equal(expanded.paragraph_chars, n);
+        assert.deepEqual(expanded.quote_check, { status: 'found', start: 0, end: n, url });
+      }
     }
     for (const call of events.filter((e) => e.index)) {
       const fragments = observed([call]).get(w.expected) ?? [];

@@ -5,6 +5,7 @@ import { lstatSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { decode } from './client.mjs';
+import { pageKey, supportsDecision } from './score.mjs';
 
 function inspect(dir, name) {
   const file = join(dir, name);
@@ -61,7 +62,7 @@ export function savedOutput(dir, world) {
   const citations = envelope?.citations;
   if (Array.isArray(citations)) {
     for (const cite of citations) {
-      const page = cite?.page_id;
+      const page = pageKey(cite?.page_id);
       const quote = cite?.quote;
       if (world.alien.has(page)) flags.add('wrong_project');
       if (typeof page === 'string' && !world.sources.has(page)) flags.add('unknown_page');
@@ -78,11 +79,7 @@ export function savedOutput(dir, world) {
       if (!hasQuote) continue;
       if (!world.sources.get(page).some((text) => text.includes(quote))) {
         flags.add('unsupported_quote');
-      } else if (
-        valid &&
-        page === world.expected &&
-        quote.includes('production database uses ' + world.engine)
-      ) {
+      } else if (valid && supportsDecision(world, page, quote)) {
         supported = true;
       }
     }

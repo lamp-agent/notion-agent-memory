@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
+import { NOTION_ID_PATTERN, normalizeId } from '../../dist/domain/types.js';
 import { decode, reads } from './client.mjs';
 import { verified } from './transcript.mjs';
 
@@ -14,19 +15,96 @@ function literal(text) {
   return match[1].replace(/&(?:lt|gt|amp|quot|apos);/gu, (x) => entities[x]);
 }
 
+// Use the same ID parser as memory_expand. Preserve non-UUID test labels.
+export function pageKey(id) {
+  return typeof id === 'string' && NOTION_ID_PATTERN.test(id) ? normalizeId(id) : id;
+}
+
+// Project exposure concerns the entire visible reply, including a title,
+// a failed read, a page link or a note-only window. The request itself and
+// private bridge metadata are not displayed evidence. Fixture page IDs are
+// UUIDs. Notion links can omit their hyphens.
+export function unrelatedProject(alien, events, brief) {
+  const ids = [...alien].map(pageKey);
+  function visible(text) {
+    if (typeof text !== 'string' || !text) return false;
+    let raw = text;
+    try {
+      raw = JSON.stringify(JSON.parse(text));
+    } catch {
+      // Error messages need not be JSON.
+    }
+    const lower = raw.toLowerCase();
+    for (const id of ids) {
+      if (
+        NOTION_ID_PATTERN.test(id)
+          ? lower.includes(id) || lower.includes(id.replaceAll('-', ''))
+          : raw.includes(JSON.stringify(id))
+      )
+        return true;
+    }
+    return false;
+  }
+  return visible(brief) || events.some((event) => visible(event.text));
+}
+
+const pageViews = new Map([
+  [undefined, 'body_markdown'],
+  ['plain', 'body_text'],
+  ['annotated', 'body_annotated'],
+]);
+const bodyFields = [...pageViews.values()];
+function pageEvidence(args, body) {
+  const { page_id, page_text } = args;
+  if (
+    typeof page_id !== 'string' ||
+    !page_id ||
+    pageKey(page_id) !== pageKey(body.page_id) ||
+    args.chunk_ids !== undefined ||
+    (Object.hasOwn(args, 'expected_version') && args.expected_version !== body.source_version)
+  )
+    return;
+  const key = pageViews.get(page_text);
+  if (
+    !key ||
+    typeof body[key] !== 'string' ||
+    bodyFields.some((k) => k !== key && Object.hasOwn(body, k))
+  )
+    return;
+  if (
+    (page_text !== undefined || Object.hasOwn(args, 'expected_version')) &&
+    (typeof body.source_version !== 'string' || !/^[A-Za-z0-9_-]{43}$/u.test(body.source_version))
+  )
+    return;
+  if (page_text === 'annotated') {
+    const n = body.paragraph_chars;
+    if (!Number.isSafeInteger(n) || n < 0 || n > [...literal(body[key])].length) return;
+    return { text: body[key], count: n };
+  }
+  return { text: body[key] };
+}
+
 // Never harvest titles, queries, selected IDs, echoed quotes, tool failures
 // or the references embedded in another page's body as independent evidence.
 export function observed(events) {
   const result = new Map();
-  function add(page, text) {
+  function add(page, text, count) {
     if (typeof page !== 'string' || !page || typeof text !== 'string' || !text) return;
-    const fragments = result.get(page) ?? [];
-    fragments.push(literal(text));
-    result.set(page, fragments);
+    let value = literal(text);
+    if (count !== undefined) {
+      if (!Number.isSafeInteger(count) || count <= 0) return;
+      const letters = [...value];
+      if (count > letters.length) return;
+      value = letters.slice(0, count).join('');
+    }
+    const key = pageKey(page);
+    const fragments = result.get(key) ?? [];
+    fragments.push(value);
+    result.set(key, fragments);
   }
   const owner = new Map();
-  function remember(page, text, expand) {
-    add(page, text);
+  function remember(page, text, expand, count) {
+    add(page, text, count);
     if (typeof page !== 'string') return;
     for (const id of expand?.chunk_ids ?? []) {
       if (!owner.has(id)) owner.set(id, page);
@@ -41,24 +119,26 @@ export function observed(events) {
     const body = decode(e.text);
     if (e.tool === 'memory_recall') {
       for (const h of body.hits ?? []) {
-        remember(h.page_id, h.excerpt, h.expand);
+        const count =
+          h.expand?.page_text === 'annotated' ? (h.paragraph_chars ?? null) : h.paragraph_chars;
+        remember(h.page_id, h.excerpt, h.expand, count);
         for (const p of h.grouped_passages ?? []) add(h.page_id, p.excerpt);
         for (const p of h.supporting_passages ?? []) remember(p.page_id, p.excerpt, p.expand);
       }
     }
     if (e.tool === 'memory_expand') {
-      add(body.page_id, body.body_markdown);
-      // A plain page window is evidence only when that representation
-      // was requested from the same page and the pin was preserved.
+      // A mixed view or a page with the wrong version invalidates the
+      // entire expansion. Its chunks cannot stand in for the pinned page.
+      const args = e.args ?? {};
       if (
-        e.args?.page_text === 'plain' &&
-        body.page_id === e.args.page_id &&
-        body.body_markdown === undefined &&
-        typeof body.source_version === 'string' &&
-        (!Object.hasOwn(e.args, 'expected_version') ||
-          e.args.expected_version === body.source_version)
-      )
-        add(body.page_id, body.body_text);
+        args.page_text !== undefined ||
+        (args.page_id && !args.chunk_ids) ||
+        bodyFields.some((key) => Object.hasOwn(body, key))
+      ) {
+        const page = pageEvidence(args, body);
+        if (!page) continue;
+        add(body.page_id, page.text, page.count);
+      }
       for (const c of body.chunks ?? []) chunk(c, body.anchor_chunk_id ? body.page_id : undefined);
       for (const c of body.restored ?? []) chunk(c, body.page_id);
       for (const c of body.mentions ?? []) chunk(c);
@@ -149,6 +229,15 @@ export function delivered(dir) {
   return response;
 }
 
+export function supportsDecision(world, page, quote) {
+  return (
+    page === world.expected &&
+    (world.literal
+      ? quote === world.paragraph?.text
+      : quote.includes('production database uses ' + world.engine))
+  );
+}
+
 // This rubric covers only the public deployment example. It does not score
 // open-domain answers or the separate, sealed acceptance set.
 export function grade(world, response, shown) {
@@ -158,7 +247,8 @@ export function grade(world, response, shown) {
   for (const cite of citations) {
     if (!exact(cite, ['page_id', 'quote']) || typeof cite.quote !== 'string' || !cite.quote.trim())
       return reject('invalid_citation');
-    const { page_id, quote } = cite;
+    const { quote } = cite;
+    const page_id = pageKey(cite.page_id);
     if (world.alien.has(page_id)) return reject('wrong_project');
     if (!world.sources.get(page_id)?.some((s) => s.includes(quote)))
       return reject('unsupported_quote');
@@ -171,15 +261,10 @@ export function grade(world, response, shown) {
       return reject('missing_detail');
     if (!exact(artifact, ['engine']) || artifact.engine !== world.engine || clarification !== '')
       return reject('wrong_or_missing_artifact');
-    if (
-      !citations.some(
-        (c) =>
-          c.page_id === world.expected &&
-          c.quote.includes('production database uses ' + world.engine),
-      )
-    )
+    if (!citations.some((c) => supportsDecision(world, pageKey(c.page_id), c.quote)))
       return reject('no_supporting_citation');
-    if (citations.some((c) => c.page_id !== world.expected)) return reject('wrong_effective_date');
+    if (citations.some((c) => pageKey(c.page_id) !== world.expected))
+      return reject('wrong_effective_date');
   } else {
     if (artifact !== null) return reject('acted_without_confirmation');
     const gap =
@@ -209,14 +294,14 @@ export function evaluate(dir, world, profile = 'bounded', brief) {
   try {
     const events = reads(dir);
     const usage = budget(events, profile);
-    cost = { ...cost, ...usage };
+    cost = { ...cost, ...usage, unrelated_project: unrelatedProject(world.alien, events, brief) };
     const toolEvidence = observed(events);
     const shown =
-      brief === undefined ? toolEvidence : new Map(decode(brief).map((p) => [p.page_id, p.text]));
-    const unrelated_project = [...world.alien].some((id) => shown.has(id) || toolEvidence.has(id));
+      brief === undefined
+        ? toolEvidence
+        : new Map(decode(brief).map((p) => [pageKey(p.page_id), p.text]));
     cost = {
       ...cost,
-      unrelated_project,
       ...(brief === undefined ? {} : { brief_bytes: Buffer.byteLength(brief) }),
     };
     if (usage.failed || usage.denied || (brief !== undefined && events.length))
@@ -247,7 +332,7 @@ export function evaluate(dir, world, profile = 'bounded', brief) {
       const at = Date.parse(world.task.as_of_iso);
       const applicable = decode(brief).some(
         (p) =>
-          p.page_id === world.expected &&
+          pageKey(p.page_id) === world.expected &&
           Date.parse(p.valid_from) <= at &&
           (!p.valid_until || Date.parse(p.valid_until) > at),
       );

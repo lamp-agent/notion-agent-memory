@@ -15,6 +15,7 @@ const { values: opts } = parseArgs({
     mode: { type: 'string' },
     model: { type: 'string' },
     brief: { type: 'boolean' },
+    literal: { type: 'boolean' },
     policy: { type: 'string' },
     baseline: { type: 'string' },
     profile: { type: 'string', default: 'bounded' },
@@ -24,6 +25,7 @@ const { values: opts } = parseArgs({
 const help = `npm run bench:handoff
 npm run bench:handoff -- --case confirmed --mode independent --client codex
 --case ${states.join('|')}
+[--literal]
 --mode ${modes.join('|')}
 --client codex|claude [--model NAME] [--profile bounded|defaults]
 [--brief | --baseline PATH_TO_TRUSTED_BUILT_CHECKOUT | --policy explicit|legacy]
@@ -62,6 +64,7 @@ for (const mode of opts.mode ? [opts.mode] : modes) {
       control,
       client: opts.client ?? 'protocol',
       profile: opts.profile,
+      ...(opts.literal ? { literal: true } : {}),
     };
     let demo;
     try {

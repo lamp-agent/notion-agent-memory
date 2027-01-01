@@ -24,7 +24,7 @@ If a client parses grouped results with `follow_clues`, support [`same_decision_
 
 ### Reopen a quotation after upgrading
 
-Refresh old read selectors when a page has Markdown formatting or escaped punctuation. A cached cursor may refer to the rendered view. Recall again with the same project, time and filters, then copy the complete new `expand`. If it includes `page_text: "plain"`, the response contains `body_text`. Other page reads retain `body_markdown`. After rolling back, obtain fresh selectors from the older client. [See the path example](MEMORY.md#copy-an-exact-quote).
+Refresh old read selectors when a page has Markdown formatting or escaped punctuation. A cached cursor may refer to the rendered view. Recall again with the same project, time and filters, then copy the complete new `expand`. If it includes `page_text: "plain"`, the response contains `body_text`. An `"annotated"` pin returns `body_annotated` and `paragraph_chars`. The prefix is original paragraph text, followed by any visible rendered callouts. Clients that only support Markdown can recall a block instead. Other page reads retain `body_markdown`. After rolling back, obtain fresh selectors from the older client. [See the path example](MEMORY.md#copy-an-exact-quote).
 
 The first open adds a local index of page IDs for paragraphs whose text differs from their Markdown. Building it reads the block table once. It uses ordinary SQLite comparisons, leaves the cache format version intact and requires no Notion sync. The change concerns read selectors only. Keep existing write receipts and operation IDs.
 
@@ -44,7 +44,7 @@ If the service completed a write and the client lost the reply, use the same ser
 - 旧版 CLI 的 `remember` 会去掉项目名首尾空格。3.0 显式模式保留手填和本地配置中的原名。若原操作使用了这类名称，请用原程序与原配置核对回执，保留同一操作标识。旧命令没写范围时，重试也不要添加 `--personal`。先检查原页的 Scope 再决定是否需要另行修正。
 - 客户端漏收回执时，用同一服务、缓存、操作标识和原请求核对。远端已写入但确认丢失时，操作可能继续待确认。核对原账本与远端状态，保留待确认项，禁止换标识重发。
 
-如果旧引文来自含有格式或转义符的页面，升级或回退后请用原来的项目、日期和筛选条件重新召回。原样传递 `expand`。带有 `page_text: "plain"` 的页面读取返回 `body_text`，其他页面仍返回 `body_markdown`。路径中原有的反斜杠要保留。编辑时仍从 `kb_get_page` 读取 Markdown。首次打开会扫描一次本地段落表，给原文与 Markdown 有差别的段落按页面标识建立索引，无需重新同步 Notion。写入回执和操作标识照常保留。
+如果旧引文来自含有格式或转义符的页面，升级或回退后请用原来的项目、日期和筛选条件重新召回。原样传递 `expand`。带有 `page_text: "plain"` 的页面读取返回 `body_text`。带有 `page_text: "annotated"` 的页面读取返回 `body_annotated`，正文后保留渲染过的页尾注记。解开外部来源标记后，前 `paragraph_chars` 个 Unicode 码点属于本次可见的正文区域。引文需要在单一原始段落中核验。其余页面仍返回 `body_markdown`。路径中原有的反斜杠要保留。编辑时仍从 `kb_get_page` 读取 Markdown。首次打开会扫描一次本地段落表，给原文与 Markdown 有差别的段落按页面标识建立索引，无需重新同步 Notion。写入回执和操作标识照常保留。
 
 ## 2.6 preview
 

@@ -32,6 +32,17 @@ The protocol check uses a fixed query and filters. It verifies the returned text
 
 The default 3.0 run leaves the client unbound. Named tasks supply a scope. The personal case selects the empty string. A task without any selection must produce `scope_required` without disclosing another project's text. The 2.6 preview needs `--policy explicit` for this behavior.
 
+### Check a literal paragraph after a change
+
+```sh
+npm run bench:handoff -- --literal
+npm run bench:handoff -- --literal --case confirmed --mode independent --policy explicit
+```
+
+A simulated editor adds a label, a price and a Windows path to the two original paragraphs after the writer closes. The project note for the static control captures this text before the dates change. Each page also carries the version link added by `memory_supersede`. The protocol derives its follow-up solely from the first reply. It passes the selected version and the decoded paragraph back to `memory_expand`. It then checks the quote position, scope, time, trust label and rendered note against the source. A conflict or an unselected project must still stop before expansion with the 3.0 policy.
+
+The optional `--literal` variant of a model run requires a complete, exact paragraph in one supporting quote for an actionable task. The decision and the other criteria stay the same. A client that correctly names the engine but drops an underscore from the label fails this variant. Compare like variants and keep their scores separate. The historical server may return a different view of the same text.
+
 ### Compare project policies
 
 ```sh
@@ -51,9 +62,10 @@ Use a trusted native `claude` executable (`claude.exe` on Windows). Give the com
 node scripts/check-claude-transport.mjs --claude /usr/bin/claude --case confirmed --mode independent
 node scripts/check-claude-transport.mjs --claude /usr/bin/claude --case prior-only --mode shared --policy explicit
 node scripts/check-claude-transport.mjs --claude /usr/bin/claude --case historical --mode independent --linked
+node scripts/check-claude-transport.mjs --claude /usr/bin/claude --case confirmed --mode independent --literal
 ```
 
-The default check reopens a page. Use `--linked` to follow a dated block through `read_links`. The client must keep the original project, time, block and version. The check compares the restored paragraph and trust level with the fixture. A missing project or conflicting dates should stop the read before expansion.
+The default check reopens a page. Add `--literal` to exercise exact punctuation on a replacement with a link to the previous decision. Used with `--linked`, it checks the original block instead of the page. Use `--linked` to follow a dated block through `read_links`. The client must keep the original project, time, block and version. The check compares the restored paragraph and trust level with the fixture. A missing project or conflicting dates should stop the read before expansion.
 
 Omit the case and mode for all 14 combinations. Repeat with `--policy explicit` to exercise bound reads wherever the task names a scope. The unselected case stays unbound. The script stops on the first failure. Look for `transport_ok: true`, `transcript_verified: true` and `placeholder_rejected: true`. The field `model_score` is always `null`. A transport pass does not count as a model handoff.
 
@@ -75,7 +87,7 @@ Select one case and one mode per call. Pin `--model NAME` for comparisons. The o
 - Use `--profile defaults` separately to keep the client's original recall arguments and unmodified tool descriptions. This still uses isolated data, two tools, two reads, a 1 MiB transport ceiling per result and a 130-second client timeout. It measures the effect of the default request settings in this experiment.
 - The scorer reopens the Codex JSON events or Claude Code verbose JSON stream. It checks the advertised tools, pairs each request with its result and compares the arguments and displayed text with the bridge log. It checks for one final answer and matches it to the saved JSON. A missing, ambiguous or unsupported event sequence cannot pass. `transcript_verified` covers this check separately from the task outcome. A read error still counts any unrelated evidence already shown.
 - No retry is made. An unavailable client, timeout, rejected read, invalid output, extra field or incorrect citation fails that case. The public rubric matches the example's English clause literally. A clarification must name the relevant gap. This small check cannot establish general semantic correctness.
-- Each JSON line reports read sizes, counts, runtime, available token counters, and the reason for failure or the verified delivery. `unrelated_project` records another project's displayed evidence independently of the final answer. `failed` concerns the read transport. Use `passed` for the end-to-end result. An unsuccessful run exits nonzero. Raw prompts, transcripts and synthetic databases are temporary. The CLI or its provider may retain its own logs.
+- Each JSON line reports read sizes, counts, runtime, available token counters, and the reason for failure or the verified delivery. `unrelated_project` checks for another project's page IDs and compact Notion links anywhere in the replies or static brief, including titles, notes and errors. A reference alone can count as exposure. It cannot supply a citation. For a page read the scorer rejects a mismatched page, broken version pin or mixed body formats, including the chunks in that reply. Requests and citations can use the same UUID spellings as the service, with or without hyphens and in either case. `failed` concerns the read transport. Use `passed` for the end-to-end result. An unsuccessful run exits nonzero. Raw prompts, transcripts and synthetic databases are temporary. The CLI or its provider may retain its own logs.
 
 ### Inspect a failed delivery
 
@@ -119,6 +131,8 @@ Record individual failures as well as successes. Compare each client and index m
 ## 中文
 
 在源码目录构建后运行 `npm run bench:handoff`，会用本机临时模拟库验证两个会话之间的交接。第一轮会话建立决定，模拟编辑者修改日期，第二轮分别沿用原索引和从头同步。默认只检查协议，不会启动模型，也不访问你的 Notion。
+
+运行 `npm run bench:handoff -- --literal` 可复验带版本注记的段落。模拟编辑者把标签、金额和 Windows 路径写进两条决定。检索先找到页面，补读再核对原文、有效期、项目和来源。若与 `--client` 同用，可执行任务的引文必须覆盖整段，普通交接的计分规则保持不变。两组结果请分开统计。
 
 还可以单独[复测 Claude Code 的本地传输](#check-claude-code-transport-locally)。指定可信的客户端绝对路径，使用临时主目录和本地固定回复。`transport_ok` 表示工具请求、回传正文、原文引用与测试记录相符。评分器必须拒绝占位交付，`model_score` 始终为空。需要保证没有外网访问时，请在只允许回环通信的环境中运行。
 

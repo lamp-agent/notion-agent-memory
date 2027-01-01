@@ -575,7 +575,7 @@ test('the handoff counts a literal page window only for a matching plain page re
     assert.equal(observed([event({ ...args, ...change }, page)]).size, 0);
   }
   assert.equal(observed([{ ...event(args, page), error: true }]).size, 0);
-  assert.deepEqual(observed([event(args, { ...page, body_markdown: 'rendered' })]).get('current'), [
-    'rendered',
-  ]);
+  // A single read cannot return two page views. Do not accept either
+  // as evidence when an allegedly plain read contains rendered Markdown.
+  assert.equal(observed([event(args, { ...page, body_markdown: 'rendered' })]).size, 0);
 });

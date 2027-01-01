@@ -2,6 +2,9 @@
 
 ## 3.0.0-beta.1 (in development)
 
+- Preserve original paragraph text on pages ending in callouts, including the link added by `memory_supersede`. [Check the selected page view](docs/MEMORY.md#copy-an-exact-quote) before copying or verifying an exact quote.
+- [Exercise handoffs with `--literal`](docs/HANDOFF.md#check-a-literal-paragraph-after-a-change), inspect saved artifacts even after failed reads and [compare quoted text](docs/RECALL.md#verify-literal-quotations) across two builds with synthetic source pages.
+
 - Compare the installed 2.6 preview and 3.0 project selection during [package checks](docs/UPGRADE.md#test-a-candidate-package), including rollback between two edits to a decision.
 - **Breaking change**. Unbound memory reads now request a project. An explicit empty scope selects personal memory. Comparisons require a deliberate request, and project briefs include global core only on request. [Migration and rollback](docs/UPGRADE.md#30-beta)
 - Keep exact project names in CLI `remember` and `recall` in explicit mode, including spaces in a local override. Use `remember --personal` to name the personal destination. Review [older write receipts](docs/UPGRADE.md#when-a-reply-is-lost) before switching modes.

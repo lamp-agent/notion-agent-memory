@@ -10,7 +10,7 @@ import { parseArgs } from 'node:util';
 import { Worker, workerData } from 'node:worker_threads';
 import { decode, reads, records, runClient } from './handoff/client.mjs';
 import { isolatedEnv } from './handoff/isolation.mjs';
-import { assertProtocol, protocolQuery, protocolExpansion } from './handoff/protocol.mjs';
+import { assertProtocol, protocolQuery, followup } from './handoff/protocol.mjs';
 import { evaluate } from './handoff/score.mjs';
 import { modes, states, world } from './handoff/world.mjs';
 
@@ -42,7 +42,7 @@ export function clientEnv(home, executable, port) {
 
 // Check what the client actually sends back to the message endpoint, not just
 // the bridge log. Auxiliary CLI requests never receive memory or tool calls.
-export function exchange(task, bound, { linked = false } = {}) {
+export function exchange(task, bound, { linked = false, literal = false } = {}) {
   const sent = [],
     replies = [];
   let finished = false;
@@ -103,7 +103,7 @@ export function exchange(task, bound, { linked = false } = {}) {
               max_tokens: 8192,
             }
           : rows.length === 1
-            ? protocolExpansion(task, decode(rows[0].text).hits?.[0]?.expand, linked)
+            ? followup(task, decode(rows[0].text), { linked, literal })
             : undefined;
       if (!args) {
         finished = true;
@@ -212,10 +212,10 @@ export async function localEndpoint(next) {
   };
 }
 
-async function exercise(executable, dir, state, mode, policy, linked) {
-  const fixture = await world(dir, state, mode, { policy });
+async function exercise(executable, dir, state, mode, policy, linked, literal) {
+  const fixture = await world(dir, state, mode, { policy, literal });
   const { task, bound } = fixture;
-  const dialogue = exchange(task, bound, { linked });
+  const dialogue = exchange(task, bound, { linked, literal });
   const endpoint = await localEndpoint((input, id) => dialogue.next(input, reads(dir), id));
   try {
     const home = mkdtempSync(join(dir, 'client-'));
@@ -246,7 +246,7 @@ async function exercise(executable, dir, state, mode, policy, linked) {
 }
 
 const usage =
-  'node scripts/check-claude-transport.mjs --claude ABSOLUTE_PATH_TO_CLAUDE [--case confirmed] [--mode independent] [--policy explicit] [--linked]';
+  'node scripts/check-claude-transport.mjs --claude ABSOLUTE_PATH_TO_CLAUDE [--case confirmed] [--mode independent] [--policy explicit] [--linked] [--literal]';
 async function main() {
   const { values: v } = parseArgs({
     options: {
@@ -255,6 +255,7 @@ async function main() {
       mode: { type: 'string' },
       policy: { type: 'string' },
       linked: { type: 'boolean', default: false },
+      literal: { type: 'boolean', default: false },
       help: { type: 'boolean' },
     },
   });
@@ -279,9 +280,10 @@ async function main() {
         mode,
         policy: v.policy ?? 'default',
         ...(v.linked ? { linked: true } : {}),
+        ...(v.literal ? { literal: true } : {}),
       };
       try {
-        const outcome = await exercise(v.claude, dir, state, mode, v.policy, v.linked);
+        const outcome = await exercise(v.claude, dir, state, mode, v.policy, v.linked, v.literal);
         console.log(JSON.stringify({ ...report, ...outcome, transport_ok: true }));
       } catch {
         console.log(JSON.stringify({ ...report, transport_ok: false }));

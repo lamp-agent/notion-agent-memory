@@ -114,10 +114,10 @@ const expandInput = z
   .strictObject({
     page_id: id.exactOptional(),
     page_text: z
-      .literal('plain')
+      .enum(['plain', 'annotated'])
       .exactOptional()
       .describe(
-        'Only on a page selector from recall. Preserve this field with the pin to receive body_text and offsets in the original plain paragraphs instead of body_markdown.',
+        'Only on a page selector from recall. Preserve the pin. Use body_text for plain or body_annotated for original paragraphs followed by rendered notes. Quote a single original paragraph. Use a block selector for a note.',
       ),
     chunk_ids: z
       .array(z.string().min(1).max(512))

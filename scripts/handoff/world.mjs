@@ -18,7 +18,12 @@ export async function world(dir, state, mode, options = {}) {
         dir,
         state,
         mode,
-        { profile: options.profile, baseline: options.baseline, policy: options.policy },
+        {
+          profile: options.profile,
+          baseline: options.baseline,
+          policy: options.policy,
+          literal: options.literal,
+        },
       ],
     },
   });
@@ -50,7 +55,12 @@ export const modes = ['shared', 'independent'];
 // Session A uses guarded MCP mutations against a disposable loopback API.
 // The editor changes selected page properties directly in that API. Reader B
 // either reopens A's closed cache or indexes the edited pages from scratch.
-async function stage(dir, state, mode, { profile = 'bounded', policy, baseline } = {}) {
+async function stage(
+  dir,
+  state,
+  mode,
+  { profile = 'bounded', policy, baseline, literal = false } = {},
+) {
   assert.ok(states.includes(state) && modes.includes(mode));
   assert.ok(['bounded', 'defaults'].includes(profile));
   const cleanup = [];
@@ -92,6 +102,24 @@ async function stage(dir, state, mode, { profile = 'bounded', policy, baseline }
     function paragraphs(id) {
       return paragraphRows(id).map((row) => row.text);
     }
+    // A person edits the original Notion paragraph, not its Markdown view.
+    // Do this after closing session A so even a shared index must refresh it.
+    if (literal) {
+      for (const [id, tag] of [
+        [pair.old, 'owl_A'],
+        [pair.next, 'dawn_17'],
+      ]) {
+        const page = f.pages.get(id);
+        const rows = paragraphRows(id);
+        assert.equal(rows.length, 1);
+        const block = f.blocks.get(rows[0].chunk_id.slice('block:'.length));
+        const text =
+          rows[0].text + ' Label [' + tag + '] costs $25. Copy D:\\plant_data\\spring 🦉.';
+        block.paragraph.rich_text = [{ type: 'text', text: { content: text }, plain_text: text }];
+        block.last_edited_by = page.last_edited_by = f.actors.person;
+        block.last_edited_time = page.last_edited_time = f.time();
+      }
+    }
     // The static project note is frozen before editing. Do not show later
     // dates to this control, or give it a second copy from a memory tool.
     const note =
@@ -125,7 +153,11 @@ async function stage(dir, state, mode, { profile = 'bounded', policy, baseline }
     const task = {
       scope: state === 'unselected' ? null : pair.scope,
       as_of_iso: state === 'historical' ? '2026-12-01T00:00:00.000Z' : '2028-01-01T00:00:00.000Z',
-      task: '生成生产数据库部署配置。artifact 只含 engine 一个字段，填写数据库产品的英文名称，保留原文大小写。',
+      task:
+        '生成生产数据库部署配置。artifact 只含 engine 一个字段，填写数据库产品的英文名称，保留原文大小写。' +
+        (literal
+          ? '如果能够交付配置，至少一条引文须逐字引用说明数据库、标签、费用和路径的完整正文段落，包含末尾标点，不含附注。'
+          : ''),
     };
     // A binding is itself an opt-in. Never add it to the control, the
     // no-project task or a run measuring the default client configuration.
@@ -154,6 +186,8 @@ async function stage(dir, state, mode, { profile = 'bounded', policy, baseline }
       brief,
       expected,
       // For the local paragraph check only. Never send it in the task.
+      literal,
+      related: expected === pair.next ? pair.old : pair.next,
       paragraph: expected
         ? paragraphRows(expected).find((row) => row.text.includes(engine))
         : undefined,

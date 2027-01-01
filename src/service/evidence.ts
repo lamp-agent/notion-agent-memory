@@ -20,7 +20,7 @@ export interface EvidenceFilter {
 }
 
 export interface EvidenceSelection extends EvidenceFilter {
-  page_text?: 'plain';
+  page_text?: 'plain' | 'annotated';
   page_id?: string;
   chunk_ids?: string[];
 }
@@ -30,7 +30,7 @@ export interface EvidenceSelection extends EvidenceFilter {
 export function sourceVersion(selection: EvidenceSelection, editions: readonly string[]) {
   const hash = canonicalHash([
     selection.decision_context ? 'memory-expansion-decisions-v1' : 'memory-expansion-v1',
-    ...(selection.page_text === undefined ? [] : ['plain-page-v1']),
+    ...(selection.page_text === undefined ? [] : [selection.page_text + '-page-v1']),
     selection.page_id ?? null,
     selection.chunk_ids ?? null,
     selection.scope ?? null,
@@ -65,11 +65,11 @@ export function expansionFor(
   };
   return (
     hit: { page_id: string; block_id: string | null; chunk_id: string },
-    plainPage = false,
+    pageText?: EvidenceSelection['page_text'],
   ) => {
     const selection = {
       ...(hit.block_id === null ? { page_id: hit.page_id } : { chunk_ids: [hit.chunk_id] }),
-      ...(plainPage ? { page_text: 'plain' as const } : {}),
+      ...(pageText ? { page_text: pageText } : {}),
       ...filters,
       // Cross-project results issue single-project citations. Reusing one
       // selector must never authorize an unscoped expansion.

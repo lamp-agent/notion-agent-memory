@@ -276,25 +276,42 @@ export function literalParagraph(original: string, markdown: string) {
   );
 }
 
-/** Only a flat sequence of plain paragraphs can use a literal page window.
- * Keep rich and nested documents on the lossless Markdown path. */
-export function literalParagraphs(blocks: Block[], markdown: string) {
+/** A flat run of unformatted paragraphs can be quoted as written, even
+ * when a subsequent callout records the previous or next decision. Keep
+ * trailing notes in the display, never in the paragraph quote ranges. */
+export function literalPage(blocks: Block[], markdown: string) {
   if (
     !blocks.length ||
     blocks.some(
       (b) =>
         b.parent_block_id !== null ||
-        b.block_type !== 'paragraph' ||
-        b.plain_text.includes('\0') ||
-        !literalParagraph(b.plain_text, b.markdown_fragment),
+        (b.block_type !== 'paragraph' && b.block_type !== 'callout') ||
+        b.plain_text.includes('\0'),
     )
   )
     return;
   const ordered = [...blocks].sort(
     (a, b) => a.position - b.position || a.block_id.localeCompare(b.block_id),
   );
-  if (ordered.map((b) => b.markdown_fragment).join('\n\n') !== markdown) return;
-  return ordered.map((b) => b.plain_text);
+  const paragraphs: string[] = [];
+  const notes: string[] = [];
+  for (const b of ordered) {
+    if (b.block_type === 'callout') notes.push(b.markdown_fragment);
+    else {
+      if (notes.length || !literalParagraph(b.plain_text, b.markdown_fragment)) return;
+      paragraphs.push(b.plain_text);
+    }
+  }
+  if (!paragraphs.length || ordered.map((b) => b.markdown_fragment).join('\n\n') !== markdown)
+    return;
+  const prefix = paragraphs.join('\n\n');
+  if (!notes.length) return { format: 'plain' as const, paragraphs, text: prefix };
+  return {
+    format: 'annotated' as const,
+    paragraphs,
+    text: prefix + '\n\n' + notes.join('\n\n'),
+    paragraphEnd: prefix.length,
+  };
 }
 
 export function renderMarkdown(blocks: readonly AstBlock[]): string {
