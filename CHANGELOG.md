@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.4.1
+
+- Fix a stale effective date when a team archives a decision and changes its replacement's start in the same sync. An existing index could omit the replacement after an earlier start or return it too soon after a postponement.
+- Recheck adjacent decisions and pending replacements before accepting an earlier start. Keep the original write receipts. Range dates and instants that lose precision at the millisecond boundary cannot confirm a change.
+- [Sync the affected cache and refresh citations](docs/UPGRADE.md#241) after upgrading. The 2.4 API and opt-in decision checks are unchanged.
+
 ## 2.4.0
 
 - Add opt-in [decision checks](docs/MEMORY.md#check-an-effective-decision) to recall, expansion, session context and the two reading prompts. Check disputed dates even across restarts and independently rebuilt indexes.

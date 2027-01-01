@@ -213,6 +213,39 @@ test('a postponement survives restart, rejects stale pins and labels historical 
   await reopened.stop();
 });
 
+test('a withdrawn predecessor leaves the same postponed start on shared and rebuilt indexes', async (t) => {
+  const { app, f, old, next, edit, separate } = await scenario(t);
+  const start = '2033-09-01T00:00:00.000Z';
+  const instantBefore = '2033-08-31T23:59:59.999Z';
+  edit(next, start);
+  await app.call('kb_sync', { page_id: next });
+  const pin = (await recall(app, { as_of_iso: start })).hits.find((h) => h.page_id === next).expand;
+  const writes = f.calls.writes.length;
+  f.pages.get(old).in_trash = true;
+  await sync(app);
+  await app.stop();
+  for (const freshCache of [false, true]) {
+    const client = await f.launch({ models: false, writes: false, freshCache });
+    if (freshCache) await sync(client);
+    const before = await recall(client, { as_of_iso: instantBefore });
+    assert.deepEqual(
+      before.hits.map((hit) => hit.page_id),
+      [separate],
+    );
+    assert.doesNotMatch(JSON.stringify(before), /MySQL|PostgreSQL|SQLite/);
+    const current = await recall(client, { as_of_iso: start });
+    const hit = current.hits.find((h) => h.page_id === next);
+    assert.equal(hit.decision.valid_from, start);
+    assert.equal(hit.decision.start_basis, 'explicit');
+    assert.equal(current.decision_checks, undefined);
+    const expanded = await client.call('memory_expand', hit.expand);
+    assert.equal(expanded.decisions[0].valid_from, start);
+    if (!freshCache) await assert.rejects(client.call('memory_expand', pin), /changed/);
+    await client.stop();
+  }
+  assert.equal(f.calls.writes.length, writes);
+});
+
 test('changed relations, withdrawn pages and wrong projects do not authorize a decision', async (t) => {
   const { app, f, old, next, other } = await scenario(t);
   const original = f.pages.get(old);

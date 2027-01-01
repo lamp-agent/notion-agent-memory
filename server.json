@@ -7,7 +7,7 @@
     "url": "https://github.com/lamp-agent/notion-agent-memory",
     "source": "github"
   },
-  "version": "2.4.0",
+  "version": "2.4.1",
   "remotes": [
     {
       "type": "streamable-http",
